@@ -1,0 +1,159 @@
+export type VaultSchema = "personal" | "codebase" | "team-sop";
+
+export type LLMProvider =
+  | "local-heuristic"
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "ollama";
+
+export interface KolvConfig {
+  vaultName: string;
+  schema: VaultSchema;
+  provider: LLMProvider;
+  model: string;
+  baseUrl?: string;
+  apiKeyEnv?: string;
+  autoGitCommit: boolean;
+  createdAt: string;
+}
+
+export interface Citation {
+  id: string;
+  source: string;
+  location: string;
+  excerpt: string;
+}
+
+export interface WikiPageMeta {
+  slug: string;
+  title: string;
+  category: string;
+  tags: string[];
+  summary: string;
+  updatedAt: string;
+  sources: string[];
+}
+
+export interface WikiPage extends WikiPageMeta {
+  path: string;
+  body: string;
+  rawMarkdown: string;
+  links: string[];
+  backlinks: string[];
+  citations: Citation[];
+}
+
+export interface GraphNode {
+  id: string;
+  slug: string;
+  title: string;
+  category: string;
+  tags: string[];
+  summary: string;
+  degree: number;
+  citationCount: number;
+  hasPendingProposal?: boolean;
+  hasContradiction?: boolean;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  weight: number;
+}
+
+export interface KnowledgeGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  stats: {
+    pageCount: number;
+    edgeCount: number;
+    citationCount: number;
+    pendingProposals: number;
+    contradictionCount: number;
+  };
+}
+
+export interface DiffLine {
+  type: "context" | "added" | "removed";
+  oldLine?: number;
+  newLine?: number;
+  content: string;
+}
+
+export interface Contradiction {
+  id: string;
+  severity: "high" | "medium";
+  existingClaim: string;
+  newClaim: string;
+  sourceRef: string;
+  explanation: string;
+}
+
+export interface ReviewProposal {
+  id: string;
+  title: string;
+  targetSlug: string;
+  action: "create" | "update" | "deprecate";
+  reason: string;
+  proposedBy: string;
+  createdAt: string;
+  status: "pending" | "accepted" | "rejected";
+  oldContent: string;
+  newContent: string;
+  diffLines: DiffLine[];
+  stats: {
+    additions: number;
+    deletions: number;
+  };
+  contradictions: Contradiction[];
+  citations: Citation[];
+  sources: string[];
+}
+
+export interface SearchHit {
+  slug: string;
+  title: string;
+  category: string;
+  summary: string;
+  snippet: string;
+  score: number;
+  tags: string[];
+}
+
+export interface IngestedSource {
+  id: string;
+  kind: "markdown" | "text" | "url" | "codebase" | "note";
+  name: string;
+  origin: string;
+  contentHash: string;
+  text: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface CompileInput {
+  kind: "path" | "url" | "text" | "codebase";
+  value: string;
+  title?: string;
+}
+
+export interface CompileEvent {
+  stage: "scan" | "hash" | "extract" | "synthesize" | "contradiction" | "stage" | "done";
+  message: string;
+  progress: number;
+  detail?: Record<string, unknown>;
+}
+
+export interface CompileResult {
+  processedSources: number;
+  skippedSources: number;
+  proposals: ReviewProposal[];
+}
+
+export interface AskResult {
+  answer: string;
+  citations: Citation[];
+  referencedPages: Array<{ slug: string; title: string; category: string }>;
+  providerUsed: LLMProvider;
+}

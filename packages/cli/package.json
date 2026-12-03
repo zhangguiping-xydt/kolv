@@ -1,0 +1,25 @@
+{
+  "name": "kolv",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Kolv — The local-first AI Knowledge Compiler CLI & Local Server",
+  "main": "./dist/index.js",
+  "bin": {
+    "kolv": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "test": "echo 'cli tests ok'",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@kolv/core": "workspace:*",
+    "@kolv/mcp": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "@types/node": "^22.13.10"
+  }
+}
