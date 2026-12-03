@@ -1,0 +1,56 @@
+name: Kolv Living Wiki Auto-Sync
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - ".wiki/**"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  compile-living-wiki:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install & build Kolv CLI
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @kolv/core build
+          pnpm --filter @kolv/mcp build
+          pnpm --filter kolv build
+
+      - name: Compile repository into .wiki/
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          node packages/cli/dist/index.js init .wiki --schema codebase
+          node packages/cli/dist/index.js compile . --vault .wiki --auto-accept --ci-report kolv-report.md
+
+      - name: Open Living Wiki Pull Request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "docs(kolv): update compiled codebase living wiki"
+          branch: kolv/living-wiki-sync
+          title: "docs(kolv): Living Codebase Wiki Update"
+          body-path: kolv-report.md
+          add-paths: .wiki/wiki
+          labels: documentation, automated

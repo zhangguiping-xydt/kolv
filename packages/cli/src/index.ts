@@ -28,12 +28,14 @@ async function main(): Promise<void> {
   if (command === "compile") {
     const target = args[1];
     if (!target) {
-      console.error("Usage: kolv compile <path|url|repo> [--vault <dir>]");
+      console.error("Usage: kolv compile <path|url|repo> [--vault <dir>] [--force] [--auto-accept] [--ci-report <file>]");
       process.exit(1);
     }
     const vaultDir = getFlag(args, "--vault") ?? process.cwd();
+    const autoAccept = args.includes("--auto-accept");
+    const ciReportPath = getFlag(args, "--ci-report");
     const vault = new KolvVault(vaultDir);
-    vault.init();
+    vault.init({ schema: target === "." ? "codebase" : undefined });
 
     const input: CompileInput = /^https?:\/\//i.test(target)
       ? { kind: "url", value: target }
@@ -49,9 +51,36 @@ async function main(): Promise<void> {
     console.log(
       `\n✓ Staged ${result.proposals.length} proposal(s) in Review Inbox (${result.skippedSources} unchanged skipped).`
     );
+    const reportLines: string[] = [
+      "## Kolv Living Wiki Update",
+      "",
+      `- **Processed sources**: ${result.processedSources} (${result.skippedSources} unchanged skipped)`,
+      `- **Proposals generated**: ${result.proposals.length}`,
+      "",
+      "### Changes",
+    ];
     for (const p of result.proposals) {
       const alert = p.contradictions.length > 0 ? ` ⚠ ${p.contradictions.length} CONTRADICTION(S)` : "";
       console.log(`  - [${p.id}] ${p.action.toUpperCase()} wiki/${p.targetSlug}.md (+${p.stats.additions}/-${p.stats.deletions})${alert}`);
+      reportLines.push(
+        `- **${p.action.toUpperCase()}** \`wiki/${p.targetSlug}.md\` (\`+${p.stats.additions}/-${p.stats.deletions}\`) — ${p.reason}${alert}`
+      );
+      if (p.contradictions.length > 0) {
+        for (const c of p.contradictions) {
+          reportLines.push(`  > [!WARNING]\n  > **Contradiction (${c.severity})**: ${c.explanation}`);
+        }
+      }
+      if (autoAccept) {
+        vault.acceptProposal(p.id);
+      }
+    }
+    if (autoAccept && result.proposals.length > 0) {
+      console.log(`✓ Auto-accepted ${result.proposals.length} proposal(s) into wiki/`);
+    }
+    if (ciReportPath) {
+      const fs = await import("node:fs");
+      fs.writeFileSync(ciReportPath, reportLines.join("\n") + "\n", "utf8");
+      console.log(`✓ Wrote CI PR report to ${ciReportPath}`);
     }
     vault.close();
     return;

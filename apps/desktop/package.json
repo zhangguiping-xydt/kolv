@@ -1,0 +1,14 @@
+{
+  "name": "@kolv/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tauri v2 native desktop shell for Kolv",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.3.0"
+  }
+}

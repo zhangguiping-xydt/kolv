@@ -1,17 +1,36 @@
 {
   "name": "@kolv/mcp",
   "version": "0.1.0",
+  "description": "Model Context Protocol (MCP) server exposing Kolv compiled Markdown knowledge vaults to Claude Code, Cursor, and Codex.",
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
     "kolv-mcp": "./dist/index.js"
   },
+  "files": [
+    "dist"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     }
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "keywords": [
+    "kolv",
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "cursor",
+    "agent-memory"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -25,7 +44,7 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
-    "typescript": "^5.8.2",
-    "@types/node": "^22.13.10"
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2"
   }
 }

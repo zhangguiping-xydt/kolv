@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kolv",
+  "version": "0.1.0",
+  "identifier": "app.kolv.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm --filter @kolv/web dev",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "pnpm --filter @kolv/web build",
+    "frontendDist": "../../packages/web/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Kolv — Local-First AI Knowledge Compiler",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "backgroundColor": "#09090b",
+        "titleBarStyle": "Overlay"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all"
+  }
+}

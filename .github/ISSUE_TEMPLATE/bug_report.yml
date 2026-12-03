@@ -1,0 +1,28 @@
+name: Bug Report
+description: Report a bug in Kolv CLI, compiler, MCP server, or Web UI
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `kolv compile ...`
+        2. Open Review Inbox
+        3. See error...
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "macOS 15 / Node v24.x / Kolv v0.1.0 / Provider (Local / OpenAI / Ollama)"
+    validations:
+      required: true

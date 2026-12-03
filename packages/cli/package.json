@@ -1,25 +1,49 @@
 {
   "name": "kolv",
   "version": "0.1.0",
+  "description": "Kolv — The local-first AI Knowledge Compiler. Turn messy PDFs, URLs, and Git codebases into a self-evolving Markdown Wiki & MCP Brain.",
+  "license": "MIT",
   "type": "module",
-  "description": "Kolv — The local-first AI Knowledge Compiler CLI & Local Server",
   "main": "./dist/index.js",
   "bin": {
     "kolv": "./dist/index.js"
   },
+  "files": [
+    "dist",
+    "web-dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "keywords": [
+    "kolv",
+    "ai-knowledge-compiler",
+    "llm-wiki",
+    "obsidian",
+    "mcp",
+    "pkm",
+    "local-first",
+    "codebase-wiki"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "node ../../scripts/stage-cli-bundle.mjs",
     "start": "node dist/index.js",
     "test": "echo 'cli tests ok'",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist web-dist README.md LICENSE"
   },
   "dependencies": {
     "@kolv/core": "workspace:*",
     "@kolv/mcp": "workspace:*"
   },
   "devDependencies": {
-    "typescript": "^5.8.2",
-    "@types/node": "^22.13.10"
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2"
   }
 }

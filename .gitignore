@@ -7,3 +7,8 @@ dist/
 .env.local
 .kolv/index.sqlite*
 coverage/
+packages/cli/web-dist/
+packages/cli/README.md
+packages/cli/LICENSE
+*.tgz
+apps/desktop/src-tauri/target/

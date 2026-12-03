@@ -1,0 +1,23 @@
+name: Request New Source Ingestor / Connector
+description: Suggest a new input source for Kolv (e.g. Notion, Feishu, WeChat, ArXiv, Podcasts, Slack)
+labels: ["enhancement", "ingestor"]
+body:
+  - type: input
+    id: source-name
+    attributes:
+      label: Source / Platform Name
+      placeholder: "e.g. ArXiv PDF, Feishu Docs, Notion, Xiaoyuzhou Podcast, WeChat Official Account"
+    validations:
+      required: true
+  - type: textarea
+    id: example-input
+    attributes:
+      label: Example URL or File Format
+      description: Share an example link pattern or file structure so contributors can build a parser.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-citations
+    attributes:
+      label: Desired Citation Granularity
+      placeholder: "e.g. Page number, timestamp [MM:SS], heading anchor, or PR comment URL"
