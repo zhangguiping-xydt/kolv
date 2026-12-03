@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" fill="none">
+  <defs>
+    <linearGradient id="abg" x1="0" y1="0" x2="1200" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0a0a0e"/>
+      <stop offset="100%" stop-color="#0f0f17"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#818cf8"/>
+      <stop offset="50%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="440" rx="20" fill="url(#abg)" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="44" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="18" font-weight="700">Kolv Architecture · One Compiler Core, Three Scales (Personal → Codebase → Enterprise)</text>
+  <text x="36" y="66" fill="#71717a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">Plain Markdown as Source of Truth · Built-in SQLite FTS5 + 256-dim Vector RRF · Zero Docker Required</text>
+
+  <!-- Column 1: Multi-Source Inputs -->
+  <g transform="translate(36, 98)">
+    <rect width="244" height="306" rx="14" fill="#13131b" stroke="#818cf8" stroke-opacity="0.35"/>
+    <text x="18" y="28" fill="#a5b4fc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">01 · MULTI-SOURCE INGEST</text>
+
+    <rect x="14" y="46" width="216" height="52" rx="10" fill="#1a1a24" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="26" y="67" fill="#f4f4f5" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">PDF &amp; Documents</text>
+    <text x="26" y="85" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10.5">Page-level [Page N] citations</text>
+
+    <rect x="14" y="108" width="216" height="52" rx="10" fill="#1a1a24" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="26" y="129" fill="#f4f4f5" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">Git Repos &amp; PRs / Issues</text>
+    <text x="26" y="147" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10.5">Modules, symbols, ADRs, diffs</text>
+
+    <rect x="14" y="170" width="216" height="52" rx="10" fill="#1a1a24" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="26" y="191" fill="#f4f4f5" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">YouTube · B站 · Web URLs</text>
+    <text x="26" y="209" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10.5">Transcripts, chapters &amp; articles</text>
+
+    <rect x="14" y="232" width="216" height="56" rx="10" fill="#1a1a24" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="26" y="253" fill="#f4f4f5" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">Agent Learnings (MCP)</text>
+    <text x="26" y="271" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10.5">Claude Code / Cursor gotchas</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M284 251 H322" stroke="url(#flow)" stroke-width="2.2"/>
+  <polygon points="322,245 332,251 322,257" fill="#a855f7"/>
+
+  <!-- Column 2: Incremental Compiler Core -->
+  <g transform="translate(336, 98)">
+    <rect width="268" height="306" rx="14" fill="#13131b" stroke="#c084fc" stroke-opacity="0.4"/>
+    <text x="18" y="28" fill="#d8b4fe" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">02 · INCREMENTAL COMPILER</text>
+
+    <rect x="14" y="46" width="240" height="52" rx="10" fill="#1b1826" stroke="#c084fc" stroke-opacity="0.22"/>
+    <text x="26" y="67" fill="#f4f4f5" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">SHA-256 Hash Cache</text>
+    <text x="26" y="85" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10.5">Skip unchanged sources instantly</text>
+
+    <rect x="14" y="108" width="240" height="58" rx="10" fill="#1b1826" stroke="#c084fc" stroke-opacity="0.22"/>
+    <text x="26" y="129" fill="#f4f4f5" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">Tiered LLM / Offline Engine</text>
+    <text x="26" y="147" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10.5">OpenAI · Claude · Gemini · Ollama</text>
+
+    <rect x="14" y="176" width="240" height="52" rx="10" fill="#23141c" stroke="#f43f5e" stroke-opacity="0.45"/>
+    <text x="26" y="197" fill="#fda4af" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">⚠ Contradiction Detection</text>
+    <text x="26" y="215" fill="#fecdd3" font-family="ui-monospace, monospace" font-size="10.5">Cross-checks claims vs existing wiki</text>
+
+    <rect x="14" y="238" width="240" height="50" rx="10" fill="#13221d" stroke="#34d399" stroke-opacity="0.4"/>
+    <text x="26" y="259" fill="#6ee7b7" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">Git-Style Diff Review Gate</text>
+    <text x="26" y="276" fill="#a7f3d0" font-family="ui-monospace, monospace" font-size="10.5">Human Accept / Reject before write</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M608 251 H646" stroke="url(#flow)" stroke-width="2.2"/>
+  <polygon points="646,245 656,251 646,257" fill="#34d399"/>
+
+  <!-- Column 3: Local-First Storage -->
+  <g transform="translate(660, 98)">
+    <rect width="232" height="306" rx="14" fill="#13131b" stroke="#34d399" stroke-opacity="0.38"/>
+    <text x="18" y="28" fill="#6ee7b7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">03 · LOCAL-FIRST STORE</text>
+
+    <rect x="14" y="48" width="204" height="72" rx="10" fill="#15201c" stroke="#34d399" stroke-opacity="0.3"/>
+    <text x="26" y="70" fill="#ffffff" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">wiki/*.md (Truth)</text>
+    <text x="26" y="89" fill="#a7f3d0" font-family="ui-monospace, monospace" font-size="10.5">100% Obsidian compatible</text>
+    <text x="26" y="105" fill="#71717a" font-family="ui-monospace, monospace" font-size="10">[[wikilinks]] + YAML</text>
+
+    <rect x="14" y="132" width="204" height="74" rx="10" fill="#181822" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="26" y="154" fill="#f4f4f5" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">Built-in SQLite Index</text>
+    <text x="26" y="173" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10.5">FTS5 BM25 + 256d Vector</text>
+    <text x="26" y="189" fill="#71717a" font-family="ui-monospace, monospace" font-size="10">RRF + Graph Adjacency</text>
+
+    <rect x="14" y="218" width="204" height="70" rx="10" fill="#181822" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="26" y="240" fill="#f4f4f5" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">Git Auto-Snapshots</text>
+    <text x="26" y="259" fill="#a1a1aa" font-family="ui-monospace, monospace" font-size="10.5">Instant rollback &amp; audit</text>
+    <text x="26" y="275" fill="#71717a" font-family="ui-monospace, monospace" font-size="10">Team GitHub/GitLab sync</text>
+  </g>
+
+  <!-- Arrow 3 -> 4 -->
+  <path d="M896 251 H934" stroke="url(#flow)" stroke-width="2.2"/>
+  <polygon points="934,245 944,251 934,257" fill="#34d399"/>
+
+  <!-- Column 4: Human + Agent Surfaces -->
+  <g transform="translate(948, 98)">
+    <rect width="216" height="306" rx="14" fill="#13131b" stroke="#ffffff" stroke-opacity="0.14"/>
+    <text x="18" y="28" fill="#e4e4e7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">04 · INTERFACES</text>
+
+    <rect x="14" y="48" width="188" height="74" rx="10" fill="#1a1a26" stroke="#818cf8" stroke-opacity="0.35"/>
+    <text x="26" y="70" fill="#ffffff" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">Flagship Web UI</text>
+    <text x="26" y="89" fill="#c7d2fe" font-family="ui-monospace, monospace" font-size="10">Graph · Wiki · Diff</text>
+    <text x="26" y="105" fill="#71717a" font-family="ui-monospace, monospace" font-size="10">SSE Stream · Cited Q&amp;A</text>
+
+    <rect x="14" y="134" width="188" height="74" rx="10" fill="#1d1828" stroke="#c084fc" stroke-opacity="0.35"/>
+    <text x="26" y="156" fill="#ffffff" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">Native MCP Server</text>
+    <text x="26" y="175" fill="#e9d5ff" font-family="ui-monospace, monospace" font-size="10">Claude Code · Cursor</text>
+    <text x="26" y="191" fill="#71717a" font-family="ui-monospace, monospace" font-size="10">Codex · Antigravity</text>
+
+    <rect x="14" y="220" width="188" height="68" rx="10" fill="#181f1e" stroke="#34d399" stroke-opacity="0.35"/>
+    <text x="26" y="242" fill="#ffffff" font-family="-apple-system, Inter, sans-serif" font-size="12.5" font-weight="600">CLI &amp; CI Actions</text>
+    <text x="26" y="261" fill="#a7f3d0" font-family="ui-monospace, monospace" font-size="10">npx kolv compile</text>
+    <text x="26" y="276" fill="#71717a" font-family="ui-monospace, monospace" font-size="10">PR auto living-docs</text>
+  </g>
+</svg>

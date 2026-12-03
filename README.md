@@ -1,12 +1,18 @@
 <div align="center">
 
-# Kolv
+<a href="#quick-start">
+  <img src="./assets/hero-banner.svg" alt="Kolv — The Local-First AI Knowledge Compiler" width="100%" />
+</a>
 
-**The Local-First AI Knowledge Compiler**
+<br />
 
-Turn messy PDFs, web pages, notes, and Git codebases into a self-evolving, Obsidian-compatible Markdown Wiki & MCP Brain — with Git-style diff review, contradiction detection, and live knowledge graphs.
+[![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](./LICENSE)
+[![Node.js >=22.5](https://img.shields.io/badge/Node-%3E%3D22.5-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![MCP Ready](https://img.shields.io/badge/MCP-Native%20Server-c084fc?style=flat-square)](./packages/mcp)
+[![Obsidian Compatible](https://img.shields.io/badge/Obsidian-100%25%20Compatible-a78bfa?style=flat-square)](./packages/core)
+[![Zero Docker](https://img.shields.io/badge/Zero%20Docker-Built--in%20SQLite%20FTS5-38bdf8?style=flat-square)](#architecture)
 
-[English](./README.md) · [中文文档](./README_zh.md)
+**English** · [简体中文](./README_zh.md)
 
 </div>
 
@@ -14,48 +20,146 @@ Turn messy PDFs, web pages, notes, and Git codebases into a self-evolving, Obsid
 
 ## Why Kolv?
 
-- **Traditional RAG forgets to compound.** It chunks raw files and re-synthesizes answers from scratch on every prompt.
-- **Manual PKM burns you out.** Almost everyone abandons Obsidian/Notion vaults once organizing takes more effort than learning.
-- **AI Agents suffer from amnesia.** Switching between Claude Code, Cursor, and Codex means repeating architecture decisions and past lessons over and over.
+> **Stateless RAG forgets to compound. Manual PKM burns you out. AI coding agents suffer from session amnesia.**
 
-**Kolv compiles raw knowledge into durable, interlinked Markdown pages** — readable by humans (100% Obsidian-compatible) and queryable by any AI Agent via built-in **MCP**.
+- **Chunk-based RAG** re-searches raw files from scratch on every prompt — silently blending outdated docs with new ones.
+- **Traditional note apps** (Obsidian / Notion) require humans to file, tag, and link everything manually; 90% of vaults stall after 90 days.
+- **Coding agents** (Claude Code, Cursor, Codex) repeatedly forget your architecture decisions, ADRs, and hard-won gotchas across sessions.
+
+**Kolv works like an incremental compiler for knowledge:** drop in messy PDFs, web pages, YouTube/Bilibili videos, or Git repositories — Kolv compiles them into a **living, interlinked Markdown Wiki** with **Git-style diff review**, **contradiction detection**, **exact source citations**, and a **native MCP bridge** for every AI agent.
+
+---
+
+## How Kolv Compares
+
+| Capability | **Kolv** | Heavy RAG (`RAGFlow` / `Dify`) | Note Apps (`Obsidian` / `Notion`) | Agent Memory SDKs (`Mem0` / `Cognee`) | Raw LLM Wiki Scripts |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Compounding Compiled Markdown Wiki** | **Yes** | No (flat chunks) | Manual only | Opaque DB | Basic |
+| **Git-Style Diff Review & Rollback** | **Yes (Built-in UI)** | No | No | No | No |
+| **Automated Contradiction Detection** | **Yes (Alert Cards)** | No | No | Limited | Manual prompt |
+| **100% Obsidian Compatible (Zero Lock-in)** | **Yes** | No | Obsidian only | No | Partial |
+| **Dual Mode: Personal PKM + Codebase Wiki** | **Yes** | Docs only | Manual | API only | Single-purpose |
+| **Native MCP Server (Read + Propose Back)** | **Yes (1-Click)** | Partial | Plugin | Yes | Partial |
+| **Zero Docker / Zero External DB Setup** | **Yes (`node:sqlite`)** | Heavy Docker | Desktop app | Requires DBs | CLI only |
+| **Flagship Visual Graph & Cited Q&A UI** | **Yes** | Enterprise UI | Graph only | No UI | No UI |
+
+---
 
 ## Key Features
 
-- **Dual-Mode Compiler**: Works equally well for **Personal Knowledge Vaults** (papers, articles, notes) and **Living Codebase Wikis** (architecture, module maps, ADRs, gotchas).
-- **Git-Style Diff Review & Contradiction Detection**: AI never silently overwrites your notes. Every proposed edit lands in the Review Inbox with split diffs, inline source citations, and contradiction alerts — one-click **Accept & Commit** or **Reject**.
-- **100% Plain Markdown + Zero External Databases**: Pure `.md` files with `[[wikilinks]]`, Git snapshots, and built-in Node SQLite (`FTS5` + graph index). No Docker, no Neo4j, no vendor lock-in.
-- **Native MCP Server**: Connect Claude Code, Cursor, Codex, or Antigravity in one click to search, traverse the knowledge graph, and propose new learnings back into your vault.
-- **Zero-Friction Onboarding**: Includes pre-compiled interactive demo vaults so you can explore the Knowledge Graph, Diff Review, and Cited Q&A immediately — no API key required.
+- **Multi-Source Smart Ingestors**
+  - **PDFs** with local page-by-page extraction (`[Page N/Total]` citation pinning) & browser drag-and-drop.
+  - **Git Codebases, PRs & Issues** — scans local repos (modules, exports, commits) or public GitHub PR/Issue/Repo URLs into living architecture docs & ADRs.
+  - **YouTube & Bilibili (B站)** — extracts transcripts/timestamps, chapters, and video metadata automatically.
+- **Git-Style Diff Review Gate & Contradiction Alerts**
+  - AI **never silently overwrites your notes**. Every compiled update lands in the **Review Inbox** with line-numbered red/green diffs, inline source evidence, and side-by-side **Contradiction Detected** cards. Click **Accept & Commit** to write Markdown + record a Git snapshot.
+- **Hybrid Retrieval with Zero External Databases**
+  - Built directly on Node's native `node:sqlite`: combines **`FTS5` BM25 lexical search** + **local 256-dim semantic vector cosine similarity (RRF)** + **1-hop wikilink graph expansion**. Delete `.kolv/index.sqlite` anytime — it rebuilds deterministically from your Markdown files in milliseconds.
+- **Real-Time SSE Streaming Compiler**
+  - Watch the compiler scan, hash-check (skipping unchanged files), extract, synthesize cross-links, and detect contradictions live.
+- **Bi-Directional Native MCP Server**
+  - Connect **Claude Code**, **Cursor**, **Codex**, or **Antigravity** in one click. Agents can search, read, traverse the knowledge graph, inspect contradictions, and call `kolv_propose_knowledge` to stage new gotchas into your Review Inbox.
+- **Zero-Friction Demo Mode**
+  - Ships with **2 pre-compiled interactive demo vaults** (*AI Systems Research* & *Kolv Codebase Living Wiki*) — explore the Knowledge Graph, Contradiction Diffs, and Cited Q&A immediately with **no API key required**.
 
-## Quick Start
-
-```bash
-# Install dependencies & build
-pnpm install
-pnpm build
-
-# Launch the local web UI with built-in interactive demo vaults
-pnpm serve
-
-# Or use the CLI directly
-npx kolv init ./my-vault --schema personal
-npx kolv compile ./raw-notes ./my-repo
-npx kolv serve
-npx kolv mcp
-```
+---
 
 ## Architecture
+
+<p align="center">
+  <img src="./assets/architecture.svg" alt="Kolv System Architecture" width="100%" />
+</p>
 
 ```text
 kolv/
 ├── packages/
-│   ├── core/   # Knowledge compiler, codebase scanner, SQLite FTS5/graph index, Git diff gate
-│   ├── mcp/    # Standard stdio MCP server for Claude Code / Cursor / Codex / Antigravity
-│   ├── cli/    # CLI (init, compile, review, search, serve, mcp) + local HTTP/SSE API server
-│   └── web/    # Dark-mode flagship Web UI (Graph, Wiki Editor, Diff Review Inbox, Q&A)
+│   ├── core/   # Multi-source ingestors (PDF/YT/Bili/GitHub/Repo), SQLite FTS5+Vector RRF, Diff Gate
+│   ├── mcp/    # Standard stdio MCP server (5 read + propose tools for AI coding agents)
+│   ├── cli/    # CLI (init / compile / review / search / serve / mcp) + HTTP/SSE local server
+│   └── web/    # Dark-mode flagship UI (Live Graph, Wiki Editor, Diff Inbox, SSE Compiler & Q&A)
+└── assets/     # Brand SVG logo, Hero Banner & Architecture visuals
 ```
+
+---
+
+## Quick Start (60 Seconds)
+
+> Requires **Node.js >= 22.5** (uses built-in `node:sqlite` — zero Docker, zero native compilation).
+
+```bash
+# 1. Clone, install & build
+git clone https://github.com/your-org/kolv.git
+cd kolv
+pnpm install && pnpm build
+
+# 2. Launch the flagship Web UI with built-in zero-key demo vaults
+pnpm serve
+# ➜ Open http://127.0.0.1:4789
+```
+
+### CLI Workflow
+
+```bash
+# Initialize a personal or codebase vault
+npx kolv init ./my-vault --schema personal
+npx kolv init ./repo-wiki --schema codebase
+
+# Compile a PDF, folder, Git repo, YouTube/Bilibili video, or GitHub PR
+npx kolv compile ./papers/hybrid-retrieval.pdf --vault ./my-vault
+npx kolv compile https://github.com/owner/repo/pull/42 --vault ./repo-wiki
+npx kolv compile /path/to/local/git-repo --vault ./repo-wiki
+
+# Review & accept staged diffs from terminal (or in the Web UI)
+npx kolv review --vault ./my-vault
+npx kolv review --accept <proposal-id> --vault ./my-vault
+
+# Hybrid FTS5 + Vector search
+npx kolv search "SQLite WAL concurrency" --vault ./repo-wiki
+```
+
+### 1-Click MCP Setup (Claude Code / Cursor / Codex)
+
+```bash
+# Claude Code (one-line command)
+claude mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
+```
+
+Or add to Cursor / Claude Desktop `mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "kolv": {
+      "command": "npx",
+      "args": ["-y", "kolv", "mcp", "/path/to/your/vault"]
+    }
+  }
+}
+```
+
+### Supported LLM Providers
+
+Works out of the box with the built-in **Zero-Key Offline Compiler**, or plug in your preferred model in Settings / env vars:
+- **OpenAI / DeepSeek / OpenRouter** (`OPENAI_API_KEY` + custom Base URL)
+- **Anthropic Claude** (`ANTHROPIC_API_KEY`)
+- **Google Gemini** (`GEMINI_API_KEY`)
+- **Local Ollama** (100% air-gapped & enterprise-safe)
+
+---
+
+## Roadmap
+
+- [x] **v0.1**: Core local-first Markdown compiler, SQLite FTS5 + 256-dim vector RRF hybrid search, Git-style Diff Review & Contradiction Detection, PDF/YouTube/Bilibili/GitHub PR/Codebase ingestors, SSE streaming UI, Native MCP Server
+- [ ] **v0.2**: Official GitHub Action (`.github/workflows/kolv-wiki.yml`) to auto-update repo `.wiki/` on PR merge, Tree-sitter AST call-graph extraction, `npm publish` (`npx kolv`)
+- [ ] **v0.3**: Tauri v2 lightweight native desktop app (macOS / Windows / Linux) & Chrome clipper extension
+- [ ] **v1.0**: Team self-hosted Docker mode, Feishu/Lark / Confluence / Notion / Slack enterprise connectors, collaborative PR-based knowledge review
+
+---
+
+## Contributing
+
+Contributions are warmly welcomed — especially new **Source Ingestors** (WeChat, Notion, Feishu, Podcasts, ArXiv) and **Domain Compilation Schemas** (Research, Codebase, Investment, SOPs).
 
 ## License
 
-MIT
+MIT © [Kolv Contributors](./LICENSE)

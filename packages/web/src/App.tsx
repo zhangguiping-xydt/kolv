@@ -129,9 +129,11 @@ export function App() {
         {/* Brand Header */}
         <div className="flex items-center justify-between border-b border-white/8 px-4 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 via-violet-500 to-emerald-400 text-xs font-black text-zinc-950 shadow-lg shadow-indigo-500/20">
-              K
-            </div>
+            <img
+              src="/favicon.svg"
+              alt="Kolv"
+              className="h-7 w-7 rounded-lg shadow-lg shadow-indigo-500/20"
+            />
             <div>
               <div className="text-sm font-bold tracking-tight text-white">Kolv</div>
               <div className="text-[10px] font-medium text-zinc-500">AI Knowledge Compiler</div>
