@@ -120,11 +120,22 @@ export interface SearchHit {
   snippet: string;
   score: number;
   tags: string[];
+  matchMode?: "hybrid" | "lexical" | "vector";
 }
 
 export interface IngestedSource {
   id: string;
-  kind: "markdown" | "text" | "url" | "codebase" | "note";
+  kind:
+    | "markdown"
+    | "text"
+    | "pdf"
+    | "url"
+    | "youtube"
+    | "bilibili"
+    | "github-pr"
+    | "github-repo"
+    | "codebase"
+    | "note";
   name: string;
   origin: string;
   contentHash: string;
@@ -133,15 +144,17 @@ export interface IngestedSource {
 }
 
 export interface CompileInput {
-  kind: "path" | "url" | "text" | "codebase";
+  kind: "path" | "url" | "text" | "codebase" | "file-base64";
   value: string;
   title?: string;
+  filename?: string;
 }
 
 export interface CompileEvent {
   stage: "scan" | "hash" | "extract" | "synthesize" | "contradiction" | "stage" | "done";
   message: string;
   progress: number;
+  timestamp?: string;
   detail?: Record<string, unknown>;
 }
 

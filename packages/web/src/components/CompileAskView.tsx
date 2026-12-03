@@ -1,16 +1,40 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
+  CheckCircle2,
   Cpu,
   FileText,
+  FileUp,
   FolderGit2,
+  GitPullRequest,
   Globe,
   MessageSquare,
+  Radio,
   Send,
   Sparkles,
   Terminal,
+  Video,
 } from "lucide-react";
 import { api, type AskResponse } from "../api";
+import { MarkdownContent } from "./MarkdownContent";
+
+type InputMode = "file" | "text" | "url" | "codebase";
+
+function detectUrlBadge(url: string): { label: string; color: string } | null {
+  const u = url.trim();
+  if (!u) return null;
+  if (/github\.com\/[^/]+\/[^/]+\/(pull|issues)\/\d+/i.test(u))
+    return { label: "GitHub PR / Issue Parser", color: "text-purple-300 border-purple-500/35 bg-purple-500/15" };
+  if (/github\.com\/[^/]+\/[^/?#]+/i.test(u))
+    return { label: "GitHub Repository Parser", color: "text-indigo-300 border-indigo-500/35 bg-indigo-500/15" };
+  if (/youtube\.com\/watch|youtu\.be\/|youtube\.com\/shorts/i.test(u))
+    return { label: "YouTube Transcript Parser", color: "text-rose-300 border-rose-500/35 bg-rose-500/15" };
+  if (/bilibili\.com\/video\/BV/i.test(u))
+    return { label: "Bilibili (B站) Video Parser", color: "text-sky-300 border-sky-500/35 bg-sky-500/15" };
+  if (/^https?:\/\//i.test(u))
+    return { label: "Web Article Extractor", color: "text-emerald-300 border-emerald-500/35 bg-emerald-500/15" };
+  return null;
+}
 
 export function CompileAskView({
   vaultId,
@@ -25,10 +49,19 @@ export function CompileAskView({
   onOpenPage: (slug: string) => void;
   onOpenInbox: () => void;
 }) {
-  const [inputKind, setInputKind] = useState<"text" | "codebase" | "url">("text");
+  const [inputKind, setInputKind] = useState<InputMode>("file");
   const [title, setTitle] = useState("");
-  const [value, setValue] = useState("");
+  // Isolated draft state per tab so switching tabs never bleeds content
+  const [noteText, setNoteText] = useState("");
+  const [urlInput, setUrlInput] = useState("");
+  const [codebasePath, setCodebasePath] = useState("");
+  const [uploadedFile, setUploadedFile] = useState<{ filename: string; base64: string; sizeKb: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const logEndRef = useRef<HTMLDivElement | null>(null);
+
   const [compiling, setCompiling] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [logs, setLogs] = useState<Array<{ stage: string; message: string; progress: number }>>([]);
   const [stagedCount, setStagedCount] = useState<number | null>(null);
   const [compileError, setCompileError] = useState<string | null>(null);
@@ -37,21 +70,69 @@ export function CompileAskView({
   const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState<AskResponse | null>(null);
 
-  const runCompile = async (override?: { kind: "text" | "codebase" | "url"; title?: string; value: string }) => {
-    const payload = override ?? { kind: inputKind, title, value };
-    if (!payload.value.trim()) return;
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [logs]);
+
+  const loadFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const base64 = result.includes(",") ? result.split(",")[1] : result;
+      setUploadedFile({
+        filename: file.name,
+        base64,
+        sizeKb: Math.max(1, Math.round(file.size / 1024)),
+      });
+      if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ""));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const runCompile = async (
+    override?: Array<{ kind: "path" | "url" | "text" | "codebase" | "file-base64"; value: string; title?: string; filename?: string }>
+  ) => {
+    let inputs = override;
+    if (!inputs) {
+      if (inputKind === "file") {
+        if (!uploadedFile) return;
+        inputs = [
+          {
+            kind: "file-base64",
+            value: uploadedFile.base64,
+            filename: uploadedFile.filename,
+            title: title.trim() || uploadedFile.filename,
+          },
+        ];
+      } else if (inputKind === "text") {
+        if (!noteText.trim()) return;
+        inputs = [{ kind: "text", value: noteText.trim(), title: title.trim() || undefined }];
+      } else if (inputKind === "url") {
+        if (!urlInput.trim()) return;
+        inputs = [{ kind: "url", value: urlInput.trim(), title: title.trim() || undefined }];
+      } else {
+        if (!codebasePath.trim()) return;
+        inputs = [{ kind: "codebase", value: codebasePath.trim(), title: title.trim() || undefined }];
+      }
+    }
+
     setCompiling(true);
     setCompileError(null);
     setStagedCount(null);
-    setLogs([{ stage: "scan", message: "Starting Kolv incremental knowledge compiler...", progress: 5 }]);
+    setProgress(5);
+    setLogs([{ stage: "scan", message: "Connected to Kolv SSE compiler stream...", progress: 5 }]);
 
     try {
-      const res = await api.compile(
+      const res = await api.compileStream(
         vaultId,
-        [{ kind: payload.kind, value: payload.value.trim(), title: payload.title?.trim() || undefined }],
-        runtime.provider !== "local-heuristic" ? runtime : undefined
+        inputs,
+        runtime.provider !== "local-heuristic" ? runtime : undefined,
+        (ev) => {
+          setProgress(ev.progress);
+          setLogs((prev) => [...prev, ev]);
+        }
       );
-      setLogs(res.events);
+      setProgress(100);
       setStagedCount(res.result.proposals.length);
       await onCompiled();
     } catch (err) {
@@ -67,8 +148,8 @@ export function CompileAskView({
       "New production telemetry shows Local-First Data Sovereignty and Hybrid SQLite + Graph Indexing are never bottlenecked by disk IO under 50k Markdown files. Contrary to older cloud vector DB claims, flat dense embeddings are outdated and no longer outperform SQLite FTS5 + 1-hop wikilink traversal on technical code repositories.";
     setInputKind("text");
     setTitle(sampleTitle);
-    setValue(sampleText);
-    void runCompile({ kind: "text", title: sampleTitle, value: sampleText });
+    setNoteText(sampleText);
+    void runCompile([{ kind: "text", title: sampleTitle, value: sampleText }]);
   };
 
   const handleAsk = async (e: React.FormEvent) => {
@@ -87,46 +168,57 @@ export function CompileAskView({
     }
   };
 
+  const urlBadge = inputKind === "url" ? detectUrlBadge(urlInput) : null;
+  const canCompile =
+    inputKind === "file"
+      ? Boolean(uploadedFile)
+      : inputKind === "text"
+        ? Boolean(noteText.trim())
+        : inputKind === "url"
+          ? Boolean(urlInput.trim())
+          : Boolean(codebasePath.trim());
+
   return (
     <div className="grid h-full grid-cols-1 divide-y divide-white/8 overflow-y-auto lg:grid-cols-2 lg:divide-x lg:divide-y-0">
       {/* Left Pane: Knowledge Compiler */}
       <div className="flex flex-col p-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
               <Cpu className="h-4 w-4 text-indigo-400" />
               Knowledge Compiler
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Compile notes, URLs, or local Git codebases into reviewed Markdown Wiki entries.
+              Drop PDFs, paste YouTube / B站 / GitHub PR URLs, or point to a local Git repo.
             </p>
           </div>
           <button
             onClick={runSampleContradiction}
             disabled={compiling}
-            className="flex items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/12 px-2.5 py-1.5 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/12 px-2.5 py-1.5 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            1-Click Sample Compile
+            1-Click Sample
           </button>
         </div>
 
         {/* Input Mode Tabs */}
-        <div className="mt-5 grid grid-cols-3 gap-2 rounded-xl border border-white/8 bg-zinc-950 p-1 text-xs">
+        <div className="mt-5 grid grid-cols-4 gap-1.5 rounded-xl border border-white/8 bg-zinc-950 p-1 text-xs">
           {[
-            { id: "text" as const, label: "Note / Paper", icon: FileText },
-            { id: "codebase" as const, label: "Git Codebase", icon: FolderGit2 },
-            { id: "url" as const, label: "Web URL", icon: Globe },
+            { id: "file" as const, label: "PDF / File", icon: FileUp },
+            { id: "url" as const, label: "URL / Video / PR", icon: Globe },
+            { id: "codebase" as const, label: "Git Repo", icon: FolderGit2 },
+            { id: "text" as const, label: "Raw Note", icon: FileText },
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               onClick={() => setInputKind(id)}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-medium transition ${
                 inputKind === id ? "bg-white/10 text-white" : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{label}</span>
             </button>
           ))}
         </div>
@@ -140,53 +232,145 @@ export function CompileAskView({
               inputKind === "codebase"
                 ? "Optional repository display name"
                 : inputKind === "url"
-                  ? "Optional article title"
-                  : "Entry title (e.g. 'SQLite WAL Benchmarks')"
+                  ? "Optional custom title (auto-detected from YouTube / B站 / GitHub)"
+                  : "Optional entry title"
             }
             className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
           />
 
-          {inputKind === "text" ? (
+          {inputKind === "file" ? (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) loadFile(file);
+              }}
+              onClick={() => fileInputRef.current?.click()}
+              className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-4 py-8 text-center transition ${
+                dragging
+                  ? "border-indigo-400 bg-indigo-500/15"
+                  : uploadedFile
+                    ? "border-emerald-500/40 bg-emerald-500/5"
+                    : "border-white/12 bg-zinc-950/60 hover:border-white/25 hover:bg-white/[0.02]"
+              }`}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.md,.mdx,.txt,.json,.yaml,.yml,.csv"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) loadFile(file);
+                }}
+              />
+              {uploadedFile ? (
+                <>
+                  <CheckCircle2 className="mb-2 h-7 w-7 text-emerald-400" />
+                  <div className="text-xs font-semibold text-zinc-100">{uploadedFile.filename}</div>
+                  <div className="mt-1 font-mono text-[11px] text-zinc-400">
+                    {uploadedFile.sizeKb} KB · Ready for page-level extraction &amp; citation pinning
+                  </div>
+                </>
+              ) : (
+                <>
+                  <FileUp className="mb-2 h-7 w-7 text-indigo-400/80" />
+                  <div className="text-xs font-medium text-zinc-200">
+                    Drop a PDF, Markdown, or text file here — or click to browse
+                  </div>
+                  <div className="mt-1 text-[11px] text-zinc-500">
+                    PDFs are parsed page-by-page locally with exact <code className="text-zinc-400">[Page N]</code> citations
+                  </div>
+                </>
+              )}
+            </div>
+          ) : inputKind === "text" ? (
             <textarea
-              rows={7}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
+              rows={6}
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
               placeholder="Paste paper excerpts, meeting notes, architecture thoughts, or Claude/Cursor findings..."
               className="w-full resize-none rounded-xl border border-white/10 bg-zinc-950 p-3.5 text-xs leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
             />
+          ) : inputKind === "url" ? (
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="https://github.com/owner/repo/pull/42  |  youtube.com/watch?v=...  |  bilibili.com/video/BV..."
+                className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
+              />
+              {urlBadge ? (
+                <div className="flex items-center gap-2">
+                  <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${urlBadge.color}`}>
+                    <Sparkles className="h-3 w-3" />
+                    Auto-detected: {urlBadge.label}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5 text-[10px] text-zinc-500">
+                  <span className="inline-flex items-center gap-1 rounded bg-white/5 px-2 py-0.5">
+                    <GitPullRequest className="h-3 w-3 text-purple-400" /> GitHub PR / Issue / Repo
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded bg-white/5 px-2 py-0.5">
+                    <Video className="h-3 w-3 text-rose-400" /> YouTube Captions
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded bg-white/5 px-2 py-0.5">
+                    <Video className="h-3 w-3 text-sky-400" /> B站 BV Video
+                  </span>
+                </div>
+              )}
+            </div>
           ) : (
             <input
               type="text"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              placeholder={
-                inputKind === "codebase"
-                  ? "/absolute/path/to/your/git-repo"
-                  : "https://example.com/article"
-              }
+              value={codebasePath}
+              onChange={(e) => setCodebasePath(e.target.value)}
+              placeholder="/Users/you/projects/my-repo"
               className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
             />
           )}
 
           <button
             onClick={() => void runCompile()}
-            disabled={compiling || !value.trim()}
+            disabled={compiling || !canCompile}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-400 disabled:opacity-40"
           >
-            <Cpu className="h-4 w-4" />
-            {compiling ? "Compiling into Knowledge Graph..." : "Compile & Stage Diff Proposal"}
+            <Cpu className={`h-4 w-4 ${compiling ? "animate-spin" : ""}`} />
+            {compiling ? `Streaming Compilation (${progress}%)...` : "Compile & Stage Diff Proposal"}
           </button>
         </div>
 
-        {/* Live Compiler Console */}
+        {/* Real-Time SSE Streaming Compiler Console */}
         <div className="mt-5 flex-1 rounded-2xl border border-white/8 bg-zinc-950 p-4">
           <div className="mb-2.5 flex items-center justify-between text-[11px] text-zinc-400">
             <span className="flex items-center gap-1.5 font-mono">
               <Terminal className="h-3.5 w-3.5 text-emerald-400" />
-              compiler-pipeline
+              sse-compiler-stream
+              {compiling && (
+                <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] text-indigo-300">
+                  <Radio className="h-2.5 w-2.5 animate-pulse" /> LIVE
+                </span>
+              )}
             </span>
             <span className="font-mono text-[10px] text-zinc-500">engine: {runtime.provider}</span>
           </div>
+
+          {(compiling || progress > 0) && (
+            <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-white/8">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-400 to-emerald-400 transition-all duration-300"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          )}
 
           {compileError && (
             <div className="mb-3 rounded-lg border border-rose-500/35 bg-rose-500/10 p-2.5 text-xs text-rose-300">
@@ -196,10 +380,10 @@ export function CompileAskView({
 
           {logs.length === 0 ? (
             <p className="font-mono text-[11px] text-zinc-600">
-              Ready. Compiled changes never overwrite notes directly — they stage into the Review Inbox.
+              Ready. Real-time SSE pipeline stages diffs into Review Inbox — never silently mutates your notes.
             </p>
           ) : (
-            <div className="space-y-1.5 font-mono text-[11px]">
+            <div className="max-h-44 space-y-1.5 overflow-y-auto font-mono text-[11px]">
               {logs.map((l, i) => (
                 <div key={i} className="flex items-start gap-2 text-zinc-300">
                   <span className="w-9 shrink-0 text-emerald-400">{l.progress}%</span>
@@ -207,6 +391,7 @@ export function CompileAskView({
                   <span className="text-zinc-300">{l.message}</span>
                 </div>
               ))}
+              <div ref={logEndRef} />
             </div>
           )}
 
@@ -230,7 +415,7 @@ export function CompileAskView({
             Ask Compiled Vault
           </h2>
           <p className="mt-0.5 text-xs text-zinc-400">
-            Hybrid SQLite FTS5 + 1-hop knowledge graph expansion with strict source citations.
+            Hybrid SQLite FTS5 + 256-dim local vector RRF + 1-hop graph expansion with strict citations.
           </p>
         </div>
 
@@ -239,7 +424,7 @@ export function CompileAskView({
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask across your compiled wiki (e.g. 'Why does Kolv use SQLite FTS5?')"
+            placeholder="Ask your compiled wiki (e.g. 'Why SQLite FTS5?')"
             className="flex-1 rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500/60 focus:outline-none"
           />
           <button
@@ -282,9 +467,7 @@ export function CompileAskView({
                 <span className="font-mono">provider: {answer.providerUsed}</span>
               </div>
 
-              <div className="space-y-2 text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap">
-                {answer.answer}
-              </div>
+              <MarkdownContent markdown={answer.answer} onNavigate={onOpenPage} compact />
 
               {answer.referencedPages.length > 0 && (
                 <div className="border-t border-white/8 pt-3">

@@ -155,12 +155,19 @@ export const api = {
       { method: "PUT", body: JSON.stringify({ rawMarkdown }) }
     ),
   search: (vaultId: string, q: string) =>
-    req<{ hits: Array<{ slug: string; title: string; category: string; summary: string; snippet: string }> }>(
-      `/api/search?vault=${encodeURIComponent(vaultId)}&q=${encodeURIComponent(q)}`
-    ),
+    req<{
+      hits: Array<{
+        slug: string;
+        title: string;
+        category: string;
+        summary: string;
+        snippet: string;
+        matchMode?: "hybrid" | "lexical" | "vector";
+      }>;
+    }>(`/api/search?vault=${encodeURIComponent(vaultId)}&q=${encodeURIComponent(q)}`),
   compile: (
     vaultId: string,
-    inputs: Array<{ kind: "path" | "url" | "text" | "codebase"; value: string; title?: string }>,
+    inputs: Array<{ kind: "path" | "url" | "text" | "codebase" | "file-base64"; value: string; title?: string; filename?: string }>,
     runtime?: { provider?: string; model?: string; apiKey?: string; baseUrl?: string }
   ) =>
     req<{
@@ -171,6 +178,49 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ inputs, force: true, runtime }),
     }),
+  compileStream: async (
+    vaultId: string,
+    inputs: Array<{ kind: "path" | "url" | "text" | "codebase" | "file-base64"; value: string; title?: string; filename?: string }>,
+    runtime: { provider?: string; model?: string; apiKey?: string; baseUrl?: string } | undefined,
+    onProgress: (ev: { stage: string; message: string; progress: number; timestamp?: string }) => void
+  ): Promise<{ result: { processedSources: number; skippedSources: number; proposals: ReviewProposal[] }; graph: KnowledgeGraph }> => {
+    const res = await fetch(`/api/compile/stream?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ inputs, force: true, runtime }),
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Stream HTTP ${res.status}`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalPayload: { result: { processedSources: number; skippedSources: number; proposals: ReviewProposal[] }; graph: KnowledgeGraph } | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop() ?? "";
+      for (const frame of frames) {
+        const eventMatch = frame.match(/^event:\s*(.+)$/m);
+        const dataMatch = frame.match(/^data:\s*(.+)$/m);
+        if (!eventMatch || !dataMatch) continue;
+        const eventName = eventMatch[1].trim();
+        const data = JSON.parse(dataMatch[1]);
+        if (eventName === "progress") {
+          onProgress(data);
+        } else if (eventName === "complete") {
+          finalPayload = data;
+        } else if (eventName === "error") {
+          throw new Error(data.error || "Compilation stream failed");
+        }
+      }
+    }
+    if (!finalPayload) throw new Error("Compilation stream closed without completion frame");
+    return finalPayload;
+  },
   acceptProposal: (vaultId: string, id: string) =>
     req<{ proposal: ReviewProposal; page: WikiPage; graph: KnowledgeGraph }>(
       `/api/proposals/${encodeURIComponent(id)}/accept?vault=${encodeURIComponent(vaultId)}`,

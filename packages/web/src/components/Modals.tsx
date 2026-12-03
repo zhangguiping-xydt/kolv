@@ -18,7 +18,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-xl rounded-2xl border border-white/12 bg-zinc-950 p-6 shadow-2xl">
+      <div className="w-full max-w-2xl rounded-2xl border border-white/12 bg-zinc-950 p-6 shadow-2xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Plug className="h-4 w-4 text-indigo-400" />
@@ -48,14 +48,17 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                   {copied === "cli" ? "Copied" : "Copy"}
                 </button>
               </div>
-              <pre className="overflow-x-auto rounded-xl border border-white/8 bg-black/60 p-3 font-mono text-[11px] text-emerald-300">
+              <pre className="whitespace-pre-wrap break-all rounded-xl border border-white/8 bg-black/60 p-3 font-mono text-[11px] text-emerald-300">
                 {data.claudeCodeCmd}
               </pre>
             </div>
 
             <div>
               <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-300">
-                <span>Cursor / Claude Desktop / Generic MCP (`mcp.json`)</span>
+                <span className="flex items-center gap-1.5">
+                  Cursor / Claude Desktop / Generic MCP
+                  <code className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-indigo-300">mcp.json</code>
+                </span>
                 <button
                   onClick={() => copy("json", data.jsonConfig)}
                   className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"

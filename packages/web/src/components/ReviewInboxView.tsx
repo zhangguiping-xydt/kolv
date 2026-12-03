@@ -134,9 +134,9 @@ export function ReviewInboxView({
         ) : (
           <>
             {/* Proposal Action Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/8 bg-zinc-950/80 px-6 py-3.5">
-              <div>
-                <div className="flex items-center gap-2">
+            <div className="flex items-start justify-between gap-4 border-b border-white/8 bg-zinc-950/80 px-6 py-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-sm font-semibold text-white">{active.title}</h2>
                   <button
                     onClick={() => onOpenPage(active.targetSlug)}
@@ -144,14 +144,15 @@ export function ReviewInboxView({
                   >
                     wiki/{active.targetSlug}.md
                   </button>
+                  <span className="rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[10px] text-zinc-400">
+                    {active.proposedBy}
+                  </span>
                 </div>
-                <p className="mt-0.5 text-xs text-zinc-400">
-                  Proposed by <span className="text-zinc-200">{active.proposedBy}</span> · {active.reason}
-                </p>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-400">{active.reason}</p>
               </div>
 
               {active.status === "pending" ? (
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     onClick={() => handleAction(active.id, "reject")}
                     disabled={busyId === active.id}
@@ -163,14 +164,14 @@ export function ReviewInboxView({
                   <button
                     onClick={() => handleAction(active.id, "accept")}
                     disabled={busyId === active.id}
-                    className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:opacity-50"
+                    className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:opacity-50"
                   >
                     <GitCommit className="h-3.5 w-3.5" />
-                    {busyId === active.id ? "Committing..." : "Accept & Commit to Git"}
+                    {busyId === active.id ? "Committing..." : "Accept & Commit"}
                   </button>
                 </div>
               ) : (
-                <span className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-zinc-300 uppercase">
+                <span className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-zinc-300 uppercase">
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
                   {active.status}
                 </span>
@@ -184,10 +185,15 @@ export function ReviewInboxView({
                   key={c.id}
                   className="rounded-2xl border border-rose-500/40 bg-gradient-to-br from-rose-500/12 via-rose-950/20 to-zinc-950 p-4"
                 >
-                  <div className="flex items-center gap-2 text-xs font-semibold text-rose-300">
-                    <AlertTriangle className="h-4 w-4 text-rose-400" />
-                    CONTRADICTION DETECTED ({c.severity.toUpperCase()} SEVERITY)
-                    <span className="ml-auto font-mono text-[11px] font-normal text-rose-300/70">{c.sourceRef}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 font-semibold text-rose-300">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                      <span>CONTRADICTION DETECTED</span>
+                      <span className="rounded bg-rose-500/25 px-1.5 py-0.5 font-mono text-[10px] uppercase text-rose-200">
+                        {c.severity}
+                      </span>
+                    </div>
+                    <span className="whitespace-nowrap font-mono text-[11px] text-rose-300/75">{c.sourceRef}</span>
                   </div>
                   <p className="mt-1.5 text-xs text-zinc-300">{c.explanation}</p>
 

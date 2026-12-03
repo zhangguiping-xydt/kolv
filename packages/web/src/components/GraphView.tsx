@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowUpRight, GitPullRequest, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, GitPullRequest, MousePointerClick, Sparkles } from "lucide-react";
 import type { GraphNode, KnowledgeGraph } from "../api";
 
 interface SimNode extends GraphNode {
@@ -30,6 +30,35 @@ function colorFor(cat: string): string {
   return CATEGORY_COLORS[cat] ?? "#818cf8";
 }
 
+function wrapLabel(title: string, maxCharsPerLine = 22): string[] {
+  if (title.length <= maxCharsPerLine) return [title];
+  const words = title.split(/\s+/);
+  const lines: string[] = [];
+  let current = "";
+  for (const w of words) {
+    if (!current) {
+      current = w;
+    } else if (current.length + 1 + w.length <= maxCharsPerLine) {
+      current += " " + w;
+    } else {
+      lines.push(current);
+      current = w;
+      if (lines.length === 1 && current.length > maxCharsPerLine) {
+        current = current.slice(0, maxCharsPerLine - 1) + "…";
+        break;
+      }
+    }
+  }
+  if (current) {
+    if (lines.length >= 2) {
+      lines[1] = (lines[1] + " " + current).slice(0, maxCharsPerLine - 1) + "…";
+    } else {
+      lines.push(current);
+    }
+  }
+  return lines.slice(0, 2);
+}
+
 export function GraphView({
   graph,
   onSelectPage,
@@ -45,6 +74,10 @@ export function GraphView({
   const dragRef = useRef<{ node: SimNode | null; moved: boolean }>({ node: null, moved: false });
   const hoverRef = useRef<SimNode | null>(null);
   const [selected, setSelected] = useState<GraphNode | null>(null);
+
+  useEffect(() => {
+    setSelected(null);
+  }, [graph.stats.pageCount, graph.nodes[0]?.id]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -66,23 +99,23 @@ export function GraphView({
     resize();
     window.addEventListener("resize", resize);
 
-    // Initialize node positions in a clean golden-angle spiral
     const existingPos = new Map(simRef.current.map((n) => [n.id, { x: n.x, y: n.y }]));
     const cx = width / 2;
     const cy = height / 2;
-    const spread = Math.min(width, height) * 0.28;
+    const spreadX = Math.min(width * 0.34, 340);
+    const spreadY = Math.min(height * 0.32, 230);
 
     const nodes: SimNode[] = graph.nodes.map((n, i) => {
       const prev = existingPos.get(n.id);
-      const angle = i * 2.39996;
-      const r = spread * Math.sqrt((i + 1) / Math.max(1, graph.nodes.length));
+      const angle = (i / Math.max(1, graph.nodes.length)) * Math.PI * 2 - Math.PI / 2;
+      const ring = i % 2 === 0 ? 1.0 : 0.72;
       return {
         ...n,
-        x: prev ? prev.x : cx + Math.cos(angle) * r,
-        y: prev ? prev.y : cy + Math.sin(angle) * r,
+        x: prev ? prev.x : cx + Math.cos(angle) * spreadX * ring,
+        y: prev ? prev.y : cy + Math.sin(angle) * spreadY * ring,
         vx: 0,
         vy: 0,
-        radius: Math.min(20, 9 + n.degree * 1.8),
+        radius: Math.min(19, 10 + n.degree * 1.5),
       };
     });
     simRef.current = nodes;
@@ -93,12 +126,11 @@ export function GraphView({
 
     const step = () => {
       tick++;
-      // Physics forces
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i];
-        // Gentle pull to center
-        a.vx += (width / 2 - a.x) * 0.0016;
-        a.vy += (height / 2 - a.y) * 0.0016;
+        // Gentle pull toward center
+        a.vx += (width / 2 - a.x) * 0.0012;
+        a.vy += (height / 2 - a.y) * 0.0014;
 
         for (let j = i + 1; j < nodes.length; j++) {
           const b = nodes[j];
@@ -106,9 +138,12 @@ export function GraphView({
           const dy = b.y - a.y;
           const distSq = dx * dx + dy * dy + 0.01;
           const dist = Math.sqrt(distSq);
-          const repulse = 5200 / distSq;
-          const fx = (dx / dist) * repulse;
-          const fy = (dy / dist) * repulse;
+          // Stronger repulsion to prevent label overlap
+          const repulse = 12500 / distSq;
+          const minDist = 175;
+          const extra = dist < minDist ? (minDist - dist) * 0.035 : 0;
+          const fx = (dx / dist) * (repulse + extra);
+          const fy = (dy / dist) * (repulse + extra);
           a.vx -= fx;
           a.vy -= fy;
           b.vx += fx;
@@ -116,7 +151,6 @@ export function GraphView({
         }
       }
 
-      // Edge springs
       for (const e of graph.edges) {
         const a = nodeMap.get(e.source);
         const b = nodeMap.get(e.target);
@@ -124,8 +158,8 @@ export function GraphView({
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const ideal = 165;
-        const force = (dist - ideal) * 0.007;
+        const ideal = 220;
+        const force = (dist - ideal) * 0.0055;
         const fx = (dx / dist) * force;
         const fy = (dy / dist) * force;
         a.vx += fx;
@@ -140,20 +174,26 @@ export function GraphView({
           n.vy = 0;
           continue;
         }
-        n.vx *= 0.86;
-        n.vy *= 0.86;
-        n.x = Math.max(60, Math.min(width - 60, n.x + n.vx));
-        n.y = Math.max(60, Math.min(height - 60, n.y + n.vy));
+        n.vx *= 0.84;
+        n.vy *= 0.84;
+        n.x = Math.max(105, Math.min(width - 105, n.x + n.vx));
+        n.y = Math.max(92, Math.min(height - 96, n.y + n.vy));
       }
 
-      // Draw
       const ctx = canvas.getContext("2d");
       if (ctx) {
         ctx.save();
         ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, width, height);
 
-        // Subtle dot grid background
+        // Subtle radial ambient center vignette
+        const bgGrad = ctx.createRadialGradient(width / 2, height / 2, 40, width / 2, height / 2, Math.max(width, height) * 0.55);
+        bgGrad.addColorStop(0, "rgba(99, 102, 241, 0.045)");
+        bgGrad.addColorStop(1, "rgba(9, 9, 11, 0)");
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        // Dot grid background
         ctx.fillStyle = "rgba(255,255,255,0.045)";
         const gridStep = 32;
         for (let gx = 16; gx < width; gx += gridStep) {
@@ -172,7 +212,7 @@ export function GraphView({
           }
         }
 
-        // Draw edges
+        // Draw edges with improved idle legibility
         for (const e of graph.edges) {
           const a = nodeMap.get(e.source);
           const b = nodeMap.get(e.target);
@@ -180,60 +220,67 @@ export function GraphView({
           const isHot = hovered && (e.source === hovered.id || e.target === hovered.id);
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
-          const mx = (a.x + b.x) / 2 + (b.y - a.y) * 0.08;
-          const my = (a.y + b.y) / 2 - (b.x - a.x) * 0.08;
+          const mx = (a.x + b.x) / 2 + (b.y - a.y) * 0.07;
+          const my = (a.y + b.y) / 2 - (b.x - a.x) * 0.07;
           ctx.quadraticCurveTo(mx, my, b.x, b.y);
           ctx.strokeStyle = isHot
-            ? "rgba(129, 140, 248, 0.72)"
+            ? "rgba(129, 140, 248, 0.8)"
             : hovered
-              ? "rgba(255, 255, 255, 0.04)"
-              : "rgba(148, 163, 184, 0.18)";
-          ctx.lineWidth = isHot ? 1.8 : 1;
+              ? "rgba(255, 255, 255, 0.05)"
+              : "rgba(161, 161, 170, 0.26)";
+          ctx.lineWidth = isHot ? 2 : 1.15;
           ctx.stroke();
         }
 
-        // Draw nodes
         const pulse = (Math.sin(tick * 0.07) + 1) / 2;
         for (const n of nodes) {
           const color = colorFor(n.category);
           const dimmed = hovered && !connectedToHover.has(n.id);
           const isHovered = hovered?.id === n.id;
 
-          // Pulsing alert halo for contradictions or pending proposals
           if (n.hasContradiction || n.hasPendingProposal) {
             ctx.beginPath();
             ctx.arc(n.x, n.y, n.radius + 7 + pulse * 6, 0, Math.PI * 2);
             ctx.strokeStyle = n.hasContradiction
-              ? `rgba(244, 63, 94, ${0.35 + pulse * 0.45})`
-              : `rgba(251, 191, 36, ${0.28 + pulse * 0.35})`;
+              ? `rgba(244, 63, 94, ${0.4 + pulse * 0.48})`
+              : `rgba(251, 191, 36, ${0.3 + pulse * 0.38})`;
             ctx.lineWidth = 2;
             ctx.stroke();
           }
 
-          // Ambient glow
-          const grad = ctx.createRadialGradient(n.x, n.y, 1, n.x, n.y, n.radius * 2.4);
-          grad.addColorStop(0, dimmed ? "rgba(129,140,248,0.05)" : `${color}44`);
+          const grad = ctx.createRadialGradient(n.x, n.y, 1, n.x, n.y, n.radius * 2.6);
+          grad.addColorStop(0, dimmed ? "rgba(129,140,248,0.04)" : `${color}48`);
           grad.addColorStop(1, "rgba(0,0,0,0)");
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(n.x, n.y, n.radius * 2.4, 0, Math.PI * 2);
+          ctx.arc(n.x, n.y, n.radius * 2.6, 0, Math.PI * 2);
           ctx.fill();
 
-          // Core circle
           ctx.beginPath();
-          ctx.arc(n.x, n.y, isHovered ? n.radius + 2 : n.radius, 0, Math.PI * 2);
+          ctx.arc(n.x, n.y, isHovered ? n.radius + 2.5 : n.radius, 0, Math.PI * 2);
           ctx.fillStyle = dimmed ? "rgba(63,63,70,0.45)" : color;
           ctx.fill();
           ctx.lineWidth = isHovered ? 2.5 : 1.5;
-          ctx.strokeStyle = isHovered ? "#ffffff" : "rgba(9,9,11,0.85)";
+          ctx.strokeStyle = isHovered ? "#ffffff" : "rgba(9,9,11,0.9)";
           ctx.stroke();
 
-          // Label
-          ctx.font = `${isHovered ? "600 12px" : "500 11px"} -apple-system, BlinkMacSystemFont, Inter, sans-serif`;
+          // Multi-line crisp label with subtle dark halo so edges never obscure text
+          const labelLines = wrapLabel(n.title, 24);
+          ctx.font = `${isHovered ? "600 12px" : "500 11.5px"} -apple-system, BlinkMacSystemFont, Inter, sans-serif`;
           ctx.textAlign = "center";
-          ctx.fillStyle = dimmed ? "rgba(161,161,170,0.28)" : isHovered ? "#ffffff" : "rgba(228,228,231,0.88)";
-          const shortTitle = n.title.length > 26 ? n.title.slice(0, 24) + "…" : n.title;
-          ctx.fillText(shortTitle, n.x, n.y + n.radius + 16);
+          ctx.textBaseline = "top";
+          const startY = n.y + n.radius + 9;
+          labelLines.forEach((line, lineIdx) => {
+            const ly = startY + lineIdx * 14;
+            const tw = ctx.measureText(line).width;
+            ctx.fillStyle = "rgba(9, 9, 11, 0.72)";
+            ctx.beginPath();
+            ctx.roundRect(n.x - tw / 2 - 5, ly - 1.5, tw + 10, 14, 4);
+            ctx.fill();
+
+            ctx.fillStyle = dimmed ? "rgba(161,161,170,0.3)" : isHovered ? "#ffffff" : "rgba(244,244,245,0.92)";
+            ctx.fillText(line, n.x, ly);
+          });
         }
 
         ctx.restore();
@@ -252,7 +299,7 @@ export function GraphView({
         const n = nodes[i];
         const dx = x - n.x;
         const dy = y - n.y;
-        if (dx * dx + dy * dy <= (n.radius + 8) * (n.radius + 8)) return n;
+        if (dx * dx + dy * dy <= (n.radius + 10) * (n.radius + 10)) return n;
       }
       return null;
     };
@@ -294,6 +341,10 @@ export function GraphView({
   }, [graph]);
 
   const categories = Array.from(new Set(graph.nodes.map((n) => n.category)));
+  const contraLabel =
+    graph.stats.contradictionCount === 1
+      ? "1 Contradiction Alert"
+      : `${graph.stats.contradictionCount} Contradiction Alerts`;
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#09090b]">
@@ -318,17 +369,17 @@ export function GraphView({
             className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-300 backdrop-blur-md transition hover:bg-rose-500/25"
           >
             <AlertTriangle className="h-3.5 w-3.5" />
-            {graph.stats.contradictionCount} Contradiction Alert · Review Diff
+            {contraLabel} · Review Diff
           </button>
         )}
       </div>
 
-      {/* Bottom-Left Category Legend */}
-      <div className="pointer-events-none absolute bottom-4 left-4 flex flex-wrap gap-2">
+      {/* Bottom-Left Category Legend (never overlapped by Top-Right Inspector) */}
+      <div className="pointer-events-none absolute right-52 bottom-4 left-4 flex flex-wrap gap-2">
         {categories.map((cat) => (
           <div
             key={cat}
-            className="flex items-center gap-1.5 rounded-lg border border-white/8 bg-zinc-950/80 px-2.5 py-1 text-[11px] text-zinc-400 backdrop-blur-sm"
+            className="flex items-center gap-1.5 rounded-lg border border-white/8 bg-zinc-950/85 px-2.5 py-1 text-[11px] text-zinc-400 backdrop-blur-sm"
           >
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: colorFor(cat) }} />
             {cat}
@@ -336,9 +387,15 @@ export function GraphView({
         ))}
       </div>
 
-      {/* Right Selected Node Inspector */}
+      {/* Bottom-Right Subtle Discovery Hint */}
+      <div className="pointer-events-none absolute right-4 bottom-4 hidden items-center gap-1.5 rounded-lg border border-white/8 bg-zinc-950/80 px-2.5 py-1 text-[11px] text-zinc-500 backdrop-blur-sm sm:flex">
+        <MousePointerClick className="h-3 w-3 text-indigo-400" />
+        Drag nodes · Click to inspect
+      </div>
+
+      {/* Top-Right Selected Node Inspector */}
       {selected && (
-        <div className="absolute right-5 bottom-5 w-80 rounded-2xl border border-white/12 bg-zinc-950/92 p-4 shadow-2xl backdrop-blur-xl">
+        <div className="absolute top-4 right-5 w-80 rounded-2xl border border-white/12 bg-zinc-950/94 p-4 shadow-2xl backdrop-blur-xl">
           <div className="flex items-start justify-between gap-2">
             <div>
               <span

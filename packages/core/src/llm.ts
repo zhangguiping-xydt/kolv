@@ -268,11 +268,21 @@ function compileLocallyHeuristic(
   const contradictions = detectLocalContradictions(source, existing ? [existing, ...matchedPages] : matchedPages);
 
   const excerpt = (bullets[0] || source.text.slice(0, 140)).replace(/\s+/g, " ").slice(0, 180);
+  const pageMatch = source.text.match(/\[Page\s+(\d+\/\d+)\]/i);
+  const tsMatch = source.text.match(/\[(\d+:\d{2})\]/);
+  const location =
+    source.kind === "pdf"
+      ? `Page ${pageMatch?.[1] ?? "1"}`
+      : source.kind === "youtube"
+        ? `Timestamp ${tsMatch?.[1] ?? "0:00"}`
+        : source.kind === "bilibili" || source.kind === "github-pr" || source.kind === "github-repo" || source.kind === "url"
+          ? source.origin
+          : "lines 1-40";
   const citations: Citation[] = [
     {
       id: "1",
       source: source.name,
-      location: source.kind === "url" ? source.origin : "lines 1-40",
+      location,
       excerpt,
     },
   ];

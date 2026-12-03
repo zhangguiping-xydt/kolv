@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BookOpen, Check, Code2, Edit3, FileText, Link2, Quote, Save } from "lucide-react";
 import type { WikiPage } from "../api";
+import { MarkdownContent } from "./MarkdownContent";
 
 export function WikiView({
   page,
@@ -115,7 +116,7 @@ export function WikiView({
                   </span>
                 ))}
               </div>
-              <MarkdownRenderer
+              <MarkdownContent
                 markdown={page.body}
                 onNavigate={onNavigate}
                 onSelectCitation={(id) => setActiveCitation(id)}
@@ -218,161 +219,4 @@ export function WikiView({
       </aside>
     </div>
   );
-}
-
-function MarkdownRenderer({
-  markdown,
-  onNavigate,
-  onSelectCitation,
-}: {
-  markdown: string;
-  onNavigate: (slug: string) => void;
-  onSelectCitation: (id: string) => void;
-}) {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const blocks: React.ReactNode[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
-
-    // Callout / blockquote
-    if (line.startsWith(">")) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && lines[i].startsWith(">")) {
-        quoteLines.push(lines[i].replace(/^>\s?/, ""));
-        i++;
-      }
-      const isWarn = quoteLines[0]?.includes("[!WARNING]");
-      const clean = quoteLines.filter((l) => !/^\[!(NOTE|WARNING|TIP|IMPORTANT)\]/i.test(l.trim()));
-      blocks.push(
-        <div
-          key={`q-${i}`}
-          className={`my-4 rounded-xl border px-4 py-3 text-sm leading-relaxed ${
-            isWarn
-              ? "border-amber-500/35 bg-amber-500/10 text-amber-200"
-              : "border-indigo-500/30 bg-indigo-500/10 text-zinc-200"
-          }`}
-        >
-          {clean.map((l, idx) => (
-            <p key={idx}>{renderInline(l, onNavigate, onSelectCitation)}</p>
-          ))}
-        </div>
-      );
-      continue;
-    }
-
-    if (line.startsWith("# ")) {
-      blocks.push(
-        <h1 key={`h1-${i}`} className="mb-4 text-2xl font-bold tracking-tight text-white">
-          {renderInline(line.slice(2), onNavigate, onSelectCitation)}
-        </h1>
-      );
-      i++;
-      continue;
-    }
-    if (line.startsWith("## ")) {
-      blocks.push(
-        <h2 key={`h2-${i}`} className="mt-7 mb-3 border-b border-white/8 pb-2 text-base font-semibold text-zinc-100">
-          {renderInline(line.slice(3), onNavigate, onSelectCitation)}
-        </h2>
-      );
-      i++;
-      continue;
-    }
-    if (line.startsWith("### ")) {
-      blocks.push(
-        <h3 key={`h3-${i}`} className="mt-5 mb-2 text-sm font-semibold text-zinc-200">
-          {renderInline(line.slice(4), onNavigate, onSelectCitation)}
-        </h3>
-      );
-      i++;
-      continue;
-    }
-
-    // Unordered or ordered lists
-    if (/^(\s*[-*]|\s*\d+\.)\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^(\s*[-*]|\s*\d+\.)\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^(\s*[-*]|\s*\d+\.)\s+/, ""));
-        i++;
-      }
-      blocks.push(
-        <ul key={`ul-${i}`} className="my-3 space-y-2 pl-4 text-sm leading-relaxed text-zinc-300">
-          {items.map((item, idx) => (
-            <li key={idx} className="list-disc marker:text-indigo-400">
-              {renderInline(item, onNavigate, onSelectCitation)}
-            </li>
-          ))}
-        </ul>
-      );
-      continue;
-    }
-
-    blocks.push(
-      <p key={`p-${i}`} className="my-3 text-sm leading-7 text-zinc-300">
-        {renderInline(line, onNavigate, onSelectCitation)}
-      </p>
-    );
-    i++;
-  }
-
-  return <div>{blocks}</div>;
-}
-
-function renderInline(
-  text: string,
-  onNavigate: (slug: string) => void,
-  onSelectCitation: (id: string) => void
-): React.ReactNode[] {
-  const tokenRegex = /(\[\[[^\]]+\]\]|\[\^[^\]]+\]|`[^`]+`|\*\*[^*]+\*\*)/g;
-  const parts = text.split(tokenRegex);
-
-  return parts.map((part, idx) => {
-    if (part.startsWith("[[") && part.endsWith("]]")) {
-      const inner = part.slice(2, -2);
-      const [rawTarget, alias] = inner.split("|");
-      const slug = rawTarget.trim().toLowerCase().replace(/\s+/g, "-");
-      return (
-        <button
-          key={idx}
-          onClick={() => onNavigate(slug)}
-          className="mx-0.5 inline-flex items-center rounded-md border border-indigo-500/30 bg-indigo-500/12 px-1.5 py-0.5 font-mono text-xs text-indigo-300 transition hover:bg-indigo-500/25"
-        >
-          {alias || rawTarget}
-        </button>
-      );
-    }
-    if (part.startsWith("[^") && part.endsWith("]")) {
-      const cid = part.slice(2, -1);
-      return (
-        <button
-          key={idx}
-          onClick={() => onSelectCitation(cid)}
-          className="mx-0.5 inline-flex items-center rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
-        >
-          ^{cid}
-        </button>
-      );
-    }
-    if (part.startsWith("`") && part.endsWith("`")) {
-      return (
-        <code key={idx} className="rounded bg-white/8 px-1.5 py-0.5 text-xs text-zinc-200">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return (
-        <strong key={idx} className="font-semibold text-white">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    return <span key={idx}>{part}</span>;
-  });
 }

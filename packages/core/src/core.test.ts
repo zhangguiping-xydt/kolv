@@ -26,8 +26,24 @@ test("KolvVault full lifecycle: seed, search, graph, compile, diff review, accep
     assert.ok(pages.length >= 7, "Should seed demo pages");
 
     const hits = vault.search("SQLite");
-    assert.ok(hits.length > 0, "FTS5 search should return hits");
+    assert.ok(hits.length > 0, "Hybrid FTS5+vector search should return hits");
     assert.equal(hits[0].slug, "hybrid-sqlite-graph-index");
+    assert.ok(["hybrid", "lexical", "vector"].includes(hits[0].matchMode ?? ""));
+
+    // Fuzzy semantic vector search (partial/typo term that FTS5 prefix misses)
+    const fuzzyHits = vault.search("sovereignty vendor lockin portable");
+    assert.ok(fuzzyHits.length > 0, "Hybrid RRF search should retrieve semantically related entries");
+
+    // Test base64 file upload ingestion
+    const uploaded = await vault.compile([
+      {
+        kind: "file-base64",
+        filename: "architecture-update.md",
+        value: Buffer.from("# Streaming SSE Notes\n\nSSE streaming updates the Knowledge Graph live without polling.").toString("base64"),
+      },
+    ]);
+    assert.equal(uploaded.processedSources, 1);
+    assert.equal(uploaded.proposals.length, 1);
 
     const graph = vault.getGraph();
     assert.ok(graph.nodes.length >= 7);

@@ -269,6 +269,46 @@ async function handleApi(
     return;
   }
 
+  // Real-Time SSE Streaming Compile
+  if (req.method === "POST" && pathname === "/api/compile/stream") {
+    const body = (await readJsonBody(req)) as {
+      inputs?: CompileInput[];
+      force?: boolean;
+      runtime?: LLMRuntimeOptions;
+    };
+    if (!Array.isArray(body.inputs) || body.inputs.length === 0) {
+      sendJson(res, 400, { error: "Provide at least one compile input" });
+      return;
+    }
+
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "Access-Control-Allow-Origin": "*",
+    });
+
+    const writeSse = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const result = await vault.compile(body.inputs, {
+        force: body.force ?? true,
+        runtime: body.runtime,
+        onEvent: (ev) => {
+          writeSse("progress", { ...ev, timestamp: new Date().toISOString() });
+        },
+      });
+      writeSse("complete", { result, graph: vault.getGraph() });
+    } catch (err) {
+      writeSse("error", { error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      res.end();
+    }
+    return;
+  }
+
   // Accept Proposal
   if (req.method === "POST" && pathname.match(/^\/api\/proposals\/[^/]+\/accept$/)) {
     const id = decodeURIComponent(pathname.split("/")[3]);
