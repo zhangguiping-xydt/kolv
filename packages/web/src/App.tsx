@@ -271,27 +271,26 @@ export function App() {
       {/* Main Content Workspace */}
       <div className="flex flex-1 flex-col overflow-hidden">
         {/* Sleek Top Status Bar */}
-        <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/8 bg-[#0c0c0f]/80 px-5 backdrop-blur-md">
-          <div className="flex items-center gap-3 text-xs">
-            <span className="font-semibold text-zinc-100">{state?.config.vaultName ?? t("loading")}</span>
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/8 bg-[#0c0c0f]/80 px-5 backdrop-blur-md">
+          <div className="flex min-w-0 items-center gap-2.5 text-xs">
+            <span className="truncate font-semibold text-zinc-100">{state?.config.vaultName ?? t("loading")}</span>
             {state && (
-              <span className="rounded-md border border-white/8 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+              <span className="shrink-0 whitespace-nowrap rounded-md border border-white/8 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
                 {t("schemaPrefix")}: {state.config.schema}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 text-[11px] text-zinc-400">
+          <div className="flex shrink-0 items-center gap-2 text-[11px] text-zinc-400">
             {state?.gitHistory[0] && (
-              <span className="hidden items-center gap-1.5 font-mono text-zinc-500 xl:flex">
-                <GitBranch className="h-3.5 w-3.5 text-emerald-400" />
-                {state.gitHistory[0].hash} ·{" "}
-                {state.gitHistory[0].message.length > 36
-                  ? state.gitHistory[0].message.slice(0, 36) + "…"
-                  : state.gitHistory[0].message}
+              <span className="hidden max-w-[210px] items-center gap-1.5 truncate font-mono text-zinc-500 2xl:flex">
+                <GitBranch className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span className="truncate">
+                  {state.gitHistory[0].hash} · {state.gitHistory[0].message}
+                </span>
               </span>
             )}
-            <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300 md:inline-flex">
+            <span className="hidden shrink-0 whitespace-nowrap rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300 lg:inline-flex">
               {t("localFirstBadge")}
             </span>
 
@@ -299,7 +298,7 @@ export function App() {
             <button
               onClick={toggleLocale}
               title="Switch Language / 切换语言"
-              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-indigo-500/45 hover:bg-indigo-500/15 hover:text-white"
+              className="flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-indigo-500/45 hover:bg-indigo-500/15 hover:text-white"
             >
               <Languages className="h-3.5 w-3.5 text-indigo-400" />
               <span>{locale === "zh" ? "中文 / EN" : "EN / 中文"}</span>
@@ -308,7 +307,7 @@ export function App() {
             {/* Quick System Settings Button in Header */}
             <button
               onClick={() => setShowSettings(true)}
-              className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
+              className="flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
             >
               <Settings2 className="h-3.5 w-3.5 text-zinc-400" />
               <span className="hidden sm:inline">{t("settingsShort")}</span>
