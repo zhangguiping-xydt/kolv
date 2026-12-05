@@ -424,7 +424,7 @@ export function CompileAskView({
             Ask Compiled Vault
           </h2>
           <p className="mt-0.5 text-xs text-zinc-400">
-            Hybrid SQLite FTS5 + 256-dim local vector RRF + 1-hop graph expansion with strict citations.
+            Hybrid SQLite FTS5 + semantic vector RRF (neural / 384d local) + 1-hop graph expansion.
           </p>
         </div>
 

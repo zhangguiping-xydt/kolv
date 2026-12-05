@@ -322,9 +322,9 @@ export class KolvVault {
       );
 
       emit({
-        stage: "contradiction",
-        message: `Running cross-link synthesis & contradiction detection (${candidates.length} candidate page(s))...`,
-        progress: Math.min(95, baseProgress + 20),
+        stage: "stage",
+        message: `Staging ${candidates.length} compiled proposal(s) & diff checks into Review Inbox...`,
+        progress: Math.max(94, Math.min(98, baseProgress + 20)),
       });
 
       for (const c of candidates) {

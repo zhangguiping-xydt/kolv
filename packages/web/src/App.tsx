@@ -276,7 +276,10 @@ export function App() {
             {state?.gitHistory[0] && (
               <span className="hidden items-center gap-1.5 font-mono text-zinc-500 md:flex">
                 <GitBranch className="h-3.5 w-3.5 text-emerald-400" />
-                {state.gitHistory[0].hash} · {state.gitHistory[0].message.slice(0, 38)}
+                {state.gitHistory[0].hash} ·{" "}
+                {state.gitHistory[0].message.length > 36
+                  ? state.gitHistory[0].message.slice(0, 36) + "…"
+                  : state.gitHistory[0].message}
               </span>
             )}
             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">

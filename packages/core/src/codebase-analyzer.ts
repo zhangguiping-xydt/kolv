@@ -461,9 +461,10 @@ function buildArchitectureMermaid(
 
   for (const m of topMods) {
     const id = safeMermaidId(m.key);
+    const fileLabel = m.fileCount === 1 ? "1 file" : `${m.fileCount} files`;
     const label = m.packageName
-      ? `${m.key} (${m.packageName}) · ${m.fileCount} files`
-      : `${m.key} · ${m.fileCount} files`;
+      ? `${m.key} (${m.packageName}) · ${fileLabel}`
+      : `${m.key} · ${fileLabel}`;
     lines.push(`    ${id}["${label.replace(/"/g, "'")}"]`);
   }
   lines.push("  end");
