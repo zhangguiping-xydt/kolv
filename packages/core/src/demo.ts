@@ -7,7 +7,7 @@ export type DemoVaultKind = "ai-research" | "codebase-wiki";
 
 export function seedDemoVault(targetDir: string, kind: DemoVaultKind): KolvVault {
   const vault = new KolvVault(targetDir);
-  const alreadySeeded = fs.existsSync(path.join(targetDir, ".kolv", "seeded.flag"));
+  const alreadySeeded = fs.existsSync(path.join(targetDir, ".kolv", "seeded-v2.flag"));
   if (alreadySeeded) {
     vault.reindex();
     return vault;
@@ -35,6 +35,17 @@ export function seedDemoVault(targetDir: string, kind: DemoVaultKind): KolvVault
 Rather than re-chunking and retrieving raw documents from scratch on every prompt (see [[stateless-rag-limits]]), a **Compiled Knowledge Base** uses an LLM agent as an incremental compiler. [^1]
 
 ## Core Mechanism
+
+\`\`\`mermaid
+flowchart LR
+  Raw["raw/ (PDF · URL · Repo)"] --> Hash["SHA-256 Incremental Cache"]
+  Hash --> Compile["Multi-Pass LLM Compiler"]
+  Compile --> Gate["Git-Style Diff & Contradiction Gate"]
+  Gate --> Wiki["wiki/*.md (Obsidian Truth)"]
+  Wiki --> Index["SQLite FTS5 + Semantic Vectors"]
+  Index --> UI["Flagship Graph & Q&A"]
+  Index --> MCP["MCP Bridge (Claude / Cursor)"]
+\`\`\`
 
 1. Raw sources (papers, articles, transcripts) live immutably in \`raw/\`.
 2. The compiler extracts entities, claims, and cross-references into canonical Markdown pages in \`wiki/\`.
@@ -297,6 +308,20 @@ Kolv is organized as a zero-Docker TypeScript monorepo where **plain Markdown fi
 
 ## Core Packages
 
+\`\`\`mermaid
+flowchart TD
+  subgraph Monorepo["Kolv Monorepo Dependency Topology"]
+    Web["packages/web (React + Mermaid + Graph)"]
+    CLI["packages/cli (CLI + HTTP/SSE Server)"]
+    MCP["packages/mcp (Stdio MCP Bridge)"]
+    Core["packages/core (Compiler + SQLite FTS5/Vec)"]
+  end
+  Web -->|REST & SSE| CLI
+  CLI -->|imports| Core
+  CLI -->|imports| MCP
+  MCP -->|imports| Core
+\`\`\`
+
 - [[core-compiler-engine]] — Markdown parsing, incremental content hashing, LLM/heuristic compilation, and Git diff staging.
 - [[mcp-server-module]] — Standard stdio MCP server connecting Claude Code, Cursor, and Codex.
 - [[cli-and-local-server]] — Single-command \`npx kolv\` launcher and HTTP/SSE API server.
@@ -495,7 +520,7 @@ Use Node 22.5+ built-in \`node:sqlite\` with \`FTS5\` and **mandatory \`PRAGMA j
     });
   }
 
-  fs.writeFileSync(path.join(targetDir, ".kolv", "seeded.flag"), new Date().toISOString() + "\n", "utf8");
+  fs.writeFileSync(path.join(targetDir, ".kolv", "seeded-v2.flag"), new Date().toISOString() + "\n", "utf8");
   vault.reindex();
   return vault;
 }

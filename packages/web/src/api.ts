@@ -125,8 +125,18 @@ export interface VaultState {
 export interface AskResponse {
   answer: string;
   citations: Citation[];
-  referencedPages: Array<{ slug: string; title: string; category: string }>;
+  referencedPages: Array<{ slug: string; title: string; category: string; matchMode?: string }>;
   providerUsed: string;
+  embeddingModel?: string;
+}
+
+export interface RuntimeConfig {
+  provider: string;
+  model: string;
+  apiKey: string;
+  baseUrl: string;
+  embeddingProvider: "local-hybrid" | "openai" | "gemini" | "ollama";
+  embeddingModel: string;
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -181,7 +191,7 @@ export const api = {
   compileStream: async (
     vaultId: string,
     inputs: Array<{ kind: "path" | "url" | "text" | "codebase" | "file-base64"; value: string; title?: string; filename?: string }>,
-    runtime: { provider?: string; model?: string; apiKey?: string; baseUrl?: string } | undefined,
+    runtime: { provider?: string; model?: string; apiKey?: string; baseUrl?: string; embedding?: { provider?: string; model?: string; apiKey?: string; baseUrl?: string } } | undefined,
     onProgress: (ev: { stage: string; message: string; progress: number; timestamp?: string }) => void
   ): Promise<{ result: { processedSources: number; skippedSources: number; proposals: ReviewProposal[] }; graph: KnowledgeGraph }> => {
     const res = await fetch(`/api/compile/stream?vault=${encodeURIComponent(vaultId)}`, {
@@ -234,7 +244,7 @@ export const api = {
   ask: (
     vaultId: string,
     question: string,
-    runtime?: { provider?: string; model?: string; apiKey?: string; baseUrl?: string }
+    runtime?: { provider?: string; model?: string; apiKey?: string; baseUrl?: string; embedding?: { provider?: string; model?: string; apiKey?: string; baseUrl?: string } }
   ) =>
     req<AskResponse>(`/api/ask?vault=${encodeURIComponent(vaultId)}`, {
       method: "POST",

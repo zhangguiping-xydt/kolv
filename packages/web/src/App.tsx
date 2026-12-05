@@ -10,7 +10,7 @@ import {
   Search,
   Settings2,
 } from "lucide-react";
-import { api, type VaultListItem, type VaultState, type WikiPage } from "./api";
+import { api, type RuntimeConfig, type VaultListItem, type VaultState, type WikiPage } from "./api";
 import { GraphView } from "./components/GraphView";
 import { WikiView } from "./components/WikiView";
 import { ReviewInboxView } from "./components/ReviewInboxView";
@@ -29,11 +29,13 @@ export function App() {
   const [showMcp, setShowMcp] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [runtime, setRuntime] = useState({
+  const [runtime, setRuntime] = useState<RuntimeConfig>({
     provider: "local-heuristic",
     model: "gpt-4o-mini",
     apiKey: "",
     baseUrl: "",
+    embeddingProvider: "local-hybrid",
+    embeddingModel: "nomic-embed-text",
   });
 
   const notify = (msg: string) => {

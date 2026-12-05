@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { KolvVault, computeLineDiff, extractWikiLinks, seedDemoVault } from "./index.js";
+import {
+  KolvVault,
+  analyzeCodebaseDeep,
+  computeLineDiff,
+  extractWikiLinks,
+  seedDemoVault,
+} from "./index.js";
 
 test("extractWikiLinks parses standard and aliased Obsidian links", () => {
   const links = extractWikiLinks("See [[Compiled Knowledge Bases]] and [[mcp-bridge|MCP Bridge]] plus [[node#sec]].");
@@ -85,9 +91,45 @@ test("KolvVault full lifecycle: seed, search, graph, compile, diff review, accep
     const answer = await vault.ask("How does Kolv avoid vendor lock-in?");
     assert.ok(answer.referencedPages.length > 0);
     assert.ok(answer.answer.length > 20);
+    assert.ok(answer.embeddingModel, "Should report active embedding model");
+
+    // Bilingual concept-cluster hybrid semantic retrieval (Chinese query matching English SQLite/WAL page)
+    const zhHits = vault.search("数据库 并发 存储");
+    assert.ok(zhHits.length > 0, "Cross-lingual semantic hybrid search should match storage/SQLite pages");
 
     vault.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("DeepWiki multi-pass codebase analyzer & compiler produces Mermaid architecture and PageRank reading path", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const analysis = analyzeCodebaseDeep(repoRoot, "kolv");
+
+  assert.ok(analysis.totalFiles >= 10, "Should scan Kolv monorepo files");
+  assert.ok(analysis.modules.length >= 3, "Should detect monorepo packages");
+  assert.ok(analysis.moduleEdges.length >= 2, "Should resolve real cross-package imports (@kolv/core, @kolv/mcp)");
+  assert.ok(analysis.readingPath.length >= 3, "Should rank PageRank reading path");
+  assert.ok(analysis.architectureMermaid.includes("flowchart TD"), "Should generate Mermaid architecture flowchart");
+  assert.ok(analysis.executionMermaid.includes("sequenceDiagram"), "Should generate Mermaid sequence diagram");
+
+  const tmpVaultDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-deepwiki-"));
+  try {
+    const vault = new KolvVault(tmpVaultDir);
+    vault.init({ schema: "codebase" });
+    const stages: string[] = [];
+    const compiled = await vault.compile([{ kind: "codebase", value: repoRoot, title: "kolv" }], {
+      onEvent: (ev) => stages.push(ev.message),
+    });
+
+    assert.ok(compiled.proposals.length >= 5, "Multi-pass DeepWiki should compile Architecture + Modules + Reading Guide");
+    const archProp = compiled.proposals.find((p) => p.targetSlug === "kolv-architecture");
+    assert.ok(archProp, "Should generate kolv-architecture proposal");
+    assert.ok(archProp.newContent.includes("```mermaid"), "Architecture page must include rendered Mermaid diagram");
+    assert.ok(stages.some((m) => m.includes("Pass 1/3")) && stages.some((m) => m.includes("Pass 2/3")));
+    vault.close();
+  } finally {
+    fs.rmSync(tmpVaultDir, { recursive: true, force: true });
   }
 });

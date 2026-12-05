@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Plug, Settings2, Terminal, X } from "lucide-react";
-import { api } from "../api";
+import { api, type RuntimeConfig } from "../api";
 
 export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () => void }) {
   const [data, setData] = useState<{ vaultDir: string; claudeCodeCmd: string; jsonConfig: string } | null>(null);
@@ -90,8 +90,8 @@ export function SettingsModal({
   onOpenLocalVault,
   onClose,
 }: {
-  runtime: { provider: string; model: string; apiKey: string; baseUrl: string };
-  onChange: (next: { provider: string; model: string; apiKey: string; baseUrl: string }) => void;
+  runtime: RuntimeConfig;
+  onChange: (next: RuntimeConfig) => void;
   onOpenLocalVault: (dir: string, schema: "personal" | "codebase") => Promise<void>;
   onClose: () => void;
 }) {
@@ -177,6 +177,41 @@ export function SettingsModal({
               )}
             </>
           )}
+
+          <div className="border-t border-white/8 pt-4">
+            <label className="mb-1.5 block font-medium text-zinc-300">Semantic Embedding Engine (Hybrid FTS5 + Vector RRF)</label>
+            <div className="grid grid-cols-2 gap-3">
+              <select
+                value={runtime.embeddingProvider}
+                onChange={(e) => {
+                  const ep = e.target.value as RuntimeConfig["embeddingProvider"];
+                  const defModel =
+                    ep === "openai"
+                      ? "text-embedding-3-small"
+                      : ep === "gemini"
+                        ? "text-embedding-004"
+                        : ep === "ollama"
+                          ? "nomic-embed-text"
+                          : "local-hybrid-384d";
+                  onChange({ ...runtime, embeddingProvider: ep, embeddingModel: defModel });
+                }}
+                className="rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-zinc-100 focus:border-indigo-500/60 focus:outline-none"
+              >
+                <option value="local-hybrid">Local 384d Hybrid (Zero-Key)</option>
+                <option value="ollama">Ollama Local Neural (Air-Gapped)</option>
+                <option value="openai">OpenAI / Compatible Embeddings</option>
+                <option value="gemini">Google Gemini Embeddings</option>
+              </select>
+              <input
+                type="text"
+                value={runtime.embeddingModel}
+                onChange={(e) => onChange({ ...runtime, embeddingModel: e.target.value })}
+                disabled={runtime.embeddingProvider === "local-hybrid"}
+                placeholder="nomic-embed-text / bge-m3"
+                className="rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 disabled:opacity-50 focus:outline-none"
+              />
+            </div>
+          </div>
 
           <div className="border-t border-white/8 pt-4">
             <label className="mb-1.5 block font-medium text-zinc-300">Open or Create Local Obsidian/Markdown Vault</label>

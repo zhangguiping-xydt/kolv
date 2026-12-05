@@ -15,7 +15,7 @@ import {
   Terminal,
   Video,
 } from "lucide-react";
-import { api, type AskResponse } from "../api";
+import { api, type AskResponse, type RuntimeConfig } from "../api";
 import { MarkdownContent } from "./MarkdownContent";
 
 type InputMode = "file" | "text" | "url" | "codebase";
@@ -44,7 +44,7 @@ export function CompileAskView({
   onOpenInbox,
 }: {
   vaultId: string;
-  runtime: { provider: string; model: string; apiKey: string; baseUrl: string };
+  runtime: RuntimeConfig;
   onCompiled: () => Promise<void>;
   onOpenPage: (slug: string) => void;
   onOpenInbox: () => void;
@@ -152,16 +152,25 @@ export function CompileAskView({
     void runCompile([{ kind: "text", title: sampleTitle, value: sampleText }]);
   };
 
+  const buildRuntimePayload = () => ({
+    provider: runtime.provider,
+    model: runtime.model,
+    apiKey: runtime.apiKey || undefined,
+    baseUrl: runtime.baseUrl || undefined,
+    embedding: {
+      provider: runtime.embeddingProvider,
+      model: runtime.embeddingModel || undefined,
+      apiKey: runtime.apiKey || undefined,
+      baseUrl: runtime.baseUrl || undefined,
+    },
+  });
+
   const handleAsk = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!question.trim()) return;
     setAsking(true);
     try {
-      const res = await api.ask(
-        vaultId,
-        question.trim(),
-        runtime.provider !== "local-heuristic" ? runtime : undefined
-      );
+      const res = await api.ask(vaultId, question.trim(), buildRuntimePayload());
       setAnswer(res);
     } finally {
       setAsking(false);
@@ -462,9 +471,16 @@ export function CompileAskView({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="flex items-center justify-between text-[11px] text-zinc-500">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
                 <span>Grounded Answer</span>
-                <span className="font-mono">provider: {answer.providerUsed}</span>
+                <div className="flex items-center gap-2 font-mono text-[10px]">
+                  <span className="rounded bg-white/5 px-1.5 py-0.5 text-zinc-400">llm: {answer.providerUsed}</span>
+                  {answer.embeddingModel && (
+                    <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 text-emerald-300">
+                      vec: {answer.embeddingModel}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <MarkdownContent markdown={answer.answer} onNavigate={onOpenPage} compact />
@@ -472,16 +488,21 @@ export function CompileAskView({
               {answer.referencedPages.length > 0 && (
                 <div className="border-t border-white/8 pt-3">
                   <div className="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
-                    Referenced Wiki Entries
+                    Referenced Wiki Entries (Retrieval Provenance)
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {answer.referencedPages.map((p) => (
                       <button
                         key={p.slug}
                         onClick={() => onOpenPage(p.slug)}
-                        className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 font-mono text-[11px] text-indigo-300 hover:bg-indigo-500/20"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 font-mono text-[11px] text-indigo-300 hover:bg-indigo-500/20"
                       >
-                        [[{p.slug}]]
+                        <span>[[{p.slug}]]</span>
+                        {p.matchMode && (
+                          <span className="rounded bg-black/40 px-1 py-0.5 text-[9px] uppercase text-emerald-300">
+                            {p.matchMode}
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>

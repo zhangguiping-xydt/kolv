@@ -1,0 +1,558 @@
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+const IGNORED_DIRS = new Set([
+  ".git",
+  ".kolv",
+  ".wiki",
+  "node_modules",
+  "dist",
+  "build",
+  ".next",
+  ".turbo",
+  "target",
+  "vendor",
+  "__pycache__",
+  ".venv",
+  "venv",
+  "coverage",
+  "web-dist",
+]);
+
+const CODE_EXTENSIONS = new Set([
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".py",
+  ".go",
+  ".rs",
+  ".java",
+  ".kt",
+  ".swift",
+  ".rb",
+  ".php",
+  ".c",
+  ".cpp",
+  ".h",
+  ".sql",
+]);
+
+export interface AnalyzedFile {
+  relPath: string;
+  moduleKey: string;
+  ext: string;
+  lines: number;
+  exports: string[];
+  routes: string[];
+  rawImports: string[];
+  resolvedImports: string[];
+  pageRank: number;
+  excerpt: string;
+}
+
+export interface AnalyzedModule {
+  key: string;
+  packageName?: string;
+  fileCount: number;
+  totalLines: number;
+  pageRank: number;
+  exports: string[];
+  routes: string[];
+  entrypoints: string[];
+  dependsOn: string[];
+  dependedBy: string[];
+  topFiles: AnalyzedFile[];
+  mermaidDiagram: string;
+}
+
+export interface DeepCodebaseAnalysis {
+  repoName: string;
+  rootPath: string;
+  totalFiles: number;
+  totalLines: number;
+  languages: Record<string, number>;
+  manifests: string[];
+  modules: AnalyzedModule[];
+  moduleEdges: Array<{ from: string; to: string; weight: number }>;
+  readingPath: Array<{ relPath: string; moduleKey: string; pageRank: number; reason: string }>;
+  recentCommits: string[];
+  readmeExcerpt: string;
+  architectureMermaid: string;
+  executionMermaid: string;
+  renderedSnapshot: string;
+}
+
+/**
+ * Deep static codebase analyzer: builds file & module import graphs, runs PageRank to rank
+ * architectural hubs, extracts key source excerpts, and synthesizes valid Mermaid diagrams.
+ */
+export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): DeepCodebaseAnalysis {
+  const resolved = path.resolve(repoDir);
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    throw new Error(`Codebase directory not found: ${resolved}`);
+  }
+
+  const repoName = explicitTitle?.trim() || path.basename(resolved);
+  const languages: Record<string, number> = {};
+  const manifests: string[] = [];
+  const packageNameToModule = new Map<string, string>();
+  const moduleToPackageName = new Map<string, string>();
+  const rawFiles: Array<{ fullPath: string; relPath: string; ext: string }> = [];
+
+  walkFiles(resolved, (fullPath) => {
+    const relPath = path.relative(resolved, fullPath).replace(/\\/g, "/");
+    const base = path.basename(fullPath);
+    const ext = path.extname(fullPath).toLowerCase();
+
+    if (["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "Dockerfile"].includes(base)) {
+      manifests.push(relPath);
+      if (base === "package.json") {
+        try {
+          const pkg = JSON.parse(fs.readFileSync(fullPath, "utf8")) as { name?: string };
+          const modKey = deriveModuleKey(relPath);
+          if (pkg.name && modKey !== "root") {
+            packageNameToModule.set(pkg.name, modKey);
+            moduleToPackageName.set(modKey, pkg.name);
+          }
+        } catch {
+          // ignore invalid json
+        }
+      }
+    }
+
+    if (CODE_EXTENSIONS.has(ext) && rawFiles.length < 700) {
+      rawFiles.push({ fullPath, relPath, ext });
+    }
+  });
+
+  const fileSet = new Set(rawFiles.map((f) => f.relPath));
+  const files: AnalyzedFile[] = [];
+  let totalLines = 0;
+
+  for (const rf of rawFiles) {
+    languages[rf.ext] = (languages[rf.ext] ?? 0) + 1;
+    let content = "";
+    try {
+      content = fs.readFileSync(rf.fullPath, "utf8");
+    } catch {
+      continue;
+    }
+    const lineCount = content.split("\n").length;
+    totalLines += lineCount;
+    const clipped = content.slice(0, 24_000);
+
+    const exports = extractSymbols(clipped);
+    const routes = extractApiRoutes(clipped);
+    const rawImports = extractImports(clipped, rf.ext);
+    const resolvedImports = resolveImportTargets(rf.relPath, rawImports, fileSet, packageNameToModule);
+
+    files.push({
+      relPath: rf.relPath,
+      moduleKey: deriveModuleKey(rf.relPath),
+      ext: rf.ext,
+      lines: lineCount,
+      exports,
+      routes,
+      rawImports,
+      resolvedImports,
+      pageRank: 1,
+      excerpt: buildCompactExcerpt(content, 1800),
+    });
+  }
+
+  // Run PageRank over file-level dependency graph (18 iterations, d = 0.85)
+  computePageRank(files);
+
+  // Aggregate module-level graph
+  const modMap = new Map<string, AnalyzedFile[]>();
+  for (const f of files) {
+    const arr = modMap.get(f.moduleKey) ?? [];
+    arr.push(f);
+    modMap.set(f.moduleKey, arr);
+  }
+
+  const edgeCounts = new Map<string, number>();
+  const dependsOnMap = new Map<string, Set<string>>();
+  const dependedByMap = new Map<string, Set<string>>();
+
+  for (const f of files) {
+    for (const target of f.resolvedImports) {
+      const targetMod = target.startsWith("mod:") ? target.slice(4) : deriveModuleKey(target);
+      if (!targetMod || targetMod === f.moduleKey || !modMap.has(targetMod)) continue;
+      const edgeKey = `${f.moduleKey}->${targetMod}`;
+      edgeCounts.set(edgeKey, (edgeCounts.get(edgeKey) ?? 0) + 1);
+      const depSet = dependsOnMap.get(f.moduleKey) ?? new Set<string>();
+      depSet.add(targetMod);
+      dependsOnMap.set(f.moduleKey, depSet);
+      const revSet = dependedByMap.get(targetMod) ?? new Set<string>();
+      revSet.add(f.moduleKey);
+      dependedByMap.set(targetMod, revSet);
+    }
+  }
+
+  const moduleEdges = Array.from(edgeCounts.entries())
+    .map(([k, weight]) => {
+      const [from, to] = k.split("->");
+      return { from, to, weight };
+    })
+    .sort((a, b) => b.weight - a.weight);
+
+  const modules: AnalyzedModule[] = Array.from(modMap.entries())
+    .map(([key, modFiles]) => {
+      const sortedFiles = [...modFiles].sort((a, b) => b.pageRank - a.pageRank);
+      const exports = Array.from(new Set(sortedFiles.flatMap((f) => f.exports))).slice(0, 20);
+      const routes = Array.from(new Set(sortedFiles.flatMap((f) => f.routes))).slice(0, 12);
+      const entrypoints = sortedFiles
+        .filter((f) => /(index|main|server|app|cli|vault)\.[a-z]+$/i.test(f.relPath))
+        .slice(0, 4)
+        .map((f) => f.relPath);
+      const dependsOn = Array.from(dependsOnMap.get(key) ?? []).sort();
+      const dependedBy = Array.from(dependedByMap.get(key) ?? []).sort();
+      const modPr = sortedFiles.reduce((acc, f) => acc + f.pageRank, 0);
+
+      return {
+        key,
+        packageName: moduleToPackageName.get(key),
+        fileCount: modFiles.length,
+        totalLines: modFiles.reduce((acc, f) => acc + f.lines, 0),
+        pageRank: Number(modPr.toFixed(3)),
+        exports,
+        routes,
+        entrypoints: entrypoints.length ? entrypoints : sortedFiles.slice(0, 2).map((f) => f.relPath),
+        dependsOn,
+        dependedBy,
+        topFiles: sortedFiles.slice(0, 5),
+        mermaidDiagram: buildModuleMermaid(key, sortedFiles.slice(0, 6), dependsOn, dependedBy),
+      };
+    })
+    .sort((a, b) => b.pageRank - a.pageRank)
+    .slice(0, 14);
+
+  const readingPath = [...files]
+    .filter((f) => !f.relPath.includes(".test.") && !f.relPath.includes("__tests__"))
+    .sort((a, b) => b.pageRank - a.pageRank)
+    .slice(0, 8)
+    .map((f) => ({
+      relPath: f.relPath,
+      moduleKey: f.moduleKey,
+      pageRank: Number(f.pageRank.toFixed(3)),
+      reason:
+        f.routes.length > 0
+          ? `Exposes ${f.routes.length} API route(s) & ${f.exports.length} symbol(s)`
+          : f.exports.length > 0
+            ? `Core hub exporting ${f.exports.slice(0, 3).join(", ")}`
+            : `High-centrality module entrypoint (${f.lines} LOC)`,
+    }));
+
+  let recentCommits: string[] = [];
+  try {
+    const out = execFileSync(
+      "git",
+      ["-C", resolved, "log", "-n", "15", "--pretty=format:%h %ad %s", "--date=short"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+    );
+    recentCommits = out.split("\n").filter(Boolean);
+  } catch {
+    // not a git repo
+  }
+
+  let readmeExcerpt = "";
+  for (const candidate of ["README.md", "readme.md", "README.MD"]) {
+    const p = path.join(resolved, candidate);
+    if (fs.existsSync(p)) {
+      readmeExcerpt = fs.readFileSync(p, "utf8").slice(0, 6000);
+      break;
+    }
+  }
+
+  const architectureMermaid = buildArchitectureMermaid(repoName, modules, moduleEdges);
+  const executionMermaid = buildExecutionSequenceMermaid(modules, moduleEdges);
+
+  const renderedSnapshot = [
+    `# Deep Codebase Analysis: ${repoName}`,
+    `Files: ${files.length} | Lines: ${totalLines} | Modules: ${modules.length}`,
+    `Languages: ${Object.entries(languages).map(([k, v]) => `${k}(${v})`).join(", ")}`,
+    `Manifests: ${manifests.join(", ")}`,
+    "",
+    "## Module Dependency Edges",
+    ...moduleEdges.map((e) => `- ${e.from} --> ${e.to} (weight ${e.weight})`),
+    "",
+    "## Modules (PageRank Ordered)",
+    ...modules.map(
+      (m) =>
+        `- ${m.key}${m.packageName ? ` [${m.packageName}]` : ""}: ${m.fileCount} files, ${m.totalLines} LOC, PR=${m.pageRank}, exports=[${m.exports.slice(0, 8).join(", ")}], deps=[${m.dependsOn.join(", ")}]`
+    ),
+    "",
+    "## Recommended Reading Path",
+    ...readingPath.map((r, i) => `${i + 1}. ${r.relPath} (PR=${r.pageRank}) — ${r.reason}`),
+  ].join("\n");
+
+  return {
+    repoName,
+    rootPath: resolved,
+    totalFiles: files.length,
+    totalLines,
+    languages,
+    manifests,
+    modules,
+    moduleEdges,
+    readingPath,
+    recentCommits,
+    readmeExcerpt,
+    architectureMermaid,
+    executionMermaid,
+    renderedSnapshot,
+  };
+}
+
+function deriveModuleKey(relPath: string): string {
+  const segs = relPath.split("/");
+  if (segs.length === 1) return "root";
+  if (["packages", "apps", "services", "libs", "crates"].includes(segs[0]) && segs.length >= 2) {
+    return `${segs[0]}/${segs[1]}`;
+  }
+  if (segs[0] === "src" && segs.length >= 3) {
+    return `${segs[0]}/${segs[1]}`;
+  }
+  return segs[0];
+}
+
+function extractSymbols(content: string): string[] {
+  const symbols = new Set<string>();
+  const regex =
+    /(?:export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|interface|type|enum)\s+|pub\s+(?:async\s+)?(?:fn|struct|enum|trait)\s+|func\s+(?:\([^)]+\)\s+)?|def\s+|class\s+)([A-Za-z_][A-Za-z0-9_]*)/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(content)) !== null) {
+    if (m[1] && m[1].length > 1) symbols.add(m[1]);
+    if (symbols.size >= 16) break;
+  }
+  return Array.from(symbols);
+}
+
+function extractApiRoutes(content: string): string[] {
+  const routes = new Set<string>();
+  const regex = /(?:pathname\s*===\s*|app\.(?:get|post|put|patch|delete)\s*\(\s*|router\.(?:get|post|put|patch|delete)\s*\(\s*)["'`](\/api\/[^"'`]+|\/[a-zA-Z0-9_/:.-]+)["'`]/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(content)) !== null) {
+    if (m[1]) routes.add(m[1]);
+    if (routes.size >= 10) break;
+  }
+  return Array.from(routes);
+}
+
+function extractImports(content: string, ext: string): string[] {
+  const imports = new Set<string>();
+  if ([".ts", ".tsx", ".js", ".jsx", ".mjs"].includes(ext)) {
+    for (const m of content.matchAll(/(?:import|export)\s+[\s\S]*?\s+from\s+["']([^"']+)["']/g)) {
+      imports.add(m[1]);
+    }
+    for (const m of content.matchAll(/(?:import|require)\(\s*["']([^"']+)["']\s*\)/g)) {
+      imports.add(m[1]);
+    }
+  } else if (ext === ".py") {
+    for (const m of content.matchAll(/^(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.]+))/gm)) {
+      const target = m[1] || m[2];
+      if (target) imports.add(target);
+    }
+  } else if (ext === ".rs") {
+    for (const m of content.matchAll(/use\s+crate::([A-Za-z0-9_:]+)/g)) {
+      imports.add(`crate::${m[1]}`);
+    }
+  } else if (ext === ".go") {
+    for (const m of content.matchAll(/^\s*"([^"]+)"/gm)) {
+      imports.add(m[1]);
+    }
+  }
+  return Array.from(imports);
+}
+
+function resolveImportTargets(
+  fromRelPath: string,
+  rawImports: string[],
+  fileSet: Set<string>,
+  packageNameToModule: Map<string, string>
+): string[] {
+  const resolved = new Set<string>();
+  const fromDir = path.posix.dirname(fromRelPath);
+
+  for (const imp of rawImports) {
+    // Workspace package import (e.g. "@kolv/core")
+    if (packageNameToModule.has(imp)) {
+      resolved.add(`mod:${packageNameToModule.get(imp)}`);
+      continue;
+    }
+
+    // Relative import (JS/TS)
+    if (imp.startsWith(".")) {
+      const joined = path.posix.normalize(path.posix.join(fromDir, imp)).replace(/\.(js|mjs|cjs)$/, "");
+      const candidates = [
+        joined,
+        `${joined}.ts`,
+        `${joined}.tsx`,
+        `${joined}.js`,
+        `${joined}.jsx`,
+        `${joined}/index.ts`,
+        `${joined}/index.tsx`,
+        `${joined}/index.js`,
+      ];
+      const match = candidates.find((c) => fileSet.has(c));
+      if (match) resolved.add(match);
+    }
+  }
+  return Array.from(resolved);
+}
+
+function computePageRank(files: AnalyzedFile[]): void {
+  const n = files.length;
+  if (n === 0) return;
+  const idxMap = new Map(files.map((f, i) => [f.relPath, i]));
+  const incoming: number[][] = Array.from({ length: n }, () => []);
+  const outDegree = new Int32Array(n);
+
+  files.forEach((f, i) => {
+    for (const target of f.resolvedImports) {
+      const j = idxMap.get(target);
+      if (j !== undefined && j !== i) {
+        incoming[j].push(i);
+        outDegree[i]++;
+      }
+    }
+  });
+
+  let pr = new Float64Array(n).fill(1 / n);
+  const damping = 0.85;
+
+  for (let iter = 0; iter < 18; iter++) {
+    const next = new Float64Array(n).fill((1 - damping) / n);
+    for (let j = 0; j < n; j++) {
+      let sum = 0;
+      for (const src of incoming[j]) {
+        sum += pr[src] / Math.max(1, outDegree[src]);
+      }
+      next[j] += damping * sum;
+    }
+    pr = next;
+  }
+
+  // Scale to intuitive 0.1 - 10.0 centrality score, lightly favoring entrypoints & rich symbol hubs
+  const maxPr = Math.max(...pr, 0.0001);
+  files.forEach((f, i) => {
+    const symbolBoost = Math.min(0.35, f.exports.length * 0.03);
+    const routeBoost = Math.min(0.3, f.routes.length * 0.05);
+    f.pageRank = ((pr[i] / maxPr) * 1.0 + symbolBoost + routeBoost) * 10;
+  });
+}
+
+function safeMermaidId(raw: string): string {
+  return "n_" + raw.replace(/[^A-Za-z0-9]/g, "_");
+}
+
+function buildArchitectureMermaid(
+  repoName: string,
+  modules: AnalyzedModule[],
+  edges: Array<{ from: string; to: string; weight: number }>
+): string {
+  const topMods = modules.slice(0, 10);
+  const modSet = new Set(topMods.map((m) => m.key));
+  const lines = ["flowchart TD", `  subgraph Repo["${repoName} Architecture"]`];
+
+  for (const m of topMods) {
+    const id = safeMermaidId(m.key);
+    const label = m.packageName
+      ? `${m.key} (${m.packageName}) · ${m.fileCount} files`
+      : `${m.key} · ${m.fileCount} files`;
+    lines.push(`    ${id}["${label.replace(/"/g, "'")}"]`);
+  }
+  lines.push("  end");
+
+  const validEdges = edges.filter((e) => modSet.has(e.from) && modSet.has(e.to));
+  if (validEdges.length > 0) {
+    for (const e of validEdges.slice(0, 18)) {
+      const label = e.weight > 1 ? `|${e.weight} imports|` : "";
+      lines.push(`  ${safeMermaidId(e.from)} -->${label} ${safeMermaidId(e.to)}`);
+    }
+  } else if (topMods.length >= 2) {
+    for (let i = 1; i < Math.min(topMods.length, 6); i++) {
+      lines.push(`  ${safeMermaidId(topMods[0].key)} -.-> ${safeMermaidId(topMods[i].key)}`);
+    }
+  }
+
+  return lines.join("\n");
+}
+
+function buildExecutionSequenceMermaid(
+  modules: AnalyzedModule[],
+  edges: Array<{ from: string; to: string; weight: number }>
+): string {
+  const top = modules.slice(0, 4);
+  if (top.length < 2) {
+    return `flowchart LR\n  Input["Input Request"] --> Core["${top[0]?.key ?? "Core Module"}"] --> Output["Compiled Result"]`;
+  }
+  const lines = ["sequenceDiagram"];
+  for (const m of top) {
+    lines.push(`  participant ${safeMermaidId(m.key)} as ${m.packageName || m.key}`);
+  }
+  const modSet = new Set(top.map((m) => m.key));
+  const relEdges = edges.filter((e) => modSet.has(e.from) && modSet.has(e.to));
+  if (relEdges.length > 0) {
+    for (const e of relEdges.slice(0, 6)) {
+      lines.push(`  ${safeMermaidId(e.from)}->>${safeMermaidId(e.to)}: invoke (${e.weight} static ref${e.weight > 1 ? "s" : ""})`);
+    }
+  } else {
+    for (let i = 0; i < top.length - 1; i++) {
+      lines.push(`  ${safeMermaidId(top[i].key)}->>${safeMermaidId(top[i + 1].key)}: delegate workflow`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function buildModuleMermaid(
+  modKey: string,
+  topFiles: AnalyzedFile[],
+  dependsOn: string[],
+  dependedBy: string[]
+): string {
+  const lines = ["flowchart LR"];
+  const centerId = safeMermaidId(modKey);
+  lines.push(`  ${centerId}["Module: ${modKey}"]`);
+
+  for (const caller of dependedBy.slice(0, 4)) {
+    lines.push(`  ${safeMermaidId("in_" + caller)}["${caller}"] --> ${centerId}`);
+  }
+  for (const dep of dependsOn.slice(0, 4)) {
+    lines.push(`  ${centerId} --> ${safeMermaidId("out_" + dep)}["${dep}"]`);
+  }
+  for (const f of topFiles.slice(0, 4)) {
+    const base = path.posix.basename(f.relPath);
+    lines.push(`  ${centerId} -.-> ${safeMermaidId("f_" + f.relPath)}["${base} (${f.lines}L)"]`);
+  }
+  return lines.join("\n");
+}
+
+function buildCompactExcerpt(content: string, maxChars: number): string {
+  const lines = content.split("\n");
+  // Keep imports + top declarations/comments up to maxChars
+  return lines.slice(0, 75).join("\n").slice(0, maxChars);
+}
+
+function walkFiles(dir: string, visitor: (filePath: string) => void): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") && entry.name !== ".github") continue;
+    if (IGNORED_DIRS.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkFiles(full, visitor);
+    } else if (entry.isFile()) {
+      visitor(full);
+    }
+  }
+}

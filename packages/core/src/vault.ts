@@ -313,7 +313,13 @@ export class KolvVault {
         progress: Math.min(92, baseProgress + 10),
       });
 
-      const candidates = await compileSourceToCandidates(source, existingPages, config, options?.runtime);
+      const candidates = await compileSourceToCandidates(
+        source,
+        existingPages,
+        config,
+        options?.runtime,
+        emit
+      );
 
       emit({
         stage: "contradiction",
@@ -480,13 +486,24 @@ export class KolvVault {
   }
 
   async ask(question: string, runtime?: LLMRuntimeOptions): Promise<AskResult> {
-    const hits = this.search(question, 5);
-    const seedSlugs = hits.map((h) => h.slug);
+    const { hits, embeddingModel } = await this.getDB().searchHybrid(
+      question,
+      5,
+      this.getConfig(),
+      runtime?.embedding,
+      this.listPages()
+    );
+    const matchModes = new Map<string, string>();
+    const seedSlugs = hits.map((h) => {
+      matchModes.set(h.slug, h.matchMode ?? "hybrid");
+      return h.slug;
+    });
     const expanded = new Set<string>(seedSlugs);
 
     for (const slug of seedSlugs.slice(0, 2)) {
       const { pages } = this.getNeighbors(slug, 1);
       for (const p of pages.slice(0, 2)) {
+        if (!matchModes.has(p.slug)) matchModes.set(p.slug, "graph");
         expanded.add(p.slug);
       }
     }
@@ -496,7 +513,14 @@ export class KolvVault {
       .filter((p): p is WikiPage => Boolean(p))
       .slice(0, 6);
 
-    return answerQuestionFromPages(question, pages, this.getConfig(), runtime);
+    return answerQuestionFromPages(question, pages, this.getConfig(), runtime, {
+      matchModes,
+      embeddingModel,
+    });
+  }
+
+  async syncEmbeddings(runtime?: LLMRuntimeOptions) {
+    return this.getDB().syncSemanticEmbeddings(this.listPages(), this.getConfig(), runtime?.embedding);
   }
 
   getGitHistory(limit = 10): Array<{ hash: string; date: string; message: string }> {

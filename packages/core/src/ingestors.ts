@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { extractText, getDocumentProxy } from "unpdf";
 import type { CompileInput, IngestedSource } from "./types.js";
+import { analyzeCodebaseDeep, type DeepCodebaseAnalysis } from "./codebase-analyzer.js";
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -513,141 +513,18 @@ async function ingestGenericUrl(url: string, explicitTitle?: string): Promise<In
   };
 }
 
-export interface CodebaseSummary {
-  repoName: string;
-  rootPath: string;
-  totalFiles: number;
-  languages: Record<string, number>;
-  manifests: string[];
-  modules: Array<{
-    dir: string;
-    fileCount: number;
-    exports: string[];
-    sampleFiles: string[];
-  }>;
-  recentCommits: string[];
-  readmeExcerpt: string;
-}
+export type CodebaseSummary = DeepCodebaseAnalysis;
 
 export function ingestCodebase(repoDir: string, explicitTitle?: string): IngestedSource {
-  const resolved = path.resolve(repoDir);
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-    throw new Error(`Codebase directory not found: ${resolved}`);
-  }
-
-  const repoName = explicitTitle?.trim() || path.basename(resolved);
-  const languages: Record<string, number> = {};
-  const manifests: string[] = [];
-  const moduleMap = new Map<string, { files: string[]; exports: Set<string> }>();
-  let totalFiles = 0;
-
-  walkFiles(resolved, (filePath) => {
-    if (totalFiles > 600) return;
-    const rel = path.relative(resolved, filePath);
-    const base = path.basename(filePath);
-    const ext = path.extname(filePath).toLowerCase();
-
-    if (["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "Dockerfile"].includes(base)) {
-      manifests.push(rel);
-    }
-
-    if (!CODE_EXTENSIONS.has(ext)) return;
-    totalFiles++;
-    languages[ext] = (languages[ext] ?? 0) + 1;
-
-    const segments = rel.split(path.sep);
-    const modKey =
-      segments.length >= 3 && (segments[0] === "packages" || segments[0] === "apps" || segments[0] === "src")
-        ? `${segments[0]}/${segments[1]}`
-        : segments[0];
-
-    const entry = moduleMap.get(modKey) ?? { files: [], exports: new Set<string>() };
-    entry.files.push(rel);
-
-    try {
-      const content = fs.readFileSync(filePath, "utf8").slice(0, 12_000);
-      const exportMatches = content.matchAll(
-        /(?:export\s+(?:async\s+)?(?:function|class|const|interface|type)\s+|pub\s+(?:fn|struct|enum|trait)\s+|func\s+|def\s+|class\s+)([A-Za-z_][A-Za-z0-9_]*)/g
-      );
-      for (const m of exportMatches) {
-        if (entry.exports.size < 12) entry.exports.add(m[1]);
-      }
-    } catch {
-      // ignore unreadable binary
-    }
-
-    moduleMap.set(modKey, entry);
-  });
-
-  let recentCommits: string[] = [];
-  try {
-    const out = execFileSync("git", ["-C", resolved, "log", "-n", "12", "--pretty=format:%h %ad %s", "--date=short"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    recentCommits = out.split("\n").filter(Boolean);
-  } catch {
-    // not a git repo or no commits yet
-  }
-
-  let readmeExcerpt = "";
-  for (const candidate of ["README.md", "readme.md", "README.MD"]) {
-    const p = path.join(resolved, candidate);
-    if (fs.existsSync(p)) {
-      readmeExcerpt = fs.readFileSync(p, "utf8").slice(0, 6000);
-      break;
-    }
-  }
-
-  const modules = Array.from(moduleMap.entries())
-    .sort((a, b) => b[1].files.length - a[1].files.length)
-    .slice(0, 16)
-    .map(([dir, info]) => ({
-      dir,
-      fileCount: info.files.length,
-      exports: Array.from(info.exports),
-      sampleFiles: info.files.slice(0, 8),
-    }));
-
-  const summary: CodebaseSummary = {
-    repoName,
-    rootPath: resolved,
-    totalFiles,
-    languages,
-    manifests,
-    modules,
-    recentCommits,
-    readmeExcerpt,
-  };
-
-  const renderedText = [
-    `# Codebase Snapshot: ${repoName}`,
-    `Root: ${resolved}`,
-    `Files scanned: ${totalFiles}`,
-    `Languages: ${Object.entries(languages).map(([k, v]) => `${k}(${v})`).join(", ") || "none"}`,
-    `Manifests: ${manifests.join(", ") || "none"}`,
-    "",
-    "## Modules",
-    ...modules.map(
-      (m) =>
-        `- ${m.dir} (${m.fileCount} files) | Exports: ${m.exports.join(", ") || "n/a"} | Samples: ${m.sampleFiles.join(", ")}`
-    ),
-    "",
-    "## Recent Commits",
-    ...(recentCommits.length ? recentCommits.map((c) => `- ${c}`) : ["- No git history"]),
-    "",
-    "## README Excerpt",
-    readmeExcerpt || "(none)",
-  ].join("\n");
-
+  const analysis = analyzeCodebaseDeep(repoDir, explicitTitle);
   return {
-    id: `repo-${sha256(resolved)}`,
+    id: `repo-${sha256(analysis.rootPath)}`,
     kind: "codebase",
-    name: repoName,
-    origin: resolved,
-    contentHash: sha256(renderedText),
-    text: renderedText,
-    metadata: { codebase: summary },
+    name: analysis.repoName,
+    origin: analysis.rootPath,
+    contentHash: sha256(analysis.renderedSnapshot),
+    text: analysis.renderedSnapshot,
+    metadata: { codebase: analysis },
   };
 }
 

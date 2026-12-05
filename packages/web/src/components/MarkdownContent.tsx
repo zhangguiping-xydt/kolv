@@ -1,4 +1,5 @@
 import React from "react";
+import { MermaidDiagram } from "./MermaidDiagram";
 
 export function MarkdownContent({
   markdown,
@@ -19,6 +20,39 @@ export function MarkdownContent({
     const line = lines[i];
     if (!line.trim()) {
       i++;
+      continue;
+    }
+
+    // Fenced code blocks (including ```mermaid interactive diagrams)
+    const fenceMatch = line.trim().match(/^```([a-zA-Z0-9_-]*)\s*$/);
+    if (fenceMatch) {
+      const lang = fenceMatch[1].toLowerCase();
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++; // consume closing ```
+      const codeStr = codeLines.join("\n");
+
+      if (lang === "mermaid") {
+        blocks.push(<MermaidDiagram key={`mermaid-${i}`} code={codeStr} />);
+      } else {
+        blocks.push(
+          <div
+            key={`code-${i}`}
+            className="my-4 overflow-hidden rounded-xl border border-white/10 bg-[#0b0b10]"
+          >
+            {lang && (
+              <div className="border-b border-white/8 bg-white/[0.025] px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                {lang}
+              </div>
+            )}
+            <pre className="overflow-x-auto p-3.5 font-mono text-xs leading-6 text-zinc-200">{codeStr}</pre>
+          </div>
+        );
+      }
       continue;
     }
 

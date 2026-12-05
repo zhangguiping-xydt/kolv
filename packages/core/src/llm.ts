@@ -1,13 +1,15 @@
 import type {
   AskResult,
   Citation,
+  CompileEvent,
   Contradiction,
   IngestedSource,
   KolvConfig,
   LLMProvider,
   WikiPage,
 } from "./types.js";
-import type { CodebaseSummary } from "./ingestors.js";
+import type { DeepCodebaseAnalysis, AnalyzedModule } from "./codebase-analyzer.js";
+import type { EmbeddingRuntime } from "./embeddings.js";
 import { serializeMarkdown, slugify } from "./markdown.js";
 
 export interface CompiledCandidate {
@@ -29,6 +31,7 @@ export interface LLMRuntimeOptions {
   provider?: LLMProvider;
   model?: string;
   baseUrl?: string;
+  embedding?: EmbeddingRuntime;
 }
 
 function resolveApiKey(config: KolvConfig, runtime?: LLMRuntimeOptions): string | undefined {
@@ -143,8 +146,21 @@ export async function compileSourceToCandidates(
   source: IngestedSource,
   existingPages: WikiPage[],
   config: KolvConfig,
-  runtime?: LLMRuntimeOptions
+  runtime?: LLMRuntimeOptions,
+  onEvent?: (ev: CompileEvent) => void
 ): Promise<CompiledCandidate[]> {
+  // Multi-pass DeepWiki-grade compilation pipeline for Git repositories / codebases
+  if (source.kind === "codebase" && source.metadata?.codebase) {
+    return compileCodebaseDeep(
+      source,
+      source.metadata.codebase as DeepCodebaseAnalysis,
+      existingPages,
+      config,
+      runtime,
+      onEvent
+    );
+  }
+
   const existingTitles = existingPages.map((p) => `[[${p.slug}]] (${p.title} - ${p.summary})`).join("\n");
 
   const systemPrompt = [
@@ -153,9 +169,10 @@ export async function compileSourceToCandidates(
     "Your job is to compile a raw source into 1 to 3 clean, interlinked, Obsidian-compatible Markdown wiki entries.",
     "Rules:",
     "1. Use [[slug]] wikilinks to connect to existing pages whenever relevant.",
-    "2. Every key claim must have an inline citation [^1], [^2], etc., backed by a '## Sources & Citations' section in format: - [^1] Source Name | Location | \"Exact excerpt\"",
-    "3. Compare carefully against existing pages. If the new source contradicts an existing claim, record it in `contradictions`.",
-    "4. Output ONLY valid JSON matching: { \"pages\": [ { \"targetSlug\": string, \"title\": string, \"category\": string, \"tags\": string[], \"summary\": string, \"reason\": string, \"body\": string, \"contradictions\": [ { \"severity\": \"high\"|\"medium\", \"existingClaim\": string, \"newClaim\": string, \"sourceRef\": string, \"explanation\": string } ], \"citations\": [ { \"id\": string, \"source\": string, \"location\": string, \"excerpt\": string } ] } ] }",
+    "2. Include a Mermaid diagram (```mermaid ... ```) whenever visualizing architecture, data flow, or concept hierarchy adds clarity.",
+    "3. Every key claim must have an inline citation [^1], [^2], etc., backed by a '## Sources & Citations' section in format: - [^1] Source Name | Location | \"Exact excerpt\"",
+    "4. Compare carefully against existing pages. If the new source contradicts an existing claim, record it in `contradictions`.",
+    "5. Output ONLY valid JSON matching: { \"pages\": [ { \"targetSlug\": string, \"title\": string, \"category\": string, \"tags\": string[], \"summary\": string, \"reason\": string, \"body\": string, \"contradictions\": [ { \"severity\": \"high\"|\"medium\", \"existingClaim\": string, \"newClaim\": string, \"sourceRef\": string, \"explanation\": string } ], \"citations\": [ { \"id\": string, \"source\": string, \"location\": string, \"excerpt\": string } ] } ] }",
   ].join("\n");
 
   const userPrompt = [
@@ -230,6 +247,377 @@ export async function compileSourceToCandidates(
 }
 
 /**
+ * Multi-pass DeepWiki-grade codebase compiler:
+ * - Pass 1: Global architecture blueprint with static import Mermaid graph + PageRank reading path
+ * - Pass 2: Deep module encyclopedias for top-5 highest-PageRank modules with per-module Mermaid diagrams + drift checks
+ * - Pass 3: Engineering onboarding & recent commit evolution synthesis
+ */
+async function compileCodebaseDeep(
+  source: IngestedSource,
+  analysis: DeepCodebaseAnalysis,
+  existingPages: WikiPage[],
+  config: KolvConfig,
+  runtime?: LLMRuntimeOptions,
+  onEvent?: (ev: CompileEvent) => void
+): Promise<CompiledCandidate[]> {
+  const emit = onEvent ?? (() => {});
+  const now = new Date().toISOString();
+  const candidates: CompiledCandidate[] = [];
+
+  const archSlug = slugify(`${analysis.repoName}-architecture`);
+  const onboardingSlug = slugify(`${analysis.repoName}-reading-guide`);
+  const topModules = analysis.modules.slice(0, 5);
+  const moduleSlugMap = new Map(
+    topModules.map((m) => [m.key, slugify(`${analysis.repoName}-${m.key.replace(/\//g, "-")}`)])
+  );
+
+  // PASS 1: Global Architecture Overview + Mermaid Dependency Graph
+  emit({
+    stage: "synthesize",
+    message: `Pass 1/3: Synthesizing global architecture & Mermaid topology for "${analysis.repoName}" (${analysis.totalFiles} files, ${analysis.moduleEdges.length} cross-module edges)...`,
+    progress: 35,
+  });
+
+  let llmArchCommentary = "";
+  try {
+    const llmReply = await callLLM(
+      config,
+      "You are a Principal Software Architect writing a concise, deeply insightful architectural overview (2 short paragraphs) for a DeepWiki-style codebase encyclopedia. Use plain Markdown without an H1 title.",
+      `${analysis.renderedSnapshot}\n\nREADME:\n${analysis.readmeExcerpt.slice(0, 3000)}`,
+      runtime
+    );
+    if (llmReply) llmArchCommentary = llmReply.trim();
+  } catch {
+    // fallback cleanly to deterministic architectural prose
+  }
+
+  const existingArch = existingPages.find((p) => p.slug === archSlug);
+  const archDrift = detectCodebaseDrift(existingArch, analysis);
+
+  const archCitations: Citation[] = [
+    {
+      id: "1",
+      source: analysis.repoName,
+      location: analysis.manifests[0] || analysis.rootPath,
+      excerpt: `${analysis.totalFiles} source files (${analysis.totalLines.toLocaleString()} LOC) across ${analysis.modules.length} modules with ${analysis.moduleEdges.length} static dependency edges.`,
+    },
+    ...(analysis.readingPath[0]
+      ? [
+          {
+            id: "2",
+            source: analysis.readingPath[0].relPath,
+            location: `PageRank ${analysis.readingPath[0].pageRank}`,
+            excerpt: analysis.readingPath[0].reason,
+          },
+        ]
+      : []),
+  ];
+
+  const archBody = [
+    `# ${analysis.repoName} — Living Architecture`,
+    "",
+    llmArchCommentary ||
+      `Living repository encyclopedia compiled from \`${analysis.rootPath}\` covering **${analysis.totalFiles} source files** (**${analysis.totalLines.toLocaleString()} LOC**) across **${analysis.modules.length} modules**. [^1]`,
+    "",
+    "## System Dependency Topology",
+    "",
+    "```mermaid",
+    analysis.architectureMermaid,
+    "```",
+    "",
+    "## Execution & Module Interaction Flow",
+    "",
+    "```mermaid",
+    analysis.executionMermaid,
+    "```",
+    "",
+    "## Core Modules (Ranked by PageRank Centrality)",
+    "",
+    ...topModules.map((m) => {
+      const mSlug = moduleSlugMap.get(m.key)!;
+      const deps = m.dependsOn.length ? ` · depends on ${m.dependsOn.map((d) => `\`${d}\``).join(", ")}` : "";
+      const exp = m.exports.length ? ` · exports \`${m.exports.slice(0, 4).join("`, `")}\`` : "";
+      return `- [[${mSlug}|${m.key}]] (${m.fileCount} files, ${m.totalLines} LOC, PR ${m.pageRank})${exp}${deps}`;
+    }),
+    "",
+    `See also [[${onboardingSlug}|Recommended Reading Path & Engineering History]] for top-centrality entrypoints. [^2]`,
+    "",
+    "## Sources & Citations",
+    "",
+    ...archCitations.map((c) => `- [^${c.id}] ${c.source} | ${c.location} | "${c.excerpt.replace(/"/g, "'")}"`),
+  ].join("\n");
+
+  const archMeta = {
+    slug: archSlug,
+    title: `${analysis.repoName} Architecture`,
+    category: "Architecture",
+    tags: ["codebase", "architecture", "mermaid", slugify(analysis.repoName)],
+    summary: `DeepWiki architecture map for ${analysis.repoName} (${analysis.totalFiles} files, ${analysis.modules.length} modules, PageRank-ranked).`,
+    updatedAt: now,
+    sources: [analysis.rootPath],
+  };
+
+  candidates.push({
+    targetSlug: archSlug,
+    title: archMeta.title,
+    category: archMeta.category,
+    tags: archMeta.tags,
+    summary: archMeta.summary,
+    reason: `Pass 1/3: Compiled global architecture, static dependency Mermaid graphs, and module centrality for ${analysis.repoName}`,
+    action: existingArch ? "update" : "create",
+    newContent: serializeMarkdown(archMeta, archBody),
+    contradictions: archDrift,
+    citations: archCitations,
+    sources: [analysis.rootPath],
+  });
+
+  // PASS 2: Deep Module Encyclopedias (up to 5 modules ranked by PageRank)
+  for (let i = 0; i < topModules.length; i++) {
+    const mod = topModules[i];
+    const mSlug = moduleSlugMap.get(mod.key)!;
+    emit({
+      stage: "synthesize",
+      message: `Pass 2/3: Deep-compiling module "${mod.key}" (${i + 1}/${topModules.length}, ${mod.fileCount} files, PR=${mod.pageRank})...`,
+      progress: 45 + Math.round(((i + 1) / Math.max(1, topModules.length)) * 38),
+    });
+
+    const modCandidate = await compileSingleModuleDeep(
+      analysis,
+      mod,
+      mSlug,
+      archSlug,
+      moduleSlugMap,
+      existingPages,
+      config,
+      runtime,
+      now
+    );
+    candidates.push(modCandidate);
+  }
+
+  // PASS 3: PageRank "Start Here" Reading Guide & Git Commit Evolution
+  emit({
+    stage: "contradiction",
+    message: `Pass 3/3: Generating PageRank reading guide & checking stale-doc architectural drift...`,
+    progress: 90,
+  });
+
+  const existingOnboarding = existingPages.find((p) => p.slug === onboardingSlug);
+  const onboardingBody = [
+    `# ${analysis.repoName} — Start Here & Reading Guide`,
+    "",
+    `Recommended engineering onboarding path for [[${archSlug}|${analysis.repoName} Architecture]], ordered by static import **PageRank centrality**. [^1]`,
+    "",
+    "## High-Centrality Files (Read in Order)",
+    "",
+    ...analysis.readingPath.map((item, idx) => {
+      const mSlug = moduleSlugMap.get(item.moduleKey);
+      const modRef = mSlug ? ` in [[${mSlug}|${item.moduleKey}]]` : ` in \`${item.moduleKey}\``;
+      return `${idx + 1}. \`${item.relPath}\` (**PR ${item.pageRank}**)${modRef} — ${item.reason}`;
+    }),
+    "",
+    "## Tech Stack & Build Manifests",
+    "",
+    `- **Languages**: ${Object.entries(analysis.languages).map(([ext, cnt]) => `\`${ext}\` (${cnt})`).join(", ") || "Mixed"}`,
+    `- **Manifests**: ${analysis.manifests.map((m) => `\`${m}\``).join(", ") || "None"}`,
+    "",
+    "## Recent Git Evolution",
+    "",
+    ...(analysis.recentCommits.length
+      ? analysis.recentCommits.slice(0, 10).map((c) => `- \`${c}\``)
+      : ["- No Git commit history detected."]),
+    "",
+    "## Sources & Citations",
+    "",
+    `- [^1] ${analysis.repoName} | Static Import PageRank | "Computed across ${analysis.totalFiles} files and ${analysis.moduleEdges.length} inter-module dependency edges."`,
+  ].join("\n");
+
+  const onboardingMeta = {
+    slug: onboardingSlug,
+    title: `${analysis.repoName} Reading Guide`,
+    category: "Onboarding",
+    tags: ["reading-guide", "pagerank", "codebase", slugify(analysis.repoName)],
+    summary: `PageRank-ordered reading guide and Git commit timeline for ${analysis.repoName}.`,
+    updatedAt: now,
+    sources: [analysis.rootPath],
+  };
+
+  candidates.push({
+    targetSlug: onboardingSlug,
+    title: onboardingMeta.title,
+    category: onboardingMeta.category,
+    tags: onboardingMeta.tags,
+    summary: onboardingMeta.summary,
+    reason: `Pass 3/3: Synthesized PageRank "Start Here" reading path and Git evolution timeline for ${analysis.repoName}`,
+    action: existingOnboarding ? "update" : "create",
+    newContent: serializeMarkdown(onboardingMeta, onboardingBody),
+    contradictions: [],
+    citations: [
+      {
+        id: "1",
+        source: analysis.repoName,
+        location: "Static Import PageRank",
+        excerpt: `Computed across ${analysis.totalFiles} files and ${analysis.moduleEdges.length} inter-module dependency edges.`,
+      },
+    ],
+    sources: [source.origin],
+  });
+
+  return candidates;
+}
+
+async function compileSingleModuleDeep(
+  analysis: DeepCodebaseAnalysis,
+  mod: AnalyzedModule,
+  slug: string,
+  archSlug: string,
+  moduleSlugMap: Map<string, string>,
+  existingPages: WikiPage[],
+  config: KolvConfig,
+  runtime: LLMRuntimeOptions | undefined,
+  now: string
+): Promise<CompiledCandidate> {
+  const existing = existingPages.find((p) => p.slug === slug);
+
+  let llmNarrative = "";
+  try {
+    const fileContext = mod.topFiles
+      .slice(0, 3)
+      .map((f) => `### ${f.relPath} (${f.lines} LOC, PR=${f.pageRank})\n\`\`\`\n${f.excerpt.slice(0, 1200)}\n\`\`\``)
+      .join("\n\n");
+    const reply = await callLLM(
+      config,
+      "You are a staff engineer documenting a codebase module for a living wiki. Write 2 concise, deeply concrete paragraphs explaining this module's exact responsibility, data flow, and key design invariants based strictly on the provided source excerpts. No H1 header.",
+      `Repository: ${analysis.repoName}\nModule: ${mod.key} (${mod.packageName ?? ""})\nExports: ${mod.exports.join(", ")}\nRoutes: ${mod.routes.join(", ")}\nDepends on: ${mod.dependsOn.join(", ")}\nUsed by: ${mod.dependedBy.join(", ")}\n\n${fileContext}`,
+      runtime
+    );
+    if (reply) llmNarrative = reply.trim();
+  } catch {
+    // fallback gracefully
+  }
+
+  // Detect real stale-doc drift if previously documented exported symbols disappeared
+  const contradictions: Contradiction[] = [];
+  if (existing && mod.exports.length > 0) {
+    const oldBackticks = Array.from(existing.body.matchAll(/`([A-Z][A-Za-z0-9_]{3,})`/g)).map((m) => m[1]);
+    const currentSet = new Set(mod.exports);
+    const removed = Array.from(new Set(oldBackticks)).filter(
+      (sym) => !currentSet.has(sym) && !["PageRank", "SQLite", "FTS5", "Mermaid", "Markdown", "GitHub"].includes(sym)
+    );
+    if (removed.length >= 2) {
+      contradictions.push({
+        id: `drift-${slug}-1`,
+        severity: "medium",
+        existingClaim: `Existing wiki references symbols ${removed.slice(0, 3).map((s) => `\`${s}\``).join(", ")} in module ${mod.key}.`,
+        newClaim: `Latest codebase scan exports ${mod.exports.slice(0, 5).map((s) => `\`${s}\``).join(", ")} (${removed.slice(0, 3).join(", ")} no longer detected).`,
+        sourceRef: `${mod.entrypoints[0] || mod.key}`,
+        explanation: `Architectural drift detected in ${mod.key}: previously documented symbols appear renamed or removed in current source tree.`,
+      });
+    }
+  }
+
+  const citations: Citation[] = mod.topFiles.slice(0, 2).map((f, idx) => ({
+    id: String(idx + 1),
+    source: f.relPath,
+    location: `lines 1-${Math.min(75, f.lines)} (PR ${f.pageRank})`,
+    excerpt: f.exports.length
+      ? `Exports ${f.exports.slice(0, 5).join(", ")} (${f.lines} LOC)`
+      : `Core module file (${f.lines} LOC)`,
+  }));
+
+  const depLinks = mod.dependsOn.map((d) => {
+    const targetSlug = moduleSlugMap.get(d);
+    return targetSlug ? `[[${targetSlug}|${d}]]` : `\`${d}\``;
+  });
+  const callerLinks = mod.dependedBy.map((d) => {
+    const targetSlug = moduleSlugMap.get(d);
+    return targetSlug ? `[[${targetSlug}|${d}]]` : `\`${d}\``;
+  });
+
+  const body = [
+    `# Module: ${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}`,
+    "",
+    llmNarrative ||
+      `Core subsystem of [[${archSlug}|${analysis.repoName} Architecture]] spanning **${mod.fileCount} files** (**${mod.totalLines.toLocaleString()} LOC**, PageRank centrality **${mod.pageRank}**). [^1]`,
+    "",
+    "## Module Dependency Map",
+    "",
+    "```mermaid",
+    mod.mermaidDiagram,
+    "```",
+    "",
+    "## Architectural Boundaries",
+    "",
+    `- **Entrypoints**: ${mod.entrypoints.map((e) => `\`${e}\``).join(", ") || "n/a"}`,
+    `- **Depends On**: ${depLinks.length ? depLinks.join(", ") : "Leaf module (no internal workspace dependencies)"}`,
+    `- **Depended By**: ${callerLinks.length ? callerLinks.join(", ") : "Top-level surface / entrypoint"}`,
+    ...(mod.routes.length ? [`- **HTTP / API Routes**: ${mod.routes.map((r) => `\`${r}\``).join(", ")}`] : []),
+    "",
+    "## Exported Public Interface",
+    "",
+    ...(mod.exports.length
+      ? mod.exports.slice(0, 14).map((s) => `- \`${s}\``)
+      : ["- Internal implementation files"]),
+    "",
+    "## Key Files (PageRank Ordered)",
+    "",
+    ...mod.topFiles.map(
+      (f, idx) =>
+        `- \`${f.relPath}\` (${f.lines} LOC, PR ${f.pageRank})${f.exports.length ? ` — exports \`${f.exports.slice(0, 4).join("`, `")}\`` : ""}${idx === 0 ? " [^1]" : idx === 1 ? " [^2]" : ""}`
+    ),
+    "",
+    "## Sources & Citations",
+    "",
+    ...citations.map((c) => `- [^${c.id}] ${c.source} | ${c.location} | "${c.excerpt.replace(/"/g, "'")}"`),
+  ].join("\n");
+
+  const meta = {
+    slug,
+    title: `Module: ${mod.key}`,
+    category: "Modules",
+    tags: ["module", "mermaid", slugify(analysis.repoName), slugify(mod.key)],
+    summary: `${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}: ${mod.fileCount} files, ${mod.totalLines} LOC, exports ${mod.exports.slice(0, 3).join(", ") || "internals"}.`,
+    updatedAt: now,
+    sources: [analysis.rootPath, ...mod.entrypoints],
+  };
+
+  return {
+    targetSlug: slug,
+    title: meta.title,
+    category: meta.category,
+    tags: meta.tags,
+    summary: meta.summary,
+    reason: `Pass 2/3: Deep-compiled module ${mod.key} with Mermaid dependency map, exports, and PageRank file analysis`,
+    action: existing ? "update" : "create",
+    newContent: serializeMarkdown(meta, body),
+    contradictions,
+    citations,
+    sources: [analysis.rootPath],
+  };
+}
+
+function detectCodebaseDrift(existingArch: WikiPage | undefined, analysis: DeepCodebaseAnalysis): Contradiction[] {
+  if (!existingArch) return [];
+  const oldFileMatch = existingArch.body.match(/\*\*(\d+)\s+source files\*\*/i);
+  if (oldFileMatch) {
+    const oldCount = Number(oldFileMatch[1]);
+    if (oldCount > 0 && Math.abs(analysis.totalFiles - oldCount) / oldCount >= 0.25) {
+      return [
+        {
+          id: "drift-arch-files-1",
+          severity: "medium",
+          existingClaim: `Previous architecture wiki documented ${oldCount} source files.`,
+          newClaim: `Current repository contains ${analysis.totalFiles} source files across ${analysis.modules.length} modules.`,
+          sourceRef: analysis.rootPath,
+          explanation: `Significant codebase expansion/refactor detected (${oldCount} → ${analysis.totalFiles} files). Review updated Mermaid topology before committing.`,
+        },
+      ];
+    }
+  }
+  return [];
+}
+
+/**
  * Deterministic, zero-API-key local knowledge compiler so Kolv works offline out of the box.
  */
 function compileLocallyHeuristic(
@@ -239,23 +627,17 @@ function compileLocallyHeuristic(
 ): CompiledCandidate[] {
   const now = new Date().toISOString();
 
-  if (source.kind === "codebase" && source.metadata?.codebase) {
-    return compileCodebaseLocally(source, source.metadata.codebase as CodebaseSummary, existingPages, now);
-  }
-
-  const cleanTitle = source.name.replace(/\.(md|txt|json|yaml)$/i, "").trim();
+  const cleanTitle = source.name.replace(/\.(md|txt|json|yaml|pdf)$/i, "").trim();
   const slug = slugify(cleanTitle);
   const existing = existingPages.find(
     (p) => p.slug === slug || p.title.toLowerCase() === cleanTitle.toLowerCase()
   );
 
-  // Extract headings and key paragraphs
   const lines = source.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const bullets = lines
     .filter((l) => l.length > 24 && !l.startsWith("---"))
     .slice(0, 6);
 
-  // Cross-link to existing vault pages whose title/slug words appear in this source
   const lowerText = source.text.toLowerCase();
   const matchedPages = existingPages
     .filter((p) => {
@@ -345,139 +727,6 @@ function compileLocallyHeuristic(
   ];
 }
 
-function compileCodebaseLocally(
-  source: IngestedSource,
-  cb: CodebaseSummary,
-  existingPages: WikiPage[],
-  now: string
-): CompiledCandidate[] {
-  const candidates: CompiledCandidate[] = [];
-  const archSlug = slugify(`${cb.repoName}-architecture`);
-  const existingArch = existingPages.find((p) => p.slug === archSlug);
-
-  const moduleSlugs = cb.modules.slice(0, 4).map((m) => ({
-    mod: m,
-    slug: slugify(`${cb.repoName}-${m.dir.replace(/\//g, "-")}`),
-  }));
-
-  const archCitations: Citation[] = [
-    {
-      id: "1",
-      source: cb.repoName,
-      location: cb.manifests[0] || cb.rootPath,
-      excerpt: `${cb.totalFiles} source files across ${cb.modules.length} modules`,
-    },
-  ];
-
-  const archBody = [
-    `# ${cb.repoName} Architecture`,
-    "",
-    `Living architecture overview compiled directly from \`${cb.rootPath}\` (${cb.totalFiles} source files). [^1]`,
-    "",
-    "## Tech Stack & Manifests",
-    "",
-    `- **Languages**: ${Object.entries(cb.languages).map(([ext, n]) => `\`${ext}\` (${n})`).join(", ") || "Mixed"}`,
-    `- **Manifests**: ${cb.manifests.map((m) => `\`${m}\``).join(", ") || "None detected"}`,
-    "",
-    "## Core Modules",
-    "",
-    ...moduleSlugs.map(
-      ({ mod, slug }) =>
-        `- [[${slug}|${mod.dir}]] — ${mod.fileCount} files${mod.exports.length ? ` (exports: \`${mod.exports.slice(0, 4).join("`, `")}\`)` : ""}`
-    ),
-    "",
-    "## Recent Engineering Activity",
-    "",
-    ...(cb.recentCommits.length
-      ? cb.recentCommits.slice(0, 6).map((c) => `- \`${c}\``)
-      : ["- No Git commits recorded yet."]),
-    "",
-    "## Sources & Citations",
-    "",
-    `- [^1] ${cb.repoName} | ${archCitations[0].location} | "${archCitations[0].excerpt}"`,
-  ].join("\n");
-
-  const archMeta = {
-    slug: archSlug,
-    title: `${cb.repoName} Architecture`,
-    category: "Architecture",
-    tags: ["codebase", "architecture", slugify(cb.repoName)],
-    summary: `Living architecture map for ${cb.repoName} (${cb.totalFiles} files, ${cb.modules.length} modules).`,
-    updatedAt: now,
-    sources: [cb.rootPath],
-  };
-
-  candidates.push({
-    targetSlug: archSlug,
-    title: archMeta.title,
-    category: archMeta.category,
-    tags: archMeta.tags,
-    summary: archMeta.summary,
-    reason: `Compiled repository structure and module graph for ${cb.repoName}`,
-    action: existingArch ? "update" : "create",
-    newContent: serializeMarkdown(archMeta, archBody),
-    contradictions: [],
-    citations: archCitations,
-    sources: [cb.rootPath],
-  });
-
-  // Also compile top 2 modules into dedicated interlinked pages
-  for (const { mod, slug } of moduleSlugs.slice(0, 2)) {
-    const existingMod = existingPages.find((p) => p.slug === slug);
-    const modCitation: Citation = {
-      id: "1",
-      source: cb.repoName,
-      location: mod.sampleFiles[0] || mod.dir,
-      excerpt: `Module ${mod.dir} contains ${mod.fileCount} files exporting ${mod.exports.slice(0, 5).join(", ") || "internal helpers"}`,
-    };
-    const modBody = [
-      `# Module: ${mod.dir}`,
-      "",
-      `Part of [[${archSlug}|${cb.repoName} Architecture]]. Contains **${mod.fileCount}** source files. [^1]`,
-      "",
-      "## Key Symbols & Exports",
-      "",
-      ...(mod.exports.length
-        ? mod.exports.map((e) => `- \`${e}\``)
-        : ["- Internal module implementation"]),
-      "",
-      "## Representative Files",
-      "",
-      ...mod.sampleFiles.map((f) => `- \`${f}\``),
-      "",
-      "## Sources & Citations",
-      "",
-      `- [^1] ${cb.repoName} | ${modCitation.location} | "${modCitation.excerpt}"`,
-    ].join("\n");
-
-    const modMeta = {
-      slug,
-      title: `Module: ${mod.dir}`,
-      category: "Modules",
-      tags: ["module", slugify(cb.repoName)],
-      summary: `${mod.dir} module (${mod.fileCount} files) inside ${cb.repoName}.`,
-      updatedAt: now,
-      sources: [cb.rootPath],
-    };
-
-    candidates.push({
-      targetSlug: slug,
-      title: modMeta.title,
-      category: modMeta.category,
-      tags: modMeta.tags,
-      summary: modMeta.summary,
-      reason: `Compiled module interface and symbol summary for ${mod.dir}`,
-      action: existingMod ? "update" : "create",
-      newContent: serializeMarkdown(modMeta, modBody),
-      contradictions: [],
-      citations: [modCitation],
-      sources: [cb.rootPath],
-    });
-  }
-
-  return candidates;
-}
-
 function detectLocalContradictions(source: IngestedSource, relatedPages: WikiPage[]): Contradiction[] {
   const results: Contradiction[] = [];
   const newLines = source.text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 20);
@@ -516,7 +765,8 @@ export async function answerQuestionFromPages(
   question: string,
   pages: WikiPage[],
   config: KolvConfig,
-  runtime?: LLMRuntimeOptions
+  runtime?: LLMRuntimeOptions,
+  meta?: { matchModes?: Map<string, string>; embeddingModel?: string }
 ): Promise<AskResult> {
   const provider = runtime?.provider ?? config.provider;
   const contextText = pages
@@ -535,6 +785,7 @@ export async function answerQuestionFromPages(
       citations: [],
       referencedPages: [],
       providerUsed: "local-heuristic",
+      embeddingModel: meta?.embeddingModel,
     };
   }
 
@@ -544,6 +795,13 @@ export async function answerQuestionFromPages(
     "Cite sources inline using [[slug]] and bullet key takeaways clearly.",
     "If there is uncertainty or a known contradiction in the vault, call it out explicitly.",
   ].join("\n");
+
+  const refPages = pages.map((p) => ({
+    slug: p.slug,
+    title: p.title,
+    category: p.category,
+    matchMode: meta?.matchModes?.get(p.slug) ?? "graph",
+  }));
 
   try {
     const llmAnswer = await callLLM(
@@ -556,15 +814,15 @@ export async function answerQuestionFromPages(
       return {
         answer: llmAnswer,
         citations: citations.slice(0, 6),
-        referencedPages: pages.map((p) => ({ slug: p.slug, title: p.title, category: p.category })),
+        referencedPages: refPages,
         providerUsed: provider,
+        embeddingModel: meta?.embeddingModel,
       };
     }
   } catch {
     // Fall back to grounded local synthesis
   }
 
-  // Local grounded synthesis
   const queryTerms = question
     .toLowerCase()
     .split(/[^a-z0-9\u4e00-\u9fff]+/i)
@@ -575,7 +833,14 @@ export async function answerQuestionFromPages(
     const lines = page.body
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter((l) => l.length > 20 && !l.startsWith("#") && !l.startsWith("- [^"));
+      .filter(
+        (l) =>
+          l.length > 20 &&
+          !l.startsWith("#") &&
+          !l.startsWith("- [^") &&
+          !l.startsWith("```") &&
+          !/^\s*(flowchart|sequenceDiagram|subgraph|participant|end)\b/.test(l)
+      );
     const best =
       lines.find((l) => queryTerms.some((t) => l.toLowerCase().includes(t))) || lines[0] || page.summary;
     highlights.push(`- **[[${page.slug}|${page.title}]]**: ${best.replace(/^[-*]\s*/, "")}`);
@@ -586,14 +851,15 @@ export async function answerQuestionFromPages(
     "",
     ...highlights,
     "",
-    `> *Tip: Configure an OpenAI, Anthropic, Gemini, or local Ollama model in Settings for deeper multi-hop synthesis.*`,
+    `> *Tip: Configure OpenAI, Anthropic, Gemini, or local Ollama in Settings for neural embeddings & multi-hop LLM synthesis.*`,
   ].join("\n");
 
   return {
     answer,
     citations: citations.slice(0, 6),
-    referencedPages: pages.map((p) => ({ slug: p.slug, title: p.title, category: p.category })),
+    referencedPages: refPages,
     providerUsed: "local-heuristic",
+    embeddingModel: meta?.embeddingModel,
   };
 }
 

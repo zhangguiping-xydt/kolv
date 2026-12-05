@@ -12,6 +12,8 @@ export interface KolvConfig {
   schema: VaultSchema;
   provider: LLMProvider;
   model: string;
+  embeddingProvider?: "local-hybrid" | "openai" | "gemini" | "ollama";
+  embeddingModel?: string;
   baseUrl?: string;
   apiKeyEnv?: string;
   autoGitCommit: boolean;
@@ -121,6 +123,8 @@ export interface SearchHit {
   score: number;
   tags: string[];
   matchMode?: "hybrid" | "lexical" | "vector";
+  semanticScore?: number;
+  embeddingModel?: string;
 }
 
 export interface IngestedSource {
@@ -167,6 +171,7 @@ export interface CompileResult {
 export interface AskResult {
   answer: string;
   citations: Citation[];
-  referencedPages: Array<{ slug: string; title: string; category: string }>;
+  referencedPages: Array<{ slug: string; title: string; category: string; matchMode?: string }>;
   providerUsed: LLMProvider;
+  embeddingModel?: string;
 }
