@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowUpRight, GitPullRequest, MousePointerClick, Sparkles } from "lucide-react";
 import type { GraphNode, KnowledgeGraph } from "../api";
+import { useI18n } from "../i18n";
 
 interface SimNode extends GraphNode {
   x: number;
@@ -74,6 +75,7 @@ export function GraphView({
   const dragRef = useRef<{ node: SimNode | null; moved: boolean }>({ node: null, moved: false });
   const hoverRef = useRef<SimNode | null>(null);
   const [selected, setSelected] = useState<GraphNode | null>(null);
+  const { t } = useI18n();
 
   useEffect(() => {
     setSelected(null);
@@ -343,8 +345,8 @@ export function GraphView({
   const categories = Array.from(new Set(graph.nodes.map((n) => n.category)));
   const contraLabel =
     graph.stats.contradictionCount === 1
-      ? "1 Contradiction Alert"
-      : `${graph.stats.contradictionCount} Contradiction Alerts`;
+      ? t("contradictionAlertSingular")
+      : t("contradictionAlertPlural", { n: graph.stats.contradictionCount });
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#09090b]">
@@ -355,12 +357,16 @@ export function GraphView({
         <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/10 bg-zinc-950/85 px-3.5 py-2 text-xs backdrop-blur-md">
           <span className="flex items-center gap-1.5 font-medium text-zinc-200">
             <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
-            {graph.stats.pageCount} Nodes
+            {graph.stats.pageCount} {t("nodes")}
           </span>
           <span className="text-zinc-700">|</span>
-          <span className="text-zinc-400">{graph.stats.edgeCount} Wikilinks</span>
+          <span className="text-zinc-400">
+            {graph.stats.edgeCount} {t("wikilinks")}
+          </span>
           <span className="text-zinc-700">|</span>
-          <span className="text-zinc-400">{graph.stats.citationCount} Citations</span>
+          <span className="text-zinc-400">
+            {graph.stats.citationCount} {t("citations")}
+          </span>
         </div>
 
         {graph.stats.contradictionCount > 0 && (
@@ -369,7 +375,7 @@ export function GraphView({
             className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-300 backdrop-blur-md transition hover:bg-rose-500/25"
           >
             <AlertTriangle className="h-3.5 w-3.5" />
-            {contraLabel} · Review Diff
+            {contraLabel}
           </button>
         )}
       </div>
@@ -390,7 +396,7 @@ export function GraphView({
       {/* Bottom-Right Subtle Discovery Hint */}
       <div className="pointer-events-none absolute right-4 bottom-4 hidden items-center gap-1.5 rounded-lg border border-white/8 bg-zinc-950/80 px-2.5 py-1 text-[11px] text-zinc-500 backdrop-blur-sm sm:flex">
         <MousePointerClick className="h-3 w-3 text-indigo-400" />
-        Drag nodes · Click to inspect
+        {t("graphHint")}
       </div>
 
       {/* Top-Right Selected Node Inspector */}
@@ -418,14 +424,14 @@ export function GraphView({
           {selected.hasContradiction && (
             <div className="mt-3 flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-300">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              Pending contradiction detected on this node.
+              {t("pendingContradictionOnNode")}
             </div>
           )}
 
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {selected.tags.map((t) => (
-              <span key={t} className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                #{t}
+            {selected.tags.map((tag) => (
+              <span key={tag} className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                #{tag}
               </span>
             ))}
           </div>
@@ -435,7 +441,7 @@ export function GraphView({
               onClick={() => onSelectPage(selected.slug)}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-400"
             >
-              Open Wiki Entry
+              {t("openWikiEntry")}
               <ArrowUpRight className="h-3.5 w-3.5" />
             </button>
             {selected.hasPendingProposal && (
@@ -444,7 +450,7 @@ export function GraphView({
                 className="flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
               >
                 <GitPullRequest className="h-3.5 w-3.5" />
-                Diff
+                {t("diffBtn")}
               </button>
             )}
           </div>

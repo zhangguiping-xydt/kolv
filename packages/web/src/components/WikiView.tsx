@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BookOpen, Check, Code2, Edit3, FileText, Link2, Quote, Save } from "lucide-react";
 import type { WikiPage } from "../api";
+import { useI18n } from "../i18n";
 import { MarkdownContent } from "./MarkdownContent";
 
 export function WikiView({
@@ -12,6 +13,7 @@ export function WikiView({
   onNavigate: (slug: string) => void;
   onSave: (slug: string, rawMarkdown: string) => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -28,7 +30,7 @@ export function WikiView({
     return (
       <div className="flex h-full flex-col items-center justify-center text-zinc-500">
         <BookOpen className="mb-3 h-10 w-10 opacity-30" />
-        <p className="text-sm">Select a compiled wiki entry from the sidebar or knowledge graph.</p>
+        <p className="text-sm">{t("selectWikiHint")}</p>
       </div>
     );
   }
@@ -61,7 +63,7 @@ export function WikiView({
           <div className="flex items-center gap-2">
             {savedFlash && (
               <span className="flex items-center gap-1 text-xs text-emerald-400">
-                <Check className="h-3.5 w-3.5" /> Saved &amp; Git committed
+                <Check className="h-3.5 w-3.5" /> {t("savedCommitted")}
               </span>
             )}
             {editing ? (
@@ -73,7 +75,7 @@ export function WikiView({
                   }}
                   className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-400 hover:bg-white/5"
                 >
-                  Cancel
+                  {t("cancel")}
                 </button>
                 <button
                   onClick={handleSave}
@@ -81,7 +83,7 @@ export function WikiView({
                   className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  {saving ? "Committing..." : "Save & Git Commit"}
+                  {saving ? t("committing") : t("saveAndCommit")}
                 </button>
               </>
             ) : (
@@ -90,7 +92,7 @@ export function WikiView({
                 className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.07]"
               >
                 <Edit3 className="h-3.5 w-3.5" />
-                Edit Markdown
+                {t("editMarkdown")}
               </button>
             )}
           </div>
@@ -110,9 +112,9 @@ export function WikiView({
           <div className="flex-1 overflow-y-auto px-8 py-7">
             <div className="mx-auto max-w-3xl">
               <div className="mb-4 flex flex-wrap gap-1.5">
-                {page.tags.map((t) => (
-                  <span key={t} className="rounded-md bg-white/[0.05] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
-                    #{t}
+                {page.tags.map((tag) => (
+                  <span key={tag} className="rounded-md bg-white/[0.05] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+                    #{tag}
                   </span>
                 ))}
               </div>
@@ -131,10 +133,10 @@ export function WikiView({
         <div className="mb-5">
           <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
             <Quote className="h-3.5 w-3.5 text-indigo-400" />
-            Source Citations ({page.citations.length})
+            {t("sourceCitations")} ({page.citations.length})
           </div>
           {page.citations.length === 0 ? (
-            <p className="text-xs text-zinc-600">No structured citations attached yet.</p>
+            <p className="text-xs text-zinc-600">{t("noCitations")}</p>
           ) : (
             <div className="space-y-2.5">
               {page.citations.map((c) => {
@@ -169,11 +171,11 @@ export function WikiView({
         <div className="mb-5">
           <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
             <Link2 className="h-3.5 w-3.5 text-emerald-400" />
-            Outgoing Links ({page.links.length})
+            {t("outgoingLinks")} ({page.links.length})
           </div>
           <div className="flex flex-wrap gap-1.5">
             {page.links.length === 0 ? (
-              <span className="text-xs text-zinc-600">None</span>
+              <span className="text-xs text-zinc-600">{t("none")}</span>
             ) : (
               page.links.map((slug) => (
                 <button
@@ -191,11 +193,11 @@ export function WikiView({
         <div>
           <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
             <FileText className="h-3.5 w-3.5 text-amber-400" />
-            Backlinks ({page.backlinks.length})
+            {t("backlinks")} ({page.backlinks.length})
           </div>
           <div className="flex flex-wrap gap-1.5">
             {page.backlinks.length === 0 ? (
-              <span className="text-xs text-zinc-600">No incoming links yet</span>
+              <span className="text-xs text-zinc-600">{t("noBacklinks")}</span>
             ) : (
               page.backlinks.map((slug) => (
                 <button
@@ -213,7 +215,7 @@ export function WikiView({
         <div className="mt-6 border-t border-white/8 pt-4">
           <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
             <Code2 className="h-3.5 w-3.5" />
-            Obsidian-compatible plain Markdown
+            {t("obsidianCompat")}
           </div>
         </div>
       </aside>

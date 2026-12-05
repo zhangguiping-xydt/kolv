@@ -1,0 +1,387 @@
+import React, { createContext, useContext, useEffect, useState } from "react";
+
+export type Locale = "en" | "zh";
+
+const EN = {
+  brandSubtitle: "AI Knowledge Compiler",
+  activeVault: "Active Vault",
+  navGraph: "Knowledge Graph",
+  navWiki: "Wiki Explorer",
+  navInbox: "Review Inbox",
+  navCompile: "Compile & Ask",
+  filterPlaceholder: "Filter compiled wiki...",
+  mcpConnect: "1-Click MCP Connect",
+  systemSettings: "System & Model Settings",
+  settingsShort: "Settings",
+  localFirstBadge: "Local-First · Plain Markdown",
+  booting: "Booting Kolv local SQLite FTS5 & Knowledge Graph...",
+  loading: "Loading...",
+  schemaPrefix: "schema",
+
+  // Demo Vault friendly display names
+  demoResearchLabel: "AI Systems Research (Demo)",
+  demoCodebaseLabel: "Kolv Codebase Wiki (Demo)",
+
+  // Graph View
+  nodes: "Nodes",
+  wikilinks: "Wikilinks",
+  citations: "Citations",
+  contradictionAlertSingular: "1 Contradiction Alert · Review Diff",
+  contradictionAlertPlural: "{n} Contradiction Alerts · Review Diff",
+  graphHint: "Drag nodes · Click to inspect",
+  pendingContradictionOnNode: "Pending contradiction detected on this node.",
+  openWikiEntry: "Open Wiki Entry",
+  diffBtn: "Diff",
+
+  // Wiki View
+  selectWikiHint: "Select a compiled wiki entry from the sidebar or knowledge graph.",
+  savedCommitted: "Saved & Git committed",
+  cancel: "Cancel",
+  committing: "Committing...",
+  saveAndCommit: "Save & Git Commit",
+  editMarkdown: "Edit Markdown",
+  sourceCitations: "Source Citations",
+  noCitations: "No structured citations attached yet.",
+  outgoingLinks: "Outgoing Links",
+  backlinks: "Backlinks",
+  none: "None",
+  noBacklinks: "No incoming links yet",
+  obsidianCompat: "Obsidian-compatible plain Markdown",
+
+  // Mermaid
+  mermaidTitle: "mermaid · architecture diagram",
+  code: "Code",
+  diagram: "Diagram",
+  copy: "Copy",
+  copied: "Copied",
+  renderingMermaid: "Rendering Mermaid diagram...",
+  zoomOut: "Zoom Out",
+  zoomIn: "Zoom In",
+  resetZoom: "Reset Zoom",
+  downloadSvg: "Download SVG",
+
+  // Review Inbox
+  reviewInbox: "Review Inbox",
+  pending: "Pending",
+  all: "All",
+  inboxZeroTitle: "Inbox Zero!",
+  inboxZeroDesc: "All compiled knowledge diffs have been reviewed.",
+  selectProposalHint: "Select a proposal on the left to inspect its Git-style Markdown diff.",
+  contradictionBadge: "Contradiction",
+  contradictionBanner: "CONTRADICTION DETECTED",
+  existingClaim: "Existing Vault Claim",
+  newClaim: "New Incoming Claim",
+  reject: "Reject",
+  acceptAndCommit: "Accept & Commit",
+  actionCreate: "create",
+  actionUpdate: "update",
+  actionDeprecate: "deprecate",
+  statusAccepted: "accepted",
+  statusRejected: "rejected",
+
+  // Compile & Ask
+  compilerTitle: "Knowledge Compiler",
+  compilerDesc: "Drop PDFs, paste YouTube / Bilibili / GitHub PR URLs, or point to a local Git repo.",
+  sampleCompile: "1-Click Sample",
+  tabFile: "PDF / File",
+  tabUrl: "URL / Video / PR",
+  tabRepo: "Git Repo",
+  tabNote: "Raw Note",
+  titlePlaceholderRepo: "Optional repository display name",
+  titlePlaceholderUrl: "Optional custom title (auto-detected from YouTube / Bilibili / GitHub)",
+  titlePlaceholderDefault: "Optional entry title",
+  dropTitle: "Drop a PDF, Markdown, or text file here — or click to browse",
+  dropSub: "PDFs are parsed page-by-page locally with exact [Page N] citations",
+  fileReadySub: "Ready for page-level extraction & citation pinning",
+  notePlaceholder: "Paste paper excerpts, meeting notes, architecture thoughts, or Claude/Cursor findings...",
+  urlPlaceholder: "https://github.com/owner/repo/pull/42  |  youtube.com/watch?v=...  |  bilibili.com/video/BV...",
+  repoPlaceholder: "/Users/you/projects/my-repo",
+  autoDetected: "Auto-detected",
+  parserGhPr: "GitHub PR / Issue Parser",
+  parserGhRepo: "GitHub Repository Parser",
+  parserYoutube: "YouTube Transcript Parser",
+  parserBili: "Bilibili Video Parser",
+  parserWeb: "Web Article Extractor",
+  pillGh: "GitHub PR / Issue / Repo",
+  pillYt: "YouTube Captions",
+  pillBili: "Bilibili BV Video",
+  compileBtn: "Compile & Stage Diff Proposal",
+  compilingBtn: "Streaming Compilation ({p}%)...",
+  streamReady: "Ready. Real-time SSE pipeline stages diffs into Review Inbox — never silently mutates your notes.",
+  inspectStaged: "Inspect {n} staged diff proposal(s) in Review Inbox",
+
+  askTitle: "Ask Compiled Vault",
+  askDesc: "Hybrid SQLite FTS5 + semantic vector RRF (neural / 384d local) + 1-hop graph expansion.",
+  askPlaceholder: "Ask your compiled wiki (e.g. 'Why SQLite FTS5?')",
+  askBtn: "Ask",
+  askEmpty: "Ask a question to synthesize grounded answers from your linked wiki pages.",
+  groundedAnswer: "Grounded Answer",
+  referencedEntries: "Referenced Wiki Entries (Retrieval Provenance)",
+  underlyingEvidence: "Underlying Evidence",
+  suggestedQ1: "Why compiled wiki instead of stateless RAG?",
+  suggestedQ2: "How does the MCP bridge prevent agent memory drift?",
+  suggestedQ3: "How does SQLite FTS5 + Git work?",
+
+  // Modals
+  mcpModalTitle: "Connect AI Agents via MCP",
+  mcpModalDesc: "Expose this compiled Markdown vault to Claude Code, Cursor, Codex, or Antigravity with zero cloud sync.",
+  claudeCodeCli: "Claude Code (1-line CLI)",
+  genericMcpConfig: "Cursor / Claude Desktop / Generic MCP",
+  mcpToolsLabel: "5 Built-in MCP Tools:",
+
+  settingsModalTitle: "System Settings · Models, Embeddings & Vaults",
+  llmProviderLabel: "LLM Compiler Provider",
+  optLocalCompiler: "Local Zero-Key Compiler (Offline Heuristic)",
+  optOpenai: "OpenAI / OpenAI-Compatible (DeepSeek, OpenRouter)",
+  optAnthropic: "Anthropic (Claude)",
+  optGemini: "Google Gemini",
+  optOllama: "Local Ollama (100% Air-Gapped)",
+  modelLabel: "Model",
+  apiKeyLabel: "API Key (Session only)",
+  apiKeyNotNeeded: "Not needed",
+  baseUrlLabel: "Custom Base URL (optional)",
+  embeddingSectionLabel: "Semantic Embedding Engine (Hybrid FTS5 + Vector RRF)",
+  optEmbedLocal: "Local 384d Hybrid (Zero-Key)",
+  optEmbedOllama: "Ollama Local Neural (Air-Gapped)",
+  optEmbedOpenai: "OpenAI / Compatible Embeddings",
+  optEmbedGemini: "Google Gemini Embeddings",
+  openLocalVaultLabel: "Open or Create Local Obsidian/Markdown Vault",
+  schemaPersonal: "Personal",
+  schemaCodebase: "Codebase",
+  openLocalVaultBtn: "Open Local Folder as Kolv Vault",
+  openingVaultBtn: "Opening Vault...",
+
+  // Toasts
+  toastNotCompiled: "Entry [[{slug}]] has not been compiled yet.",
+  toastSaved: "Saved wiki/{slug}.md & recorded Git snapshot",
+  toastAccepted: "Accepted & Git committed wiki/{slug}.md",
+  toastRejected: "Proposal rejected",
+  toastOpened: "Opened local vault: {label}",
+  toastCompiled: "Compilation staged in Review Inbox",
+} as const;
+
+export type I18nKey = keyof typeof EN;
+
+const ZH: Record<I18nKey, string> = {
+  brandSubtitle: "AI 知识编译器",
+  activeVault: "当前知识库",
+  navGraph: "知识图谱",
+  navWiki: "百科文档",
+  navInbox: "Diff 审核箱",
+  navCompile: "编译与问答",
+  filterPlaceholder: "筛选已编译词条...",
+  mcpConnect: "一键接入 MCP",
+  systemSettings: "系统与模型设置",
+  settingsShort: "系统设置",
+  localFirstBadge: "本地优先 · 纯 Markdown",
+  booting: "正在启动 Kolv 本地 SQLite FTS5 与知识图谱...",
+  loading: "加载中...",
+  schemaPrefix: "模式",
+
+  demoResearchLabel: "AI 系统论文库（演示）",
+  demoCodebaseLabel: "Kolv 代码库活百科（演示）",
+
+  // Graph View
+  nodes: "个节点",
+  wikilinks: "条双链",
+  citations: "条引用",
+  contradictionAlertSingular: "1 处矛盾冲突告警 · 审核 Diff",
+  contradictionAlertPlural: "{n} 处矛盾冲突告警 · 审核 Diff",
+  graphHint: "拖拽节点 · 点击查看详情",
+  pendingContradictionOnNode: "该节点存在待审核的观点/架构矛盾冲突。",
+  openWikiEntry: "打开百科词条",
+  diffBtn: "审 Diff",
+
+  // Wiki View
+  selectWikiHint: "请从左侧列表或知识图谱中选择一篇已编译的百科词条。",
+  savedCommitted: "已保存并生成 Git 快照",
+  cancel: "取消",
+  committing: "提交中...",
+  saveAndCommit: "保存并提交 Git",
+  editMarkdown: "编辑 Markdown",
+  sourceCitations: "原文溯源引用",
+  noCitations: "暂未附加结构化原文引用。",
+  outgoingLinks: "引用出链",
+  backlinks: "反向链接",
+  none: "无",
+  noBacklinks: "暂无其他页面链入",
+  obsidianCompat: "100% 兼容 Obsidian 纯 Markdown",
+
+  // Mermaid
+  mermaidTitle: "mermaid · 架构拓扑图",
+  code: "源码",
+  diagram: "图表",
+  copy: "复制",
+  copied: "已复制",
+  renderingMermaid: "正在渲染 Mermaid 架构图...",
+  zoomOut: "缩小",
+  zoomIn: "放大",
+  resetZoom: "重置缩放",
+  downloadSvg: "下载 SVG",
+
+  // Review Inbox
+  reviewInbox: "Diff 审核箱",
+  pending: "待审核",
+  all: "全部",
+  inboxZeroTitle: "待审队列已清空！",
+  inboxZeroDesc: "所有 AI 编译产出的知识变更 Diff 均已审核完毕。",
+  selectProposalHint: "请在左侧选择一条变更提案，查看 Git 风格红绿 Diff。",
+  contradictionBadge: "矛盾冲突",
+  contradictionBanner: "检测到矛盾冲突",
+  existingClaim: "现有知识库观点",
+  newClaim: "新来源冲突观点",
+  reject: "拒绝",
+  acceptAndCommit: "通过并提交 Git",
+  actionCreate: "新增",
+  actionUpdate: "更新",
+  actionDeprecate: "废弃",
+  statusAccepted: "已合入",
+  statusRejected: "已拒绝",
+
+  // Compile & Ask
+  compilerTitle: "知识编译器",
+  compilerDesc: "拖入 PDF/笔记、粘贴 YouTube / B站 / GitHub PR 链接，或指向本地 Git 代码库。",
+  sampleCompile: "一键体验编译",
+  tabFile: "PDF / 文件",
+  tabUrl: "链接 / 视频 / PR",
+  tabRepo: "Git 代码库",
+  tabNote: "纯文本笔记",
+  titlePlaceholderRepo: "可选：自定义代码库显示名称",
+  titlePlaceholderUrl: "可选：自定义标题（自动抓取 YouTube / B站 / GitHub 标题）",
+  titlePlaceholderDefault: "可选：词条标题",
+  dropTitle: "拖拽 PDF、Markdown 或文本文件到这里，或点击选择",
+  dropSub: "PDF 会在本地逐页提取，并生成精确的 [Page N] 页码溯源引用",
+  fileReadySub: "已就绪，支持按页提取与精准引用溯源",
+  notePlaceholder: "粘贴论文摘录、会议纪要、架构思考或 Claude/Cursor 踩坑记录...",
+  urlPlaceholder: "https://github.com/owner/repo/pull/42  |  youtube.com/watch?v=...  |  bilibili.com/video/BV...",
+  repoPlaceholder: "/Users/you/projects/my-repo",
+  autoDetected: "自动识别解析器",
+  parserGhPr: "GitHub PR / Issue 解析器",
+  parserGhRepo: "GitHub 仓库解析器",
+  parserYoutube: "YouTube 字幕解析器",
+  parserBili: "B站（Bilibili）视频解析器",
+  parserWeb: "网页正文提取器",
+  pillGh: "GitHub PR / Issue / 仓库",
+  pillYt: "YouTube 字幕",
+  pillBili: "B站 BV 视频",
+  compileBtn: "编译并生成待审 Diff",
+  compilingBtn: "正在流式编译 ({p}%)...",
+  streamReady: "就绪。SSE 实时编译流会把变更暂存到 Diff 审核箱，绝不静默覆盖你的笔记。",
+  inspectStaged: "前往 Diff 审核箱查看 {n} 条待审变更",
+
+  askTitle: "知识库溯源问答",
+  askDesc: "SQLite FTS5 全文 + 语义向量 RRF（神经/本地 384 维）+ 1-hop 双链图谱联合检索。",
+  askPlaceholder: "向已编译知识库提问（例如：SQLite FTS5 和 Git 如何协作？）",
+  askBtn: "提问",
+  askEmpty: "输入问题，基于你的双链活百科生成带原文溯源的回答。",
+  groundedAnswer: "溯源综合回答",
+  referencedEntries: "命中百科词条（检索来源标注）",
+  underlyingEvidence: "底层原文证据",
+  suggestedQ1: "为什么用编译型百科代替传统切块 RAG？",
+  suggestedQ2: "MCP 如何防止 AI 编程助手记忆漂移？",
+  suggestedQ3: "数据库 并发 存储 和 SQLite FTS5 是怎么设计的？",
+
+  // Modals
+  mcpModalTitle: "一键接入 AI Agent（MCP 协议）",
+  mcpModalDesc: "将本地编译好的 Markdown 知识库直接暴露给 Claude Code、Cursor、Codex 或 Antigravity，零云端上传。",
+  claudeCodeCli: "Claude Code（一行命令接入）",
+  genericMcpConfig: "Cursor / Claude Desktop / 通用 MCP 配置",
+  mcpToolsLabel: "内置 5 个 MCP 工具：",
+
+  settingsModalTitle: "系统设置 · 模型、语义向量与本地知识库",
+  llmProviderLabel: "大语言模型引擎（编译与问答）",
+  optLocalCompiler: "本地零 Key 编译器（离线启发式）",
+  optOpenai: "OpenAI / 兼容接口（DeepSeek、OpenRouter 等）",
+  optAnthropic: "Anthropic（Claude）",
+  optGemini: "Google Gemini",
+  optOllama: "本地 Ollama（100% 离线内网可用）",
+  modelLabel: "模型名称",
+  apiKeyLabel: "API Key（仅当前会话内存保存）",
+  apiKeyNotNeeded: "本地模式无需填写",
+  baseUrlLabel: "自定义 Base URL（可选）",
+  embeddingSectionLabel: "语义 Embedding 引擎（FTS5 + 向量 RRF 混合检索）",
+  optEmbedLocal: "本地 384 维跨语言向量（零 Key）",
+  optEmbedOllama: "Ollama 本地神经向量（离线内网）",
+  optEmbedOpenai: "OpenAI / 兼容向量接口",
+  optEmbedGemini: "Google Gemini 向量接口",
+  openLocalVaultLabel: "打开或新建本地 Obsidian / Markdown 知识库",
+  schemaPersonal: "个人知识库",
+  schemaCodebase: "代码库活百科",
+  openLocalVaultBtn: "作为 Kolv 知识库打开本地目录",
+  openingVaultBtn: "正在打开...",
+
+  // Toasts
+  toastNotCompiled: "词条 [[{slug}]] 尚未编译生成。",
+  toastSaved: "已保存 wiki/{slug}.md 并记录 Git 快照",
+  toastAccepted: "已通过并提交 Git：wiki/{slug}.md",
+  toastRejected: "已拒绝该变更提案",
+  toastOpened: "已打开本地知识库：{label}",
+  toastCompiled: "编译完成，变更已暂存至 Diff 审核箱",
+};
+
+const DICTIONARIES: Record<Locale, Record<I18nKey, string>> = { en: EN, zh: ZH };
+
+interface I18nContextValue {
+  locale: Locale;
+  setLocale: (loc: Locale) => void;
+  toggleLocale: () => void;
+  t: (key: I18nKey, vars?: Record<string, string | number>) => string;
+}
+
+const I18nContext = createContext<I18nContextValue | null>(null);
+
+function detectInitialLocale(): Locale {
+  try {
+    const saved = window.localStorage.getItem("kolv_locale");
+    if (saved === "zh" || saved === "en") return saved;
+    if (navigator.language.toLowerCase().startsWith("zh")) return "zh";
+  } catch {
+    // ignore storage errors
+  }
+  return "en";
+}
+
+export function I18nProvider({ children }: { children: React.ReactNode }) {
+  const [locale, setLocaleState] = useState<Locale>(detectInitialLocale);
+
+  const setLocale = (loc: Locale) => {
+    setLocaleState(loc);
+    try {
+      window.localStorage.setItem("kolv_locale", loc);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+    document.title =
+      locale === "zh"
+        ? "Kolv — 本地优先 AI 知识编译器"
+        : "Kolv — Local-First AI Knowledge Compiler";
+  }, [locale]);
+
+  const toggleLocale = () => setLocale(locale === "zh" ? "en" : "zh");
+
+  const t = (key: I18nKey, vars?: Record<string, string | number>): string => {
+    let text = DICTIONARIES[locale][key] ?? EN[key] ?? key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        text = text.replaceAll(`{${k}}`, String(v));
+      }
+    }
+    return text;
+  };
+
+  return (
+    <I18nContext.Provider value={{ locale, setLocale, toggleLocale, t }}>
+      {children}
+    </I18nContext.Provider>
+  );
+}
+
+export function useI18n(): I18nContextValue {
+  const ctx = useContext(I18nContext);
+  if (!ctx) throw new Error("useI18n must be used within I18nProvider");
+  return ctx;
+}

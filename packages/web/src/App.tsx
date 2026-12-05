@@ -5,12 +5,14 @@ import {
   Cpu,
   GitBranch,
   GitPullRequest,
+  Languages,
   Network,
   Plug,
   Search,
   Settings2,
 } from "lucide-react";
 import { api, type RuntimeConfig, type VaultListItem, type VaultState, type WikiPage } from "./api";
+import { useI18n } from "./i18n";
 import { GraphView } from "./components/GraphView";
 import { WikiView } from "./components/WikiView";
 import { ReviewInboxView } from "./components/ReviewInboxView";
@@ -20,6 +22,7 @@ import { McpModal, SettingsModal } from "./components/Modals";
 type TabId = "graph" | "wiki" | "inbox" | "compile";
 
 export function App() {
+  const { locale, toggleLocale, t } = useI18n();
   const [vaults, setVaults] = useState<VaultListItem[]>([]);
   const [vaultId, setVaultId] = useState<string>("");
   const [state, setState] = useState<VaultState | null>(null);
@@ -81,7 +84,7 @@ export function App() {
       setActivePage(page);
       setActiveTab("wiki");
     } catch {
-      notify(`Entry [[${slug}]] has not been compiled yet.`);
+      notify(t("toastNotCompiled", { slug }));
     }
   };
 
@@ -89,26 +92,32 @@ export function App() {
     const res = await api.savePage(vaultId, slug, rawMarkdown);
     setActivePage(res.page);
     await refreshState(vaultId);
-    notify(`Saved wiki/${slug}.md & recorded Git snapshot`);
+    notify(t("toastSaved", { slug }));
   };
 
   const handleAcceptProposal = async (id: string) => {
     const res = await api.acceptProposal(vaultId, id);
     await refreshState(vaultId);
     setActivePage(res.page);
-    notify(`Accepted & Git committed wiki/${res.page.slug}.md`);
+    notify(t("toastAccepted", { slug: res.page.slug }));
   };
 
   const handleRejectProposal = async (id: string) => {
     await api.rejectProposal(vaultId, id);
     await refreshState(vaultId);
-    notify("Proposal rejected");
+    notify(t("toastRejected"));
   };
 
   const handleOpenLocalVault = async (dir: string, schema: "personal" | "codebase") => {
     const res = await api.openVault(dir, schema);
     await switchVault(res.id);
-    notify(`Opened local vault: ${res.label}`);
+    notify(t("toastOpened", { label: res.label }));
+  };
+
+  const formatVaultLabel = (v: VaultListItem) => {
+    if (v.kind === "demo-research") return t("demoResearchLabel");
+    if (v.kind === "demo-codebase") return t("demoCodebaseLabel");
+    return v.label;
   };
 
   const filteredPages = (state?.pages ?? []).filter((p) => {
@@ -117,7 +126,7 @@ export function App() {
     return (
       p.title.toLowerCase().includes(q) ||
       p.category.toLowerCase().includes(q) ||
-      p.tags.some((t) => t.toLowerCase().includes(q))
+      p.tags.some((tag) => tag.toLowerCase().includes(q))
     );
   });
 
@@ -138,7 +147,7 @@ export function App() {
             />
             <div>
               <div className="text-sm font-bold tracking-tight text-white">Kolv</div>
-              <div className="text-[10px] font-medium text-zinc-500">AI Knowledge Compiler</div>
+              <div className="text-[10px] font-medium text-zinc-500">{t("brandSubtitle")}</div>
             </div>
           </div>
           <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">v0.1</span>
@@ -147,7 +156,7 @@ export function App() {
         {/* Vault Switcher */}
         <div className="border-b border-white/8 p-3">
           <label className="mb-1 block text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
-            Active Vault
+            {t("activeVault")}
           </label>
           <select
             value={vaultId}
@@ -156,7 +165,7 @@ export function App() {
           >
             {vaults.map((v) => (
               <option key={v.id} value={v.id}>
-                {v.label}
+                {formatVaultLabel(v)}
               </option>
             ))}
           </select>
@@ -165,16 +174,16 @@ export function App() {
         {/* Primary View Navigation */}
         <nav className="space-y-1 border-b border-white/8 p-2.5">
           {[
-            { id: "graph" as const, label: "Knowledge Graph", icon: Network },
-            { id: "wiki" as const, label: "Wiki Explorer", icon: BookOpen },
+            { id: "graph" as const, label: t("navGraph"), icon: Network },
+            { id: "wiki" as const, label: t("navWiki"), icon: BookOpen },
             {
               id: "inbox" as const,
-              label: "Review Inbox",
+              label: t("navInbox"),
               icon: GitPullRequest,
               badge: pendingCount,
               alert: contradictionCount > 0,
             },
-            { id: "compile" as const, label: "Compile & Ask", icon: Cpu },
+            { id: "compile" as const, label: t("navCompile"), icon: Cpu },
           ].map(({ id, label, icon: Icon, badge, alert }) => {
             const active = activeTab === id;
             return (
@@ -214,7 +223,7 @@ export function App() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter compiled wiki..."
+              placeholder={t("filterPlaceholder")}
               className="w-full rounded-lg border border-white/8 bg-zinc-950 py-1.5 pr-2.5 pl-8 text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-indigo-500/50 focus:outline-none"
             />
           </div>
@@ -240,21 +249,21 @@ export function App() {
           </div>
         </div>
 
-        {/* Footer Controls: MCP + Settings */}
+        {/* Footer Controls: MCP + System Settings */}
         <div className="border-t border-white/8 p-2.5 space-y-1.5">
           <button
             onClick={() => setShowMcp(true)}
             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/12 py-1.5 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/20"
           >
             <Plug className="h-3.5 w-3.5" />
-            1-Click MCP Connect
+            {t("mcpConnect")}
           </button>
           <button
             onClick={() => setShowSettings(true)}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/8 bg-white/[0.02] py-1.5 text-xs text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/8 bg-white/[0.02] py-1.5 text-xs text-zinc-300 hover:bg-white/[0.06] hover:text-white"
           >
-            <Settings2 className="h-3.5 w-3.5" />
-            Models &amp; Local Vault
+            <Settings2 className="h-3.5 w-3.5 text-zinc-400" />
+            {t("systemSettings")}
           </button>
         </div>
       </aside>
@@ -264,17 +273,17 @@ export function App() {
         {/* Sleek Top Status Bar */}
         <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/8 bg-[#0c0c0f]/80 px-5 backdrop-blur-md">
           <div className="flex items-center gap-3 text-xs">
-            <span className="font-semibold text-zinc-100">{state?.config.vaultName ?? "Loading..."}</span>
+            <span className="font-semibold text-zinc-100">{state?.config.vaultName ?? t("loading")}</span>
             {state && (
               <span className="rounded-md border border-white/8 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
-                schema: {state.config.schema}
+                {t("schemaPrefix")}: {state.config.schema}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-3 text-[11px] text-zinc-400">
+          <div className="flex items-center gap-2.5 text-[11px] text-zinc-400">
             {state?.gitHistory[0] && (
-              <span className="hidden items-center gap-1.5 font-mono text-zinc-500 md:flex">
+              <span className="hidden items-center gap-1.5 font-mono text-zinc-500 xl:flex">
                 <GitBranch className="h-3.5 w-3.5 text-emerald-400" />
                 {state.gitHistory[0].hash} ·{" "}
                 {state.gitHistory[0].message.length > 36
@@ -282,18 +291,35 @@ export function App() {
                   : state.gitHistory[0].message}
               </span>
             )}
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">
-              Local-First · Plain Markdown
+            <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300 md:inline-flex">
+              {t("localFirstBadge")}
             </span>
+
+            {/* Prominent Language Switcher (EN / 中文) */}
+            <button
+              onClick={toggleLocale}
+              title="Switch Language / 切换语言"
+              className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-indigo-500/45 hover:bg-indigo-500/15 hover:text-white"
+            >
+              <Languages className="h-3.5 w-3.5 text-indigo-400" />
+              <span>{locale === "zh" ? "中文 / EN" : "EN / 中文"}</span>
+            </button>
+
+            {/* Quick System Settings Button in Header */}
+            <button
+              onClick={() => setShowSettings(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
+            >
+              <Settings2 className="h-3.5 w-3.5 text-zinc-400" />
+              <span className="hidden sm:inline">{t("settingsShort")}</span>
+            </button>
           </div>
         </header>
 
         {/* Active View Body */}
         <main className="relative flex-1 overflow-hidden">
           {!state ? (
-            <div className="flex h-full items-center justify-center text-xs text-zinc-500">
-              Booting Kolv local SQLite FTS5 &amp; Knowledge Graph...
-            </div>
+            <div className="flex h-full items-center justify-center text-xs text-zinc-500">{t("booting")}</div>
           ) : activeTab === "graph" ? (
             <GraphView
               graph={state.graph}
@@ -319,7 +345,7 @@ export function App() {
               runtime={runtime}
               onCompiled={async () => {
                 await refreshState(vaultId);
-                notify("Compilation staged in Review Inbox");
+                notify(t("toastCompiled"));
               }}
               onOpenPage={(slug) => void openPage(slug)}
               onOpenInbox={() => setActiveTab("inbox")}

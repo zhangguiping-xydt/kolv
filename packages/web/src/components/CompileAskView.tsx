@@ -16,23 +16,24 @@ import {
   Video,
 } from "lucide-react";
 import { api, type AskResponse, type RuntimeConfig } from "../api";
+import { useI18n, type I18nKey } from "../i18n";
 import { MarkdownContent } from "./MarkdownContent";
 
 type InputMode = "file" | "text" | "url" | "codebase";
 
-function detectUrlBadge(url: string): { label: string; color: string } | null {
+function detectUrlBadge(url: string): { key: I18nKey; color: string } | null {
   const u = url.trim();
   if (!u) return null;
   if (/github\.com\/[^/]+\/[^/]+\/(pull|issues)\/\d+/i.test(u))
-    return { label: "GitHub PR / Issue Parser", color: "text-purple-300 border-purple-500/35 bg-purple-500/15" };
+    return { key: "parserGhPr", color: "text-purple-300 border-purple-500/35 bg-purple-500/15" };
   if (/github\.com\/[^/]+\/[^/?#]+/i.test(u))
-    return { label: "GitHub Repository Parser", color: "text-indigo-300 border-indigo-500/35 bg-indigo-500/15" };
+    return { key: "parserGhRepo", color: "text-indigo-300 border-indigo-500/35 bg-indigo-500/15" };
   if (/youtube\.com\/watch|youtu\.be\/|youtube\.com\/shorts/i.test(u))
-    return { label: "YouTube Transcript Parser", color: "text-rose-300 border-rose-500/35 bg-rose-500/15" };
+    return { key: "parserYoutube", color: "text-rose-300 border-rose-500/35 bg-rose-500/15" };
   if (/bilibili\.com\/video\/BV/i.test(u))
-    return { label: "Bilibili (B站) Video Parser", color: "text-sky-300 border-sky-500/35 bg-sky-500/15" };
+    return { key: "parserBili", color: "text-sky-300 border-sky-500/35 bg-sky-500/15" };
   if (/^https?:\/\//i.test(u))
-    return { label: "Web Article Extractor", color: "text-emerald-300 border-emerald-500/35 bg-emerald-500/15" };
+    return { key: "parserWeb", color: "text-emerald-300 border-emerald-500/35 bg-emerald-500/15" };
   return null;
 }
 
@@ -49,9 +50,9 @@ export function CompileAskView({
   onOpenPage: (slug: string) => void;
   onOpenInbox: () => void;
 }) {
+  const { t } = useI18n();
   const [inputKind, setInputKind] = useState<InputMode>("file");
   const [title, setTitle] = useState("");
-  // Isolated draft state per tab so switching tabs never bleeds content
   const [noteText, setNoteText] = useState("");
   const [urlInput, setUrlInput] = useState("");
   const [codebasePath, setCodebasePath] = useState("");
@@ -88,6 +89,19 @@ export function CompileAskView({
     };
     reader.readAsDataURL(file);
   };
+
+  const buildRuntimePayload = () => ({
+    provider: runtime.provider,
+    model: runtime.model,
+    apiKey: runtime.apiKey || undefined,
+    baseUrl: runtime.baseUrl || undefined,
+    embedding: {
+      provider: runtime.embeddingProvider,
+      model: runtime.embeddingModel || undefined,
+      apiKey: runtime.apiKey || undefined,
+      baseUrl: runtime.baseUrl || undefined,
+    },
+  });
 
   const runCompile = async (
     override?: Array<{ kind: "path" | "url" | "text" | "codebase" | "file-base64"; value: string; title?: string; filename?: string }>
@@ -126,7 +140,7 @@ export function CompileAskView({
       const res = await api.compileStream(
         vaultId,
         inputs,
-        runtime.provider !== "local-heuristic" ? runtime : undefined,
+        runtime.provider !== "local-heuristic" ? buildRuntimePayload() : undefined,
         (ev) => {
           setProgress(ev.progress);
           setLogs((prev) => [...prev, ev]);
@@ -151,19 +165,6 @@ export function CompileAskView({
     setNoteText(sampleText);
     void runCompile([{ kind: "text", title: sampleTitle, value: sampleText }]);
   };
-
-  const buildRuntimePayload = () => ({
-    provider: runtime.provider,
-    model: runtime.model,
-    apiKey: runtime.apiKey || undefined,
-    baseUrl: runtime.baseUrl || undefined,
-    embedding: {
-      provider: runtime.embeddingProvider,
-      model: runtime.embeddingModel || undefined,
-      apiKey: runtime.apiKey || undefined,
-      baseUrl: runtime.baseUrl || undefined,
-    },
-  });
 
   const handleAsk = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -195,11 +196,9 @@ export function CompileAskView({
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
               <Cpu className="h-4 w-4 text-indigo-400" />
-              Knowledge Compiler
+              {t("compilerTitle")}
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              Drop PDFs, paste YouTube / B站 / GitHub PR URLs, or point to a local Git repo.
-            </p>
+            <p className="mt-0.5 text-xs text-zinc-400">{t("compilerDesc")}</p>
           </div>
           <button
             onClick={runSampleContradiction}
@@ -207,17 +206,17 @@ export function CompileAskView({
             className="flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/12 px-2.5 py-1.5 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            1-Click Sample
+            {t("sampleCompile")}
           </button>
         </div>
 
         {/* Input Mode Tabs */}
         <div className="mt-5 grid grid-cols-4 gap-1.5 rounded-xl border border-white/8 bg-zinc-950 p-1 text-xs">
           {[
-            { id: "file" as const, label: "PDF / File", icon: FileUp },
-            { id: "url" as const, label: "URL / Video / PR", icon: Globe },
-            { id: "codebase" as const, label: "Git Repo", icon: FolderGit2 },
-            { id: "text" as const, label: "Raw Note", icon: FileText },
+            { id: "file" as const, label: t("tabFile"), icon: FileUp },
+            { id: "url" as const, label: t("tabUrl"), icon: Globe },
+            { id: "codebase" as const, label: t("tabRepo"), icon: FolderGit2 },
+            { id: "text" as const, label: t("tabNote"), icon: FileText },
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -239,10 +238,10 @@ export function CompileAskView({
             onChange={(e) => setTitle(e.target.value)}
             placeholder={
               inputKind === "codebase"
-                ? "Optional repository display name"
+                ? t("titlePlaceholderRepo")
                 : inputKind === "url"
-                  ? "Optional custom title (auto-detected from YouTube / B站 / GitHub)"
-                  : "Optional entry title"
+                  ? t("titlePlaceholderUrl")
+                  : t("titlePlaceholderDefault")
             }
             className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
           />
@@ -284,18 +283,14 @@ export function CompileAskView({
                   <CheckCircle2 className="mb-2 h-7 w-7 text-emerald-400" />
                   <div className="text-xs font-semibold text-zinc-100">{uploadedFile.filename}</div>
                   <div className="mt-1 font-mono text-[11px] text-zinc-400">
-                    {uploadedFile.sizeKb} KB · Ready for page-level extraction &amp; citation pinning
+                    {uploadedFile.sizeKb} KB · {t("fileReadySub")}
                   </div>
                 </>
               ) : (
                 <>
                   <FileUp className="mb-2 h-7 w-7 text-indigo-400/80" />
-                  <div className="text-xs font-medium text-zinc-200">
-                    Drop a PDF, Markdown, or text file here — or click to browse
-                  </div>
-                  <div className="mt-1 text-[11px] text-zinc-500">
-                    PDFs are parsed page-by-page locally with exact <code className="text-zinc-400">[Page N]</code> citations
-                  </div>
+                  <div className="text-xs font-medium text-zinc-200">{t("dropTitle")}</div>
+                  <div className="mt-1 text-[11px] text-zinc-500">{t("dropSub")}</div>
                 </>
               )}
             </div>
@@ -304,7 +299,7 @@ export function CompileAskView({
               rows={6}
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
-              placeholder="Paste paper excerpts, meeting notes, architecture thoughts, or Claude/Cursor findings..."
+              placeholder={t("notePlaceholder")}
               className="w-full resize-none rounded-xl border border-white/10 bg-zinc-950 p-3.5 text-xs leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
             />
           ) : inputKind === "url" ? (
@@ -313,26 +308,28 @@ export function CompileAskView({
                 type="text"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="https://github.com/owner/repo/pull/42  |  youtube.com/watch?v=...  |  bilibili.com/video/BV..."
+                placeholder={t("urlPlaceholder")}
                 className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
               />
               {urlBadge ? (
                 <div className="flex items-center gap-2">
-                  <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${urlBadge.color}`}>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${urlBadge.color}`}
+                  >
                     <Sparkles className="h-3 w-3" />
-                    Auto-detected: {urlBadge.label}
+                    {t("autoDetected")}: {t(urlBadge.key)}
                   </span>
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-1.5 text-[10px] text-zinc-500">
                   <span className="inline-flex items-center gap-1 rounded bg-white/5 px-2 py-0.5">
-                    <GitPullRequest className="h-3 w-3 text-purple-400" /> GitHub PR / Issue / Repo
+                    <GitPullRequest className="h-3 w-3 text-purple-400" /> {t("pillGh")}
                   </span>
                   <span className="inline-flex items-center gap-1 rounded bg-white/5 px-2 py-0.5">
-                    <Video className="h-3 w-3 text-rose-400" /> YouTube Captions
+                    <Video className="h-3 w-3 text-rose-400" /> {t("pillYt")}
                   </span>
                   <span className="inline-flex items-center gap-1 rounded bg-white/5 px-2 py-0.5">
-                    <Video className="h-3 w-3 text-sky-400" /> B站 BV Video
+                    <Video className="h-3 w-3 text-sky-400" /> {t("pillBili")}
                   </span>
                 </div>
               )}
@@ -342,7 +339,7 @@ export function CompileAskView({
               type="text"
               value={codebasePath}
               onChange={(e) => setCodebasePath(e.target.value)}
-              placeholder="/Users/you/projects/my-repo"
+              placeholder={t("repoPlaceholder")}
               className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
             />
           )}
@@ -353,7 +350,7 @@ export function CompileAskView({
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-400 disabled:opacity-40"
           >
             <Cpu className={`h-4 w-4 ${compiling ? "animate-spin" : ""}`} />
-            {compiling ? `Streaming Compilation (${progress}%)...` : "Compile & Stage Diff Proposal"}
+            {compiling ? t("compilingBtn", { p: progress }) : t("compileBtn")}
           </button>
         </div>
 
@@ -388,9 +385,7 @@ export function CompileAskView({
           )}
 
           {logs.length === 0 ? (
-            <p className="font-mono text-[11px] text-zinc-600">
-              Ready. Real-time SSE pipeline stages diffs into Review Inbox — never silently mutates your notes.
-            </p>
+            <p className="font-mono text-[11px] text-zinc-600">{t("streamReady")}</p>
           ) : (
             <div className="max-h-44 space-y-1.5 overflow-y-auto font-mono text-[11px]">
               {logs.map((l, i) => (
@@ -409,7 +404,7 @@ export function CompileAskView({
               onClick={onOpenInbox}
               className="mt-4 flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25"
             >
-              Inspect {stagedCount} staged diff proposal(s) in Review Inbox
+              {t("inspectStaged", { n: stagedCount })}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           )}
@@ -421,11 +416,9 @@ export function CompileAskView({
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
             <MessageSquare className="h-4 w-4 text-emerald-400" />
-            Ask Compiled Vault
+            {t("askTitle")}
           </h2>
-          <p className="mt-0.5 text-xs text-zinc-400">
-            Hybrid SQLite FTS5 + semantic vector RRF (neural / 384d local) + 1-hop graph expansion.
-          </p>
+          <p className="mt-0.5 text-xs text-zinc-400">{t("askDesc")}</p>
         </div>
 
         <form onSubmit={handleAsk} className="mt-5 flex gap-2">
@@ -433,7 +426,7 @@ export function CompileAskView({
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask your compiled wiki (e.g. 'Why SQLite FTS5?')"
+            placeholder={t("askPlaceholder")}
             className="flex-1 rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500/60 focus:outline-none"
           />
           <button
@@ -442,17 +435,13 @@ export function CompileAskView({
             className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
           >
             <Send className="h-3.5 w-3.5" />
-            {asking ? "..." : "Ask"}
+            {asking ? "..." : t("askBtn")}
           </button>
         </form>
 
         {/* Suggested Prompts */}
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {[
-            "Why compiled wiki instead of stateless RAG?",
-            "How does the MCP bridge prevent agent memory drift?",
-            "How does SQLite FTS5 + Git work?",
-          ].map((q) => (
+          {[t("suggestedQ1"), t("suggestedQ2"), t("suggestedQ3")].map((q) => (
             <button
               key={q}
               onClick={() => setQuestion(q)}
@@ -467,12 +456,12 @@ export function CompileAskView({
           {!answer ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-zinc-600">
               <Sparkles className="mb-2 h-7 w-7 opacity-40" />
-              <p className="text-xs">Ask a question to synthesize grounded answers from your linked wiki pages.</p>
+              <p className="text-xs">{t("askEmpty")}</p>
             </div>
           ) : (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
-                <span>Grounded Answer</span>
+                <span>{t("groundedAnswer")}</span>
                 <div className="flex items-center gap-2 font-mono text-[10px]">
                   <span className="rounded bg-white/5 px-1.5 py-0.5 text-zinc-400">llm: {answer.providerUsed}</span>
                   {answer.embeddingModel && (
@@ -488,7 +477,7 @@ export function CompileAskView({
               {answer.referencedPages.length > 0 && (
                 <div className="border-t border-white/8 pt-3">
                   <div className="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
-                    Referenced Wiki Entries (Retrieval Provenance)
+                    {t("referencedEntries")}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {answer.referencedPages.map((p) => (
@@ -512,7 +501,7 @@ export function CompileAskView({
               {answer.citations.length > 0 && (
                 <div className="border-t border-white/8 pt-3">
                   <div className="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
-                    Underlying Evidence
+                    {t("underlyingEvidence")}
                   </div>
                   <div className="space-y-2">
                     {answer.citations.slice(0, 4).map((c, idx) => (

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import mermaid from "mermaid";
 import { Check, Code2, Copy, Download, Eye, ZoomIn, ZoomOut } from "lucide-react";
+import { useI18n } from "../i18n";
 
 let mermaidInitialized = false;
 
@@ -40,6 +41,7 @@ function ensureMermaidInit() {
 }
 
 export function MermaidDiagram({ code }: { code: string }) {
+  const { t } = useI18n();
   const reactId = useId().replace(/:/g, "");
   const [svg, setSvg] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -90,28 +92,28 @@ export function MermaidDiagram({ code }: { code: string }) {
       <div className="flex items-center justify-between border-b border-white/8 bg-white/[0.025] px-3.5 py-2 text-[11px]">
         <div className="flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-indigo-400" />
-          <span className="font-mono font-medium text-indigo-200">mermaid · architecture diagram</span>
+          <span className="font-mono font-medium text-indigo-200">{t("mermaidTitle")}</span>
         </div>
         <div className="flex items-center gap-1">
           {!showSource && !error && (
             <>
               <button
                 onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
-                title="Zoom Out"
+                title={t("zoomOut")}
                 className="rounded-md p-1 text-zinc-400 hover:bg-white/8 hover:text-white"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => setZoom(1)}
-                title="Reset Zoom"
+                title={t("resetZoom")}
                 className="rounded-md px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 hover:bg-white/8 hover:text-white"
               >
                 {Math.round(zoom * 100)}%
               </button>
               <button
                 onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
-                title="Zoom In"
+                title={t("zoomIn")}
                 className="rounded-md p-1 text-zinc-400 hover:bg-white/8 hover:text-white"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
@@ -124,19 +126,19 @@ export function MermaidDiagram({ code }: { code: string }) {
             className="flex items-center gap-1 rounded-md px-2 py-0.5 text-zinc-300 hover:bg-white/8 hover:text-white"
           >
             {showSource ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
-            {showSource ? "Diagram" : "Code"}
+            {showSource ? t("diagram") : t("code")}
           </button>
           <button
             onClick={handleCopy}
             className="flex items-center gap-1 rounded-md px-2 py-0.5 text-zinc-300 hover:bg-white/8 hover:text-white"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-            {copied ? "Copied" : "Copy"}
+            {copied ? t("copied") : t("copy")}
           </button>
           {svg && (
             <button
               onClick={handleDownload}
-              title="Download SVG"
+              title={t("downloadSvg")}
               className="rounded-md p-1 text-zinc-400 hover:bg-white/8 hover:text-white"
             >
               <Download className="h-3.5 w-3.5" />
@@ -164,7 +166,7 @@ export function MermaidDiagram({ code }: { code: string }) {
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           ) : (
-            <div className="py-8 text-center font-mono text-xs text-zinc-500">Rendering Mermaid diagram...</div>
+            <div className="py-8 text-center font-mono text-xs text-zinc-500">{t("renderingMermaid")}</div>
           )}
         </div>
       )}

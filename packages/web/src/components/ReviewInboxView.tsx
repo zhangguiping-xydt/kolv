@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, GitCommit, GitPullRequest, X } from "lucide-react";
 import type { ReviewProposal } from "../api";
+import { useI18n } from "../i18n";
 
 export function ReviewInboxView({
   proposals,
@@ -13,6 +14,7 @@ export function ReviewInboxView({
   onReject: (id: string) => Promise<void>;
   onOpenPage: (slug: string) => void;
 }) {
+  const { t } = useI18n();
   const [filter, setFilter] = useState<"pending" | "all">("pending");
   const filtered = filter === "pending" ? proposals.filter((p) => p.status === "pending") : proposals;
   const [selectedId, setSelectedId] = useState<string | null>(filtered[0]?.id ?? null);
@@ -36,6 +38,12 @@ export function ReviewInboxView({
     }
   };
 
+  const actionLabel = (action: ReviewProposal["action"]) =>
+    action === "create" ? t("actionCreate") : action === "update" ? t("actionUpdate") : t("actionDeprecate");
+
+  const statusLabel = (status: ReviewProposal["status"]) =>
+    status === "accepted" ? t("statusAccepted") : status === "rejected" ? t("statusRejected") : t("pending");
+
   return (
     <div className="flex h-full overflow-hidden">
       {/* Left Proposal Queue */}
@@ -43,20 +51,20 @@ export function ReviewInboxView({
         <div className="flex items-center justify-between border-b border-white/8 px-4 py-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
             <GitPullRequest className="h-4 w-4 text-indigo-400" />
-            Review Inbox
+            {t("reviewInbox")}
           </div>
           <div className="flex rounded-lg border border-white/8 bg-zinc-900 p-0.5 text-[11px]">
             <button
               onClick={() => setFilter("pending")}
               className={`rounded-md px-2 py-0.5 ${filter === "pending" ? "bg-white/10 text-white" : "text-zinc-400"}`}
             >
-              Pending ({proposals.filter((p) => p.status === "pending").length})
+              {t("pending")} ({proposals.filter((p) => p.status === "pending").length})
             </button>
             <button
               onClick={() => setFilter("all")}
               className={`rounded-md px-2 py-0.5 ${filter === "all" ? "bg-white/10 text-white" : "text-zinc-400"}`}
             >
-              All ({proposals.length})
+              {t("all")} ({proposals.length})
             </button>
           </div>
         </div>
@@ -65,8 +73,8 @@ export function ReviewInboxView({
           {filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center text-zinc-500">
               <CheckCircle2 className="mb-2 h-8 w-8 text-emerald-500/50" />
-              <p className="text-xs font-medium text-zinc-400">Inbox Zero!</p>
-              <p className="mt-1 text-[11px]">All compiled knowledge diffs have been reviewed.</p>
+              <p className="text-xs font-medium text-zinc-400">{t("inboxZeroTitle")}</p>
+              <p className="mt-1 text-[11px]">{t("inboxZeroDesc")}</p>
             </div>
           ) : (
             filtered.map((p) => {
@@ -89,7 +97,7 @@ export function ReviewInboxView({
                           : "bg-indigo-500/15 text-indigo-300"
                       }`}
                     >
-                      {p.action}
+                      {actionLabel(p.action)}
                     </span>
                     <span className="font-mono text-[11px]">
                       <span className="text-emerald-400">+{p.stats.additions}</span>{" "}
@@ -103,7 +111,7 @@ export function ReviewInboxView({
                     {p.contradictions.length > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
                         <AlertTriangle className="h-3 w-3" />
-                        {p.contradictions.length} Contradiction
+                        {p.contradictions.length} {t("contradictionBadge")}
                       </span>
                     )}
                     {p.status !== "pending" && (
@@ -114,7 +122,7 @@ export function ReviewInboxView({
                             : "bg-zinc-800 text-zinc-400"
                         }`}
                       >
-                        {p.status}
+                        {statusLabel(p.status)}
                       </span>
                     )}
                   </div>
@@ -129,7 +137,7 @@ export function ReviewInboxView({
       <div className="flex flex-1 flex-col overflow-hidden bg-[#09090b]">
         {!active ? (
           <div className="flex h-full items-center justify-center text-xs text-zinc-500">
-            Select a proposal on the left to inspect its Git-style Markdown diff.
+            {t("selectProposalHint")}
           </div>
         ) : (
           <>
@@ -159,7 +167,7 @@ export function ReviewInboxView({
                     className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
-                    Reject
+                    {t("reject")}
                   </button>
                   <button
                     onClick={() => handleAction(active.id, "accept")}
@@ -167,13 +175,13 @@ export function ReviewInboxView({
                     className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:opacity-50"
                   >
                     <GitCommit className="h-3.5 w-3.5" />
-                    {busyId === active.id ? "Committing..." : "Accept & Commit"}
+                    {busyId === active.id ? t("committing") : t("acceptAndCommit")}
                   </button>
                 </div>
               ) : (
                 <span className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-zinc-300 uppercase">
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  {active.status}
+                  {statusLabel(active.status)}
                 </span>
               )}
             </div>
@@ -188,7 +196,7 @@ export function ReviewInboxView({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 font-semibold text-rose-300">
                       <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-                      <span>CONTRADICTION DETECTED</span>
+                      <span>{t("contradictionBanner")}</span>
                       <span className="rounded bg-rose-500/25 px-1.5 py-0.5 font-mono text-[10px] uppercase text-rose-200">
                         {c.severity}
                       </span>
@@ -200,13 +208,13 @@ export function ReviewInboxView({
                   <div className="mt-3 grid gap-3 md:grid-cols-2">
                     <div className="rounded-xl border border-rose-500/25 bg-rose-950/30 p-3">
                       <div className="text-[10px] font-semibold tracking-wider text-rose-400 uppercase">
-                        Existing Vault Claim
+                        {t("existingClaim")}
                       </div>
                       <p className="mt-1 text-xs leading-relaxed text-zinc-200">{c.existingClaim}</p>
                     </div>
                     <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/25 p-3">
                       <div className="text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
-                        New Incoming Claim
+                        {t("newClaim")}
                       </div>
                       <p className="mt-1 text-xs leading-relaxed text-zinc-200">{c.newClaim}</p>
                     </div>

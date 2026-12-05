@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Plug, Settings2, Terminal, X } from "lucide-react";
 import { api, type RuntimeConfig } from "../api";
+import { useI18n } from "../i18n";
 
 export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () => void }) {
+  const { t } = useI18n();
   const [data, setData] = useState<{ vaultDir: string; claudeCodeCmd: string; jsonConfig: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -22,15 +24,13 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Plug className="h-4 w-4 text-indigo-400" />
-            Connect AI Agents via MCP
+            {t("mcpModalTitle")}
           </div>
           <button onClick={onClose} className="rounded-lg p-1 text-zinc-400 hover:bg-white/5 hover:text-white">
             <X className="h-4 w-4" />
           </button>
         </div>
-        <p className="mt-1.5 text-xs text-zinc-400">
-          Expose this compiled Markdown vault to Claude Code, Cursor, Codex, or Antigravity with zero cloud sync.
-        </p>
+        <p className="mt-1.5 text-xs text-zinc-400">{t("mcpModalDesc")}</p>
 
         {data && (
           <div className="mt-5 space-y-4">
@@ -38,14 +38,14 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
               <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-300">
                 <span className="flex items-center gap-1.5">
                   <Terminal className="h-3.5 w-3.5 text-emerald-400" />
-                  Claude Code (1-line CLI)
+                  {t("claudeCodeCli")}
                 </span>
                 <button
                   onClick={() => copy("cli", data.claudeCodeCmd)}
                   className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"
                 >
                   {copied === "cli" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                  {copied === "cli" ? "Copied" : "Copy"}
+                  {copied === "cli" ? t("copied") : t("copy")}
                 </button>
               </div>
               <pre className="whitespace-pre-wrap break-all rounded-xl border border-white/8 bg-black/60 p-3 font-mono text-[11px] text-emerald-300">
@@ -56,7 +56,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
             <div>
               <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-300">
                 <span className="flex items-center gap-1.5">
-                  Cursor / Claude Desktop / Generic MCP
+                  {t("genericMcpConfig")}
                   <code className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-indigo-300">mcp.json</code>
                 </span>
                 <button
@@ -64,7 +64,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                   className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"
                 >
                   {copied === "json" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                  {copied === "json" ? "Copied" : "Copy"}
+                  {copied === "json" ? t("copied") : t("copy")}
                 </button>
               </div>
               <pre className="overflow-x-auto rounded-xl border border-white/8 bg-black/60 p-3 font-mono text-[11px] text-indigo-200">
@@ -73,7 +73,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
             </div>
 
             <div className="rounded-xl border border-white/8 bg-white/[0.02] p-3 text-[11px] text-zinc-400">
-              <strong className="text-zinc-200">5 Built-in MCP Tools:</strong>{" "}
+              <strong className="text-zinc-200">{t("mcpToolsLabel")}</strong>{" "}
               <code>kolv_search</code>, <code>kolv_read_page</code>, <code>kolv_graph_neighbors</code>,{" "}
               <code>kolv_list_contradictions</code>, <code>kolv_propose_knowledge</code>.
             </div>
@@ -95,6 +95,7 @@ export function SettingsModal({
   onOpenLocalVault: (dir: string, schema: "personal" | "codebase") => Promise<void>;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [localDir, setLocalDir] = useState("");
   const [schema, setSchema] = useState<"personal" | "codebase">("personal");
   const [opening, setOpening] = useState(false);
@@ -116,7 +117,7 @@ export function SettingsModal({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Settings2 className="h-4 w-4 text-indigo-400" />
-            Compiler Engine &amp; Local Vaults
+            {t("settingsModalTitle")}
           </div>
           <button onClick={onClose} className="rounded-lg p-1 text-zinc-400 hover:bg-white/5 hover:text-white">
             <X className="h-4 w-4" />
@@ -125,17 +126,17 @@ export function SettingsModal({
 
         <div className="mt-5 space-y-4 text-xs">
           <div>
-            <label className="mb-1.5 block font-medium text-zinc-300">LLM Provider</label>
+            <label className="mb-1.5 block font-medium text-zinc-300">{t("llmProviderLabel")}</label>
             <select
               value={runtime.provider}
               onChange={(e) => onChange({ ...runtime, provider: e.target.value })}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-zinc-100 focus:border-indigo-500/60 focus:outline-none"
             >
-              <option value="local-heuristic">Local Zero-Key Compiler (Offline Heuristic)</option>
-              <option value="openai">OpenAI / OpenAI-Compatible (DeepSeek, OpenRouter)</option>
-              <option value="anthropic">Anthropic (Claude)</option>
-              <option value="gemini">Google Gemini</option>
-              <option value="ollama">Local Ollama (100% Air-Gapped)</option>
+              <option value="local-heuristic">{t("optLocalCompiler")}</option>
+              <option value="openai">{t("optOpenai")}</option>
+              <option value="anthropic">{t("optAnthropic")}</option>
+              <option value="gemini">{t("optGemini")}</option>
+              <option value="ollama">{t("optOllama")}</option>
             </select>
           </div>
 
@@ -143,7 +144,7 @@ export function SettingsModal({
             <>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1.5 block font-medium text-zinc-300">Model</label>
+                  <label className="mb-1.5 block font-medium text-zinc-300">{t("modelLabel")}</label>
                   <input
                     type="text"
                     value={runtime.model}
@@ -153,19 +154,19 @@ export function SettingsModal({
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block font-medium text-zinc-300">API Key (Session only)</label>
+                  <label className="mb-1.5 block font-medium text-zinc-300">{t("apiKeyLabel")}</label>
                   <input
                     type="password"
                     value={runtime.apiKey}
                     onChange={(e) => onChange({ ...runtime, apiKey: e.target.value })}
-                    placeholder={runtime.provider === "ollama" ? "Not needed" : "sk-..."}
+                    placeholder={runtime.provider === "ollama" ? t("apiKeyNotNeeded") : "sk-..."}
                     className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
                   />
                 </div>
               </div>
               {(runtime.provider === "openai" || runtime.provider === "ollama") && (
                 <div>
-                  <label className="mb-1.5 block font-medium text-zinc-300">Custom Base URL (optional)</label>
+                  <label className="mb-1.5 block font-medium text-zinc-300">{t("baseUrlLabel")}</label>
                   <input
                     type="text"
                     value={runtime.baseUrl}
@@ -179,7 +180,7 @@ export function SettingsModal({
           )}
 
           <div className="border-t border-white/8 pt-4">
-            <label className="mb-1.5 block font-medium text-zinc-300">Semantic Embedding Engine (Hybrid FTS5 + Vector RRF)</label>
+            <label className="mb-1.5 block font-medium text-zinc-300">{t("embeddingSectionLabel")}</label>
             <div className="grid grid-cols-2 gap-3">
               <select
                 value={runtime.embeddingProvider}
@@ -197,10 +198,10 @@ export function SettingsModal({
                 }}
                 className="rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-zinc-100 focus:border-indigo-500/60 focus:outline-none"
               >
-                <option value="local-hybrid">Local 384d Hybrid (Zero-Key)</option>
-                <option value="ollama">Ollama Local Neural (Air-Gapped)</option>
-                <option value="openai">OpenAI / Compatible Embeddings</option>
-                <option value="gemini">Google Gemini Embeddings</option>
+                <option value="local-hybrid">{t("optEmbedLocal")}</option>
+                <option value="ollama">{t("optEmbedOllama")}</option>
+                <option value="openai">{t("optEmbedOpenai")}</option>
+                <option value="gemini">{t("optEmbedGemini")}</option>
               </select>
               <input
                 type="text"
@@ -214,7 +215,7 @@ export function SettingsModal({
           </div>
 
           <div className="border-t border-white/8 pt-4">
-            <label className="mb-1.5 block font-medium text-zinc-300">Open or Create Local Obsidian/Markdown Vault</label>
+            <label className="mb-1.5 block font-medium text-zinc-300">{t("openLocalVaultLabel")}</label>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -228,8 +229,8 @@ export function SettingsModal({
                 onChange={(e) => setSchema(e.target.value as "personal" | "codebase")}
                 className="rounded-xl border border-white/10 bg-zinc-900 px-2.5 py-2 text-zinc-200"
               >
-                <option value="personal">Personal</option>
-                <option value="codebase">Codebase</option>
+                <option value="personal">{t("schemaPersonal")}</option>
+                <option value="codebase">{t("schemaCodebase")}</option>
               </select>
             </div>
             <button
@@ -237,7 +238,7 @@ export function SettingsModal({
               disabled={opening || !localDir.trim()}
               className="mt-2.5 w-full rounded-xl border border-indigo-500/40 bg-indigo-500/15 py-2 font-medium text-indigo-300 hover:bg-indigo-500/25 disabled:opacity-40"
             >
-              {opening ? "Opening Vault..." : "Open Local Folder as Kolv Vault"}
+              {opening ? t("openingVaultBtn") : t("openLocalVaultBtn")}
             </button>
           </div>
         </div>
