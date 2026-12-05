@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import path from "node:path";
 import { KolvVault, type CompileInput, type VaultSchema } from "@kolv/core";
 import { startKolvMcpStdio } from "@kolv/mcp";
@@ -135,6 +136,107 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === "watch") {
+    const target = path.resolve(args[1] && !args[1].startsWith("--") ? args[1] : process.cwd());
+    const vaultDir = path.resolve(getFlag(args, "--vault") ?? path.join(target, ".wiki"));
+    const vault = new KolvVault(vaultDir);
+    vault.init({ schema: fs.existsSync(path.join(target, ".git")) ? "codebase" : "personal" });
+
+    console.log(`\n👁  Kolv Watch started (Smart Auto-Merge ON)`);
+    console.log(`   Watching: ${target}`);
+    console.log(`   Vault:    ${vaultDir}`);
+    console.log(`   Clean updates auto-merge into wiki/; only contradictions pause for review.\n`);
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let running = false;
+
+    const trigger = async (reason: string) => {
+      if (running) return;
+      running = true;
+      try {
+        const res = await vault.compile([{ kind: "path", value: target }], {
+          force: false,
+          autoMergeClean: true,
+        });
+        if (res.autoMerged.length > 0 || res.heldForReview.length > 0) {
+          console.log(
+            `[${new Date().toLocaleTimeString()}] (${reason}) ✓ ${res.autoMerged.length} auto-merged · ⚠ ${res.heldForReview.length} contradiction(s) held for review`
+          );
+        }
+      } catch (err) {
+        console.error(`[kolv watch] compile error:`, err instanceof Error ? err.message : err);
+      } finally {
+        running = false;
+      }
+    };
+
+    await trigger("initial sync");
+
+    fs.watch(target, { recursive: true }, (_event, filename) => {
+      if (!filename) return;
+      const norm = filename.replace(/\\/g, "/");
+      if (
+        norm.startsWith(".git/") ||
+        norm.startsWith(".wiki/") ||
+        norm.startsWith(".kolv/") ||
+        norm.includes("node_modules/") ||
+        norm.includes("/dist/")
+      ) {
+        return;
+      }
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void trigger(norm), 1800);
+    });
+
+    // Keep process alive until Ctrl+C
+    await new Promise(() => {});
+  }
+
+  if (command === "attach") {
+    const projectDir = path.resolve(args[1] && !args[1].startsWith("--") ? args[1] : process.cwd());
+    const vaultDir = path.resolve(getFlag(args, "--vault") ?? path.join(projectDir, ".wiki"));
+    const vault = new KolvVault(vaultDir);
+    const isCodebase = fs.existsSync(path.join(projectDir, ".git")) || fs.existsSync(path.join(projectDir, "package.json"));
+    vault.init({ schema: isCodebase ? "codebase" : "personal", vaultName: `${path.basename(projectDir)} Brain` });
+
+    const compiled = await vault.compile([{ kind: "path", value: projectDir }], {
+      force: false,
+      autoMergeClean: true,
+    });
+    vault.close();
+
+    const mcpEntry = {
+      command: "npx",
+      args: ["-y", "kolv", "mcp", vaultDir],
+    };
+
+    // Write/merge .mcp.json for Claude Code & .cursor/mcp.json for Cursor
+    const targets = [
+      path.join(projectDir, ".mcp.json"),
+      path.join(projectDir, ".cursor", "mcp.json"),
+    ];
+    for (const cfgPath of targets) {
+      fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+      let existing: { mcpServers?: Record<string, unknown> } = {};
+      if (fs.existsSync(cfgPath)) {
+        try {
+          existing = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as { mcpServers?: Record<string, unknown> };
+        } catch {
+          existing = {};
+        }
+      }
+      existing.mcpServers = { ...(existing.mcpServers ?? {}), kolv: mcpEntry };
+      fs.writeFileSync(cfgPath, JSON.stringify(existing, null, 2) + "\n", "utf8");
+    }
+
+    console.log(`\n✓ Kolv attached to "${path.basename(projectDir)}"`);
+    console.log(`  • Compiled wiki:  ${vaultDir}/wiki (${compiled.autoMerged.length} auto-merged, ${compiled.heldForReview.length} conflicts)`);
+    console.log(`  • Claude Code:    wrote ${path.join(projectDir, ".mcp.json")}`);
+    console.log(`  • Cursor / IDE:   wrote ${path.join(projectDir, ".cursor/mcp.json")}`);
+    console.log(`\nRun \`kolv watch\` for silent background sync or \`kolv serve --vault "${vaultDir}"\` to inspect the visual brain.\n`);
+    return;
+  }
+
   if (command === "mcp") {
     const vaultDir = args[1] && !args[1].startsWith("--") ? path.resolve(args[1]) : process.cwd();
     await startKolvMcpStdio(vaultDir);
@@ -176,7 +278,9 @@ function printHelp(): void {
 Kolv — The Local-First AI Knowledge Compiler
 
 Usage:
-  kolv serve [--port 4789] [--vault <dir>]   Start the flagship Web UI & API server
+  kolv serve [--port 4789] [--vault <dir>]     Start the flagship Web UI & API server
+  kolv attach [dir] [--vault <dir>]            1-command setup: compile repo + wire Claude Code / Cursor MCP
+  kolv watch [dir] [--vault <dir>]             Silently watch files & auto-merge clean updates (halt only on conflicts)
   kolv init [dir] [--schema personal|codebase] Initialize a new local Markdown vault
   kolv compile <path|url|repo> [--vault <dir>] Compile sources into Review Inbox proposals
   kolv review [--accept <id> | --reject <id>]  Inspect or approve pending diff proposals

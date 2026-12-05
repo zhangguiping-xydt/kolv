@@ -128,6 +128,15 @@ test("DeepWiki multi-pass codebase analyzer & compiler produces Mermaid architec
     assert.ok(archProp, "Should generate kolv-architecture proposal");
     assert.ok(archProp.newContent.includes("```mermaid"), "Architecture page must include rendered Mermaid diagram");
     assert.ok(stages.some((m) => m.includes("Pass 1/3")) && stages.some((m) => m.includes("Pass 2/3")));
+
+    // Verify Smart Auto-Merge merges clean updates straight into wiki/ without review fatigue
+    const autoMergedRes = await vault.compile(
+      [{ kind: "text", title: "Clean Note Auto Merge", value: "Simple clean note without any contradictions." }],
+      { autoMergeClean: true }
+    );
+    assert.equal(autoMergedRes.autoMerged.length, 1);
+    assert.equal(autoMergedRes.heldForReview.length, 0);
+    assert.ok(vault.getPage("clean-note-auto-merge"), "Clean note should be auto-merged into wiki/");
     vault.close();
   } finally {
     fs.rmSync(tmpVaultDir, { recursive: true, force: true });

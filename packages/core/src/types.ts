@@ -166,6 +166,8 @@ export interface CompileResult {
   processedSources: number;
   skippedSources: number;
   proposals: ReviewProposal[];
+  autoMerged: Array<{ proposalId: string; slug: string; title: string; action: "create" | "update" | "deprecate" }>;
+  heldForReview: ReviewProposal[];
 }
 
 export interface AskResult {

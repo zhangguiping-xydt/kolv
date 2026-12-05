@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
+  Command,
   Cpu,
+  FileUp,
   GitBranch,
   GitPullRequest,
   Languages,
@@ -18,6 +20,7 @@ import { WikiView } from "./components/WikiView";
 import { ReviewInboxView } from "./components/ReviewInboxView";
 import { CompileAskView } from "./components/CompileAskView";
 import { McpModal, SettingsModal } from "./components/Modals";
+import { CommandPalette } from "./components/CommandPalette";
 
 type TabId = "graph" | "wiki" | "inbox" | "compile";
 
@@ -31,6 +34,8 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showMcp, setShowMcp] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showCmdK, setShowCmdK] = useState(false);
+  const [globalDragging, setGlobalDragging] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<RuntimeConfig>({
     provider: "local-heuristic",
@@ -65,6 +70,65 @@ export function App() {
       }
     });
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowCmdK((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const handleGlobalFileDrop = async (file: File) => {
+    if (!vaultId) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || "");
+      const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+      try {
+        const res = await api.compileStream(
+          vaultId,
+          [{ kind: "file-base64", value: base64, filename: file.name, title: file.name.replace(/\.[^.]+$/, "") }],
+          runtime.provider !== "local-heuristic" ? runtime : undefined,
+          () => {},
+          true
+        );
+        await refreshState(vaultId);
+        const merged = res.result.autoMerged ?? [];
+        const held = res.result.heldForReview?.length ?? 0;
+        notify(t("toastAutoMerged", { merged: merged.length, held }));
+        if (held > 0) setActiveTab("inbox");
+        else if (merged[0]) void openPage(merged[0].slug);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : String(err));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleQuickCompileUrl = async (url: string) => {
+    if (!vaultId) return;
+    try {
+      const res = await api.compileStream(
+        vaultId,
+        [{ kind: "url", value: url }],
+        runtime.provider !== "local-heuristic" ? runtime : undefined,
+        () => {},
+        true
+      );
+      await refreshState(vaultId);
+      const merged = res.result.autoMerged ?? [];
+      const held = res.result.heldForReview?.length ?? 0;
+      notify(t("toastAutoMerged", { merged: merged.length, held }));
+      if (held > 0) setActiveTab("inbox");
+      else if (merged[0]) void openPage(merged[0].slug);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const switchVault = async (id: string) => {
     setVaultId(id);
@@ -134,7 +198,25 @@ export function App() {
   const contradictionCount = state?.graph.stats.contradictionCount ?? 0;
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#09090b] text-zinc-100">
+    <div
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setGlobalDragging(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setGlobalDragging(false);
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer.files?.length) {
+          e.preventDefault();
+          setGlobalDragging(false);
+          void handleGlobalFileDrop(e.dataTransfer.files[0]);
+        }
+      }}
+      className="relative flex h-screen w-screen overflow-hidden bg-[#09090b] text-zinc-100"
+    >
       {/* Left Navigation Sidebar */}
       <aside className="flex w-64 shrink-0 flex-col border-r border-white/8 bg-[#0c0c0f]">
         {/* Brand Header */}
@@ -294,6 +376,18 @@ export function App() {
               {t("localFirstBadge")}
             </span>
 
+            {/* Cmd+K Global Command Palette Trigger */}
+            <button
+              onClick={() => setShowCmdK(true)}
+              className="flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg border border-white/10 bg-zinc-950/90 px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-indigo-500/45 hover:text-zinc-200"
+            >
+              <Search className="h-3 w-3 text-indigo-400" />
+              <span className="hidden md:inline">{t("cmdkTrigger")}</span>
+              <kbd className="flex items-center gap-0.5 rounded bg-white/8 px-1 py-0.5 font-mono text-[10px] text-zinc-300">
+                <Command className="h-2.5 w-2.5" />K
+              </kbd>
+            </button>
+
             {/* Prominent Language Switcher (EN / 中文) */}
             <button
               onClick={toggleLocale}
@@ -358,6 +452,32 @@ export function App() {
           )}
         </main>
       </div>
+
+      {showCmdK && (
+        <CommandPalette
+          pages={state?.pages ?? []}
+          onOpenPage={(slug) => void openPage(slug)}
+          onNavigateTab={(tab) => setActiveTab(tab)}
+          onCompileUrl={(url) => void handleQuickCompileUrl(url)}
+          onOpenMcp={() => setShowMcp(true)}
+          onOpenSettings={() => setShowSettings(true)}
+          onToggleLocale={toggleLocale}
+          onClose={() => setShowCmdK(false)}
+        />
+      )}
+
+      {globalDragging && (
+        <div
+          onDragLeave={() => setGlobalDragging(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-indigo-950/75 p-6 backdrop-blur-md"
+        >
+          <div className="flex flex-col items-center rounded-3xl border-2 border-dashed border-indigo-400 bg-zinc-950/90 px-12 py-10 text-center shadow-2xl">
+            <FileUp className="mb-3 h-12 w-12 text-indigo-400" />
+            <div className="text-lg font-bold text-white">{t("dropOverlayTitle")}</div>
+            <p className="mt-2 max-w-md text-xs text-zinc-300">{t("dropOverlaySub")}</p>
+          </div>
+        </div>
+      )}
 
       {showMcp && vaultId && <McpModal vaultId={vaultId} onClose={() => setShowMcp(false)} />}
       {showSettings && (

@@ -62,9 +62,11 @@ export function CompileAskView({
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
   const [compiling, setCompiling] = useState(false);
+  const [autoMergeClean, setAutoMergeClean] = useState(true);
   const [progress, setProgress] = useState(0);
   const [logs, setLogs] = useState<Array<{ stage: string; message: string; progress: number }>>([]);
   const [stagedCount, setStagedCount] = useState<number | null>(null);
+  const [autoMergedPages, setAutoMergedPages] = useState<Array<{ slug: string; title: string }>>([]);
   const [compileError, setCompileError] = useState<string | null>(null);
 
   const [question, setQuestion] = useState("");
@@ -133,6 +135,7 @@ export function CompileAskView({
     setCompiling(true);
     setCompileError(null);
     setStagedCount(null);
+    setAutoMergedPages([]);
     setProgress(5);
     setLogs([{ stage: "scan", message: "Connected to Kolv SSE compiler stream...", progress: 5 }]);
 
@@ -144,10 +147,14 @@ export function CompileAskView({
         (ev) => {
           setProgress(ev.progress);
           setLogs((prev) => [...prev, ev]);
-        }
+        },
+        autoMergeClean
       );
       setProgress(100);
-      setStagedCount(res.result.proposals.length);
+      const held = res.result.heldForReview?.length ?? res.result.proposals.length;
+      const merged = res.result.autoMerged ?? [];
+      setStagedCount(held);
+      setAutoMergedPages(merged.map((m) => ({ slug: m.slug, title: m.title })));
       await onCompiled();
     } catch (err) {
       setCompileError(err instanceof Error ? err.message : String(err));
@@ -344,6 +351,20 @@ export function CompileAskView({
             />
           )}
 
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setAutoMergeClean((v) => !v)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                autoMergeClean
+                  ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
+                  : "border-white/10 bg-white/[0.03] text-zinc-400"
+              }`}
+            >
+              {autoMergeClean ? t("smartAutoMergeOn") : t("smartAutoMergeOff")}
+            </button>
+          </div>
+
           <button
             onClick={() => void runCompile()}
             disabled={compiling || !canCompile}
@@ -399,15 +420,26 @@ export function CompileAskView({
             </div>
           )}
 
-          {stagedCount !== null && stagedCount > 0 && (
-            <button
-              onClick={onOpenInbox}
-              className="mt-4 flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25"
-            >
-              {t("inspectStaged", { n: stagedCount })}
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          )}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {autoMergedPages.length > 0 && (
+              <button
+                onClick={() => onOpenPage(autoMergedPages[0].slug)}
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25"
+              >
+                {t("autoMergedCta", { n: autoMergedPages.length })}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {stagedCount !== null && stagedCount > 0 && (
+              <button
+                onClick={onOpenInbox}
+                className="flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/25"
+              >
+                {t("inspectStaged", { n: stagedCount })}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

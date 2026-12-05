@@ -253,6 +253,7 @@ async function handleApi(
     const body = (await readJsonBody(req)) as {
       inputs?: CompileInput[];
       force?: boolean;
+      autoMergeClean?: boolean;
       runtime?: LLMRuntimeOptions;
     };
     if (!Array.isArray(body.inputs) || body.inputs.length === 0) {
@@ -262,6 +263,7 @@ async function handleApi(
     const events: unknown[] = [];
     const result = await vault.compile(body.inputs, {
       force: body.force ?? true,
+      autoMergeClean: body.autoMergeClean ?? true,
       runtime: body.runtime,
       onEvent: (ev) => events.push(ev),
     });
@@ -274,6 +276,7 @@ async function handleApi(
     const body = (await readJsonBody(req)) as {
       inputs?: CompileInput[];
       force?: boolean;
+      autoMergeClean?: boolean;
       runtime?: LLMRuntimeOptions;
     };
     if (!Array.isArray(body.inputs) || body.inputs.length === 0) {
@@ -295,6 +298,7 @@ async function handleApi(
     try {
       const result = await vault.compile(body.inputs, {
         force: body.force ?? true,
+        autoMergeClean: body.autoMergeClean ?? true,
         runtime: body.runtime,
         onEvent: (ev) => {
           writeSse("progress", { ...ev, timestamp: new Date().toISOString() });

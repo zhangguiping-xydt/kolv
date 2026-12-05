@@ -158,6 +158,20 @@ const EN = {
   toastRejected: "Proposal rejected",
   toastOpened: "Opened local vault: {label}",
   toastCompiled: "Compilation staged in Review Inbox",
+  toastAutoMerged: "Auto-merged {merged} page(s) into wiki · {held} conflict(s) held for review",
+
+  // Cmd+K & Drag-Drop & Smart Auto-Merge
+  cmdkTrigger: "Quick actions & search...",
+  cmdkPlaceholder: "Search wiki, paste a URL to compile, or run a command...",
+  cmdkCompileUrl: "Compile URL into vault",
+  cmdkSectionPages: "Wiki Entries",
+  cmdkSectionActions: "Quick Actions",
+  cmdkNoResults: "No matching entries or commands.",
+  dropOverlayTitle: "Drop to compile into Kolv",
+  dropOverlaySub: "PDFs, Markdown & text files auto-compile with Smart Auto-Merge (contradictions stop for review)",
+  smartAutoMergeOn: "Smart Auto-Merge: ON (halt only on conflicts)",
+  smartAutoMergeOff: "Strict Review: stage all diffs",
+  autoMergedCta: "{n} clean page(s) auto-merged into Wiki — Open latest",
 } as const;
 
 export type I18nKey = keyof typeof EN;
@@ -317,6 +331,20 @@ const ZH: Record<I18nKey, string> = {
   toastRejected: "已拒绝该变更提案",
   toastOpened: "已打开本地知识库：{label}",
   toastCompiled: "编译完成，变更已暂存至 Diff 审核箱",
+  toastAutoMerged: "已自动合入 {merged} 篇无冲突百科 · {held} 处矛盾待审核",
+
+  // Cmd+K & Drag-Drop & Smart Auto-Merge
+  cmdkTrigger: "搜索词条 / 命令...",
+  cmdkPlaceholder: "搜索百科、直接粘贴 URL 编译，或执行快捷命令...",
+  cmdkCompileUrl: "立即编译此链接到知识库",
+  cmdkSectionPages: "百科词条",
+  cmdkSectionActions: "快捷操作",
+  cmdkNoResults: "未找到匹配的词条或命令。",
+  dropOverlayTitle: "松手立即编译进 Kolv",
+  dropOverlaySub: "PDF、Markdown 与文本将智能自动合入（仅在发现矛盾冲突时弹窗审核）",
+  smartAutoMergeOn: "智能自动合入：开（仅冲突时拦截）",
+  smartAutoMergeOff: "严格审核模式：全部进 Diff 箱",
+  autoMergedCta: "已自动合入 {n} 篇无冲突百科 — 点击查看最新词条",
 };
 
 const DICTIONARIES: Record<Locale, Record<I18nKey, string>> = { en: EN, zh: ZH };

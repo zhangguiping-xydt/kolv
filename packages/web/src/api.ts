@@ -122,6 +122,14 @@ export interface VaultState {
   gitHistory: Array<{ hash: string; date: string; message: string }>;
 }
 
+export interface CompileSummaryPayload {
+  processedSources: number;
+  skippedSources: number;
+  proposals: ReviewProposal[];
+  autoMerged?: Array<{ proposalId: string; slug: string; title: string; action: string }>;
+  heldForReview?: ReviewProposal[];
+}
+
 export interface AskResponse {
   answer: string;
   citations: Citation[];
@@ -192,12 +200,13 @@ export const api = {
     vaultId: string,
     inputs: Array<{ kind: "path" | "url" | "text" | "codebase" | "file-base64"; value: string; title?: string; filename?: string }>,
     runtime: { provider?: string; model?: string; apiKey?: string; baseUrl?: string; embedding?: { provider?: string; model?: string; apiKey?: string; baseUrl?: string } } | undefined,
-    onProgress: (ev: { stage: string; message: string; progress: number; timestamp?: string }) => void
-  ): Promise<{ result: { processedSources: number; skippedSources: number; proposals: ReviewProposal[] }; graph: KnowledgeGraph }> => {
+    onProgress: (ev: { stage: string; message: string; progress: number; timestamp?: string }) => void,
+    autoMergeClean = true
+  ): Promise<{ result: CompileSummaryPayload; graph: KnowledgeGraph }> => {
     const res = await fetch(`/api/compile/stream?vault=${encodeURIComponent(vaultId)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ inputs, force: true, runtime }),
+      body: JSON.stringify({ inputs, force: true, autoMergeClean, runtime }),
     });
     if (!res.ok || !res.body) {
       throw new Error(`Stream HTTP ${res.status}`);
@@ -205,7 +214,7 @@ export const api = {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    let finalPayload: { result: { processedSources: number; skippedSources: number; proposals: ReviewProposal[] }; graph: KnowledgeGraph } | null = null;
+    let finalPayload: { result: CompileSummaryPayload; graph: KnowledgeGraph } | null = null;
 
     while (true) {
       const { value, done } = await reader.read();

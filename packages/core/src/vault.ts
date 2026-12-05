@@ -271,11 +271,13 @@ export class KolvVault {
     inputs: CompileInput[],
     options?: {
       force?: boolean;
+      autoMergeClean?: boolean;
       runtime?: LLMRuntimeOptions;
       onEvent?: (event: CompileEvent) => void;
     }
   ): Promise<CompileResult> {
     const emit = options?.onEvent ?? (() => {});
+    const autoMergeClean = options?.autoMergeClean ?? false;
     const config = this.getConfig();
     const existingPages = this.listPages();
 
@@ -290,6 +292,8 @@ export class KolvVault {
     let processedSources = 0;
     let skippedSources = 0;
     const proposals: ReviewProposal[] = [];
+    const autoMerged: CompileResult["autoMerged"] = [];
+    const heldForReview: ReviewProposal[] = [];
 
     for (let idx = 0; idx < allSources.length; idx++) {
       const source = allSources[idx];
@@ -323,7 +327,7 @@ export class KolvVault {
 
       emit({
         stage: "stage",
-        message: `Staging ${candidates.length} compiled proposal(s) & diff checks into Review Inbox...`,
+        message: `Staging ${candidates.length} compiled proposal(s) & checking contradiction gates...`,
         progress: Math.max(94, Math.min(98, baseProgress + 20)),
       });
 
@@ -339,21 +343,45 @@ export class KolvVault {
           citations: c.citations,
           sources: c.sources,
         });
-        proposals.push(proposal);
+
+        // Smart Auto-Merge: clean updates merge straight into wiki/ with Git snapshot; contradictions always stop for human review
+        if (autoMergeClean && proposal.contradictions.length === 0) {
+          const accepted = this.acceptProposal(proposal.id);
+          proposals.push(accepted.proposal);
+          autoMerged.push({
+            proposalId: accepted.proposal.id,
+            slug: accepted.page.slug,
+            title: accepted.page.title,
+            action: accepted.proposal.action,
+          });
+        } else {
+          proposals.push(proposal);
+          heldForReview.push(proposal);
+        }
       }
 
       this.getDB().setSourceHash(source.origin, source.contentHash);
       processedSources++;
     }
 
+    const doneMsg = autoMergeClean
+      ? `Compilation complete: ${autoMerged.length} clean page(s) auto-merged, ${heldForReview.length} contradiction(s) held for review (${skippedSources} unchanged skipped).`
+      : `Compilation complete: ${proposals.length} proposal(s) staged in Review Inbox (${skippedSources} unchanged skipped).`;
+
     emit({
       stage: "done",
-      message: `Compilation complete: ${proposals.length} proposal(s) staged in Review Inbox (${skippedSources} unchanged skipped).`,
+      message: doneMsg,
       progress: 100,
-      detail: { processedSources, skippedSources, proposalCount: proposals.length },
+      detail: {
+        processedSources,
+        skippedSources,
+        proposalCount: proposals.length,
+        autoMergedCount: autoMerged.length,
+        heldForReviewCount: heldForReview.length,
+      },
     });
 
-    return { processedSources, skippedSources, proposals };
+    return { processedSources, skippedSources, proposals, autoMerged, heldForReview };
   }
 
   stageProposal(params: {
