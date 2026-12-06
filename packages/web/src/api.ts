@@ -264,6 +264,11 @@ export const api = {
       `/api/test-connection?vault=${encodeURIComponent(vaultId)}`,
       { method: "POST", body: JSON.stringify({ runtime }) }
     ),
+  acceptAllProposals: (vaultId: string, onlySafe = false) =>
+    req<{ acceptedCount: number; acceptedSlugs: string[]; graph: KnowledgeGraph }>(
+      `/api/proposals/accept-all?vault=${encodeURIComponent(vaultId)}`,
+      { method: "POST", body: JSON.stringify({ onlySafe }) }
+    ),
   acceptProposal: (vaultId: string, id: string) =>
     req<{ proposal: ReviewProposal; page: WikiPage; graph: KnowledgeGraph }>(
       `/api/proposals/${encodeURIComponent(id)}/accept?vault=${encodeURIComponent(vaultId)}`,

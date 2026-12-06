@@ -314,6 +314,25 @@ async function handleApi(
     return;
   }
 
+  // Batch Accept Proposals (all pending or only safe non-contradiction ones)
+  if (req.method === "POST" && pathname === "/api/proposals/accept-all") {
+    const body = (await readJsonBody(req)) as { onlySafe?: boolean };
+    const pending = vault.listProposals("pending");
+    const targets = body.onlySafe ? pending.filter((p) => p.contradictions.length === 0) : pending;
+    const acceptedSlugs: string[] = [];
+    for (const prop of targets) {
+      const { page } = vault.acceptProposal(prop.id);
+      acceptedSlugs.push(page.slug);
+    }
+    sendJson(res, 200, {
+      acceptedCount: acceptedSlugs.length,
+      acceptedSlugs,
+      graph: vault.getGraph(),
+      gitHistory: vault.getGitHistory(8),
+    });
+    return;
+  }
+
   // Accept Proposal
   if (req.method === "POST" && pathname.match(/^\/api\/proposals\/[^/]+\/accept$/)) {
     const id = decodeURIComponent(pathname.split("/")[3]);

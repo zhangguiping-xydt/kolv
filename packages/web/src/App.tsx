@@ -197,6 +197,12 @@ export function App() {
     notify(t("toastRejected"));
   };
 
+  const handleAcceptAllProposals = async (onlySafe: boolean) => {
+    const res = await api.acceptAllProposals(vaultId, onlySafe);
+    await refreshState(vaultId);
+    notify(t("toastAcceptedBatch", { n: res.acceptedCount }));
+  };
+
   const handleOpenLocalVault = async (dir: string, schema: "personal" | "codebase") => {
     const res = await api.openVault(dir, schema);
     await switchVault(res.id);
@@ -455,6 +461,7 @@ export function App() {
               proposals={state.proposals}
               onAccept={handleAcceptProposal}
               onReject={handleRejectProposal}
+              onAcceptAll={handleAcceptAllProposals}
               onOpenPage={(slug) => void openPage(slug)}
             />
           ) : (

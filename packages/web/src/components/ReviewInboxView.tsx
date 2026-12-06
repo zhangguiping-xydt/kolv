@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, CheckCircle2, GitCommit, GitPullRequest, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCheck, CheckCircle2, GitCommit, GitPullRequest, ShieldCheck, Sparkles, X } from "lucide-react";
 import type { ReviewProposal } from "../api";
 import { useI18n } from "../i18n";
 
@@ -7,18 +7,23 @@ export function ReviewInboxView({
   proposals,
   onAccept,
   onReject,
+  onAcceptAll,
   onOpenPage,
 }: {
   proposals: ReviewProposal[];
   onAccept: (id: string) => Promise<void>;
   onReject: (id: string) => Promise<void>;
+  onAcceptAll: (onlySafe: boolean) => Promise<void>;
   onOpenPage: (slug: string) => void;
 }) {
   const { t } = useI18n();
   const [filter, setFilter] = useState<"pending" | "all">("pending");
-  const filtered = filter === "pending" ? proposals.filter((p) => p.status === "pending") : proposals;
+  const pendingProposals = proposals.filter((p) => p.status === "pending");
+  const safePendingCount = pendingProposals.filter((p) => p.contradictions.length === 0).length;
+  const filtered = filter === "pending" ? pendingProposals : proposals;
   const [selectedId, setSelectedId] = useState<string | null>(filtered[0]?.id ?? null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   useEffect(() => {
     if (!selectedId || !filtered.some((p) => p.id === selectedId)) {
@@ -48,25 +53,64 @@ export function ReviewInboxView({
     <div className="flex h-full overflow-hidden">
       {/* Left Proposal Queue */}
       <div className="flex w-80 shrink-0 flex-col border-r border-white/8 bg-zinc-950/60">
-        <div className="flex items-center justify-between border-b border-white/8 px-4 py-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-            <GitPullRequest className="h-4 w-4 text-indigo-400" />
-            {t("reviewInbox")}
+        <div className="border-b border-white/8 px-4 py-3 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+              <GitPullRequest className="h-4 w-4 text-indigo-400" />
+              {t("reviewInbox")}
+            </div>
+            <div className="flex rounded-lg border border-white/8 bg-zinc-900 p-0.5 text-[11px]">
+              <button
+                onClick={() => setFilter("pending")}
+                className={`rounded-md px-2 py-0.5 ${filter === "pending" ? "bg-white/10 text-white" : "text-zinc-400"}`}
+              >
+                {t("pending")} ({pendingProposals.length})
+              </button>
+              <button
+                onClick={() => setFilter("all")}
+                className={`rounded-md px-2 py-0.5 ${filter === "all" ? "bg-white/10 text-white" : "text-zinc-400"}`}
+              >
+                {t("all")} ({proposals.length})
+              </button>
+            </div>
           </div>
-          <div className="flex rounded-lg border border-white/8 bg-zinc-900 p-0.5 text-[11px]">
-            <button
-              onClick={() => setFilter("pending")}
-              className={`rounded-md px-2 py-0.5 ${filter === "pending" ? "bg-white/10 text-white" : "text-zinc-400"}`}
-            >
-              {t("pending")} ({proposals.filter((p) => p.status === "pending").length})
-            </button>
-            <button
-              onClick={() => setFilter("all")}
-              className={`rounded-md px-2 py-0.5 ${filter === "all" ? "bg-white/10 text-white" : "text-zinc-400"}`}
-            >
-              {t("all")} ({proposals.length})
-            </button>
-          </div>
+
+          {pendingProposals.length > 0 && (
+            <div className="flex gap-1.5">
+              {safePendingCount > 0 && safePendingCount < pendingProposals.length && (
+                <button
+                  disabled={batchBusy}
+                  onClick={async () => {
+                    setBatchBusy(true);
+                    try {
+                      await onAcceptAll(true);
+                    } finally {
+                      setBatchBusy(false);
+                    }
+                  }}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {t("acceptAllSafe")} ({safePendingCount})
+                </button>
+              )}
+              <button
+                disabled={batchBusy}
+                onClick={async () => {
+                  setBatchBusy(true);
+                  try {
+                    await onAcceptAll(false);
+                  } finally {
+                    setBatchBusy(false);
+                  }
+                }}
+                className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-500/90 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+              >
+                <CheckCheck className="h-3.5 w-3.5" />
+                {t("acceptAllBtn")} ({pendingProposals.length})
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
@@ -186,8 +230,28 @@ export function ReviewInboxView({
               )}
             </div>
 
-            {/* Body: Contradiction Alerts + Unified Diff */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+            {/* Body: AI Verdict + Contradiction Alerts + Unified Diff */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {active.status === "pending" && (
+                <div
+                  className={`flex items-start gap-3 rounded-2xl border px-4 py-3 text-xs ${
+                    active.contradictions.length === 0
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                      : "border-indigo-500/35 bg-indigo-500/10 text-indigo-200"
+                  }`}
+                >
+                  <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-current" />
+                  <div>
+                    <div className="font-semibold">
+                      {active.contradictions.length === 0 ? t("verdictSafeTitle") : t("verdictConflictTitle")}
+                    </div>
+                    <p className="mt-0.5 text-[11px] opacity-85">
+                      {active.contradictions.length === 0 ? t("verdictSafeBody") : t("verdictConflictBody")}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {active.contradictions.map((c) => (
                 <div
                   key={c.id}
