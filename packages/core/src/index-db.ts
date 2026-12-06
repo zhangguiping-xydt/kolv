@@ -5,6 +5,8 @@ import {
   computeLocalSemanticVector,
   cosineSimilarity,
   embedText,
+  LOCAL_EMBEDDING_MODEL,
+  resolveEmbeddingConfig,
   tokenizeMixed,
   type EmbeddingRuntime,
 } from "./embeddings.js";
@@ -13,16 +15,50 @@ function contentHash(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 
+/**
+ * Single canonical text representation for embedding & content hashing across rebuild(),
+ * syncSemanticEmbeddings(), and fallback local-vector scoring so cached neural embeddings
+ * are never invalidated by template drift.
+ */
+function buildPageEmbedText(page: {
+  title: string;
+  summary: string;
+  tags: string[];
+  body: string;
+}): string {
+  return `${page.title}\n${page.summary}\nTags: ${page.tags.join(", ")}\n\n${page.body}`;
+}
+
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, "\\$&");
+}
+
+function normalizeLimit(limit: number): number {
+  if (!Number.isFinite(limit)) return 10;
+  if (limit <= 0) return 0;
+  return Math.min(100, Math.floor(limit));
+}
+
 export class KolvIndexDB {
   private db: DatabaseSync;
 
   constructor(dbPath: string) {
     this.db = new DatabaseSync(dbPath);
-    this.initSchema();
+    try {
+      this.initSchema();
+    } catch (err) {
+      try {
+        this.db.close();
+      } catch {
+        // ignore close failure
+      }
+      throw err;
+    }
   }
 
   private initSchema(): void {
     this.db.exec(`
+      PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS pages (
         slug TEXT PRIMARY KEY,
@@ -60,6 +96,8 @@ export class KolvIndexDB {
         PRIMARY KEY (source, target)
       );
 
+      CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target);
+
       CREATE TABLE IF NOT EXISTS source_hashes (
         origin TEXT PRIMARY KEY,
         content_hash TEXT NOT NULL,
@@ -69,7 +107,7 @@ export class KolvIndexDB {
   }
 
   rebuild(pages: WikiPage[]): void {
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.exec("DELETE FROM pages; DELETE FROM pages_fts; DELETE FROM edges;");
 
@@ -115,15 +153,18 @@ export class KolvIndexDB {
           page.body
         );
 
-        const textForEmbed = `${page.title} ${page.title} ${page.tags.join(" ")} ${page.summary} ${page.body}`;
+        const textForEmbed = buildPageEmbedText(page);
         const hash = contentHash(textForEmbed);
         const existing = getExistingVec.get(page.slug) as { model?: string; content_hash?: string } | undefined;
 
-        // Preserve cached neural embedding if page content hasn't changed; otherwise write fresh local 384d vector
-        if (!existing || existing.content_hash !== hash) {
+        // Preserve cached neural embeddings whenever canonical content_hash is unchanged;
+        // refresh local vectors if content changed or local hash algorithm version bumped.
+        const isOutdatedLocal =
+          existing?.model?.startsWith("local-hybrid") && existing.model !== LOCAL_EMBEDDING_MODEL;
+        if (!existing || existing.content_hash !== hash || isOutdatedLocal) {
           const vec = computeLocalSemanticVector(textForEmbed);
           const blob = new Uint8Array(vec.buffer, vec.byteOffset, vec.byteLength);
-          upsertVec.run(page.slug, "local-hybrid-384d", vec.length, hash, blob);
+          upsertVec.run(page.slug, LOCAL_EMBEDDING_MODEL, vec.length, hash, blob);
         }
 
         for (const target of page.links) {
@@ -142,20 +183,30 @@ export class KolvIndexDB {
 
       this.db.exec("COMMIT");
     } catch (err) {
-      this.db.exec("ROLLBACK");
+      if (this.db.isTransaction) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {
+          // do not mask original error
+        }
+      }
       throw err;
     }
   }
 
   /**
    * Incrementally upgrades stored page vectors to real neural embeddings (OpenAI / Gemini / Ollama)
-   * when configured, skipping pages whose hash + model already match.
+   * when configured, skipping pages whose hash + exact model already match.
    */
   async syncSemanticEmbeddings(
     pages: WikiPage[],
     config?: Partial<KolvConfig>,
     runtime?: EmbeddingRuntime
   ): Promise<{ embedded: number; cached: number; model: string }> {
+    const resolved = resolveEmbeddingConfig(config, runtime);
+    const targetFullModel = resolved.fullModel;
+    const wantsNeural = resolved.provider !== "local-hybrid";
+
     const getRow = this.db.prepare("SELECT model, content_hash FROM page_vectors_v2 WHERE slug = ?");
     const upsertVec = this.db.prepare(`
       INSERT OR REPLACE INTO page_vectors_v2 (slug, model, dim, content_hash, vector_blob)
@@ -164,28 +215,27 @@ export class KolvIndexDB {
 
     let embedded = 0;
     let cached = 0;
-    let activeModel = "local-hybrid-384d";
+    let activeModel = targetFullModel;
 
     for (const page of pages) {
-      const textForEmbed = `${page.title}\n${page.summary}\nTags: ${page.tags.join(", ")}\n\n${page.body}`;
+      const textForEmbed = buildPageEmbedText(page);
       const hash = contentHash(textForEmbed);
       const existing = getRow.get(page.slug) as { model?: string; content_hash?: string } | undefined;
 
-      // Probe target embedding provider once for pages needing sync
-      const desiredPrefix =
-        runtime?.provider && runtime.provider !== "local-hybrid"
-          ? `${runtime.provider}:`
-          : config?.embeddingProvider && config.embeddingProvider !== "local-hybrid"
-            ? `${config.embeddingProvider}:`
-            : "local-hybrid";
-
-      if (existing && existing.content_hash === hash && existing.model?.startsWith(desiredPrefix)) {
+      if (existing && existing.content_hash === hash && existing.model === targetFullModel) {
         cached++;
         activeModel = existing.model;
         continue;
       }
 
       const res = await embedText(textForEmbed, config, runtime);
+      if (wantsNeural && !res.isNeural) {
+        // Circuit breaker: neural provider failed/unavailable — stop retrying remaining pages
+        // and preserve any previously cached vectors rather than overwriting them with fallback.
+        activeModel = LOCAL_EMBEDDING_MODEL;
+        break;
+      }
+
       const blob = new Uint8Array(res.vector.buffer, res.vector.byteOffset, res.vector.byteLength);
       upsertVec.run(page.slug, res.model, res.dim, hash, blob);
       activeModel = res.model;
@@ -197,7 +247,7 @@ export class KolvIndexDB {
 
   search(query: string, limit = 10): SearchHit[] {
     const qVec = computeLocalSemanticVector(query);
-    return this.runHybridFusion(query, qVec, "local-hybrid-384d", limit);
+    return this.runHybridFusion(query, qVec, LOCAL_EMBEDDING_MODEL, limit);
   }
 
   async searchHybrid(
@@ -207,7 +257,8 @@ export class KolvIndexDB {
     runtime?: EmbeddingRuntime,
     pages?: WikiPage[]
   ): Promise<{ hits: SearchHit[]; embeddingModel: string }> {
-    if (pages && (runtime?.provider || config?.embeddingProvider)) {
+    const resolved = resolveEmbeddingConfig(config, runtime);
+    if (pages && resolved.provider !== "local-hybrid") {
       await this.syncSemanticEmbeddings(pages, config, runtime);
     }
     const qEmbed = await embedText(query, config, runtime);
@@ -216,12 +267,14 @@ export class KolvIndexDB {
   }
 
   private runHybridFusion(query: string, qVec: Float32Array, qModel: string, limit: number): SearchHit[] {
-    const cleaned = tokenizeMixed(query);
+    const safeLimit = normalizeLimit(limit);
+    if (safeLimit === 0) return [];
 
-    if (cleaned.length === 0) {
+    // Only dump recent pages when the user explicitly sent an empty browse query
+    if (query.trim().length === 0) {
       const rows = this.db
         .prepare("SELECT slug, title, category, tags_json, summary FROM pages ORDER BY updated_at DESC LIMIT ?")
-        .all(limit) as Array<Record<string, unknown>>;
+        .all(safeLimit) as Array<Record<string, unknown>>;
       return rows.map((r) => ({
         slug: String(r.slug),
         title: String(r.title),
@@ -235,21 +288,35 @@ export class KolvIndexDB {
       }));
     }
 
+    const cleaned = tokenizeMixed(query);
+    if (cleaned.length === 0) return [];
+
+    const candidateCap = Math.max(30, safeLimit * 3);
+
     // 1. Lexical ranking (SQLite FTS5 BM25 + CJK bigram substring boost)
     const lexicalRank = new Map<string, { rank: number; snippet: string }>();
     const ftsTerms = new Set<string>();
-    const cjkBigrams: string[] = [];
+    const cjkBigramSet = new Set<string>();
+    const cjkSingleSet = new Set<string>();
+
     for (const tok of cleaned) {
-      ftsTerms.add(tok);
-      if (/[\u4e00-\u9fff]{2,}/.test(tok)) {
+      if (ftsTerms.size < 32) ftsTerms.add(tok);
+      if (/^[\u4e00-\u9fff]$/.test(tok) && cjkSingleSet.size < 8) {
+        cjkSingleSet.add(tok);
+      } else if (/[\u4e00-\u9fff]{2,}/.test(tok)) {
         for (let i = 0; i < tok.length - 1; i++) {
           const bi = tok.slice(i, i + 2);
-          ftsTerms.add(bi);
-          cjkBigrams.push(bi);
+          if (/^[\u4e00-\u9fff]{2}$/.test(bi)) {
+            if (ftsTerms.size < 32) ftsTerms.add(bi);
+            if (cjkBigramSet.size < 16) cjkBigramSet.add(bi);
+          }
         }
       }
     }
-    const ftsQuery = Array.from(ftsTerms).map((t) => `"${t}"*`).join(" OR ");
+
+    const ftsQuery = Array.from(ftsTerms)
+      .map((t) => `"${t.replace(/"/g, '""')}"*`)
+      .join(" OR ");
     try {
       const ftsRows = this.db
         .prepare(`
@@ -260,9 +327,9 @@ export class KolvIndexDB {
           FROM pages_fts
           WHERE pages_fts MATCH ?
           ORDER BY bm25_score ASC
-          LIMIT 30
+          LIMIT ?
         `)
-        .all(ftsQuery) as Array<Record<string, unknown>>;
+        .all(ftsQuery, candidateCap) as Array<Record<string, unknown>>;
 
       ftsRows.forEach((r, idx) => {
         lexicalRank.set(String(r.slug), { rank: idx + 1, snippet: String(r.snippet || "") });
@@ -271,13 +338,23 @@ export class KolvIndexDB {
       // ignore malformed FTS query
     }
 
-    // Boost exact Chinese bigram hits inside title/body (SQLite unicode61 doesn't segment Chinese words)
+    // Substring match for CJK bigrams/singles (and special tech tokens like c++/c#)
+    // because SQLite unicode61 does not segment Chinese phrases or index punctuation tokens.
     const cjkHitBonus = new Map<string, number>();
-    if (cjkBigrams.length > 0) {
-      const likeStmt = this.db.prepare("SELECT slug FROM pages WHERE title LIKE ? OR body LIKE ?");
-      for (const bi of cjkBigrams) {
-        const pat = `%${bi}%`;
-        const rows = likeStmt.all(pat, pat) as Array<{ slug: string }>;
+    const likeTerms = Array.from(cjkBigramSet).length > 0
+      ? Array.from(cjkBigramSet)
+      : [
+          ...Array.from(cjkSingleSet),
+          ...cleaned.filter((t) => /[+#]/.test(t)).slice(0, 4),
+        ];
+
+    if (likeTerms.length > 0) {
+      const likeStmt = this.db.prepare(
+        "SELECT slug FROM pages WHERE title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR tags_json LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\'"
+      );
+      for (const term of likeTerms) {
+        const pat = `%${escapeLike(term)}%`;
+        const rows = likeStmt.all(pat, pat, pat, pat) as Array<{ slug: string }>;
         for (const r of rows) {
           cjkHitBonus.set(r.slug, (cjkHitBonus.get(r.slug) ?? 0) + 1);
         }
@@ -301,23 +378,35 @@ export class KolvIndexDB {
 
     for (const r of vecRows) {
       const slug = String(r.slug);
+      const tags = JSON.parse(String(r.tags_json || "[]")) as string[];
+      const title = String(r.title);
+      const summary = String(r.summary);
       pageMeta.set(slug, {
-        title: String(r.title),
+        title,
         category: String(r.category),
-        tags: JSON.parse(String(r.tags_json || "[]")) as string[],
-        summary: String(r.summary),
+        tags,
+        summary,
       });
 
       let pVec: Float32Array;
-      let model = String(r.model || "local-hybrid-384d");
-      if (r.vector_blob && Number(r.dim) === qVec.length) {
-        const rawBlob = r.vector_blob as Uint8Array;
+      let model = String(r.model || LOCAL_EMBEDDING_MODEL);
+      const rawBlob = r.vector_blob;
+      const expectedBytes = qVec.length * 4;
+
+      if (
+        rawBlob instanceof Uint8Array &&
+        model === qModel &&
+        Number(r.dim) === qVec.length &&
+        rawBlob.byteLength === expectedBytes
+      ) {
         const aligned = new Uint8Array(rawBlob.byteLength);
         aligned.set(rawBlob);
         pVec = new Float32Array(aligned.buffer);
-      } else if (qVec.length === 384) {
-        pVec = computeLocalSemanticVector(`${r.title} ${r.summary} ${r.body}`);
-        model = "local-hybrid-384d";
+      } else if (qModel === LOCAL_EMBEDDING_MODEL) {
+        pVec = computeLocalSemanticVector(
+          buildPageEmbedText({ title, summary, tags, body: String(r.body || "") })
+        );
+        model = LOCAL_EMBEDDING_MODEL;
       } else {
         continue;
       }
@@ -330,13 +419,17 @@ export class KolvIndexDB {
 
     vecScored.sort((a, b) => b.sim - a.sim);
     const vectorRank = new Map<string, { rank: number; sim: number; model: string }>();
-    vecScored.slice(0, 30).forEach((item, idx) => {
+    vecScored.slice(0, candidateCap).forEach((item, idx) => {
       vectorRank.set(item.slug, { rank: idx + 1, sim: item.sim, model: item.model });
     });
 
     // 3. Reciprocal Rank Fusion (RRF, k = 60)
     const K = 60;
-    const allSlugs = new Set<string>([...lexicalRank.keys(), ...vectorRank.keys()]);
+    const allSlugs = new Set<string>([
+      ...lexicalRank.keys(),
+      ...vectorRank.keys(),
+      ...cjkHitBonus.keys(),
+    ]);
     const fused: SearchHit[] = [];
 
     for (const slug of allSlugs) {
@@ -344,14 +437,19 @@ export class KolvIndexDB {
       if (!meta) continue;
       const lex = lexicalRank.get(slug);
       const vec = vectorRank.get(slug);
-      const cjkBonus = (cjkHitBonus.get(slug) ?? 0) * 0.012;
+      const cjkHits = cjkHitBonus.get(slug) ?? 0;
+      const cjkBonus =
+        cjkHits > 0 && likeTerms.length > 0
+          ? Math.min(0.018, (cjkHits / likeTerms.length) * 0.018)
+          : 0;
       const rrfScore =
         (lex ? 1.15 / (K + lex.rank) : 0) +
         (vec ? 1.1 / (K + vec.rank) + vec.sim * 0.02 : 0) +
         cjkBonus;
 
+      const hasLexical = Boolean(lex) || cjkHits > 0;
       const matchMode: SearchHit["matchMode"] =
-        lex && vec ? "hybrid" : lex ? "lexical" : "vector";
+        hasLexical && vec ? "hybrid" : hasLexical ? "lexical" : "vector";
 
       fused.push({
         slug,
@@ -368,10 +466,14 @@ export class KolvIndexDB {
     }
 
     fused.sort((a, b) => b.score - a.score);
-    return fused.slice(0, limit);
+    return fused.slice(0, safeLimit);
   }
 
   getNeighbors(slug: string, depth = 1): { slugs: string[]; edges: Array<{ source: string; target: string }> } {
+    const exists = this.db.prepare("SELECT 1 FROM pages WHERE slug = ?").get(slug);
+    if (!exists) return { slugs: [], edges: [] };
+
+    const safeDepth = Math.max(0, Math.min(5, Math.floor(Number(depth) || 0)));
     const visited = new Set<string>([slug]);
     let frontier = new Set<string>([slug]);
     const collectedEdges: Array<{ source: string; target: string }> = [];
@@ -379,7 +481,7 @@ export class KolvIndexDB {
 
     const stmt = this.db.prepare("SELECT source, target FROM edges WHERE source = ? OR target = ?");
 
-    for (let d = 0; d < depth; d++) {
+    for (let d = 0; d < safeDepth; d++) {
       const next = new Set<string>();
       for (const node of frontier) {
         const rows = stmt.all(node, node) as Array<{ source: string; target: string }>;

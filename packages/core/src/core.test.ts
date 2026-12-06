@@ -246,3 +246,90 @@ test("Round 1 security & integrity regressions: proposal traversal, slug collisi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Round 2 search, FTS5 & embeddings regressions: unbiased hashing, limit safety, CJK LIKE escaping, cross-provider baseUrl isolation", async () => {
+  const {
+    computeLocalSemanticVector,
+    cosineSimilarity,
+    normalizeVector,
+    resolveEmbeddingConfig,
+  } = await import("./embeddings.js");
+
+  // P1 #5: Signed feature hashing must be unbiased (unrelated topics must stay below 0.16 noise floor)
+  const vK8s = computeLocalSemanticVector(
+    "Kubernetes cluster ingress controller deployment pods namespace helm chart yaml networking"
+  );
+  const vCake = computeLocalSemanticVector(
+    "how to bake a delicious homemade chocolate strawberry birthday cake in my kitchen oven"
+  );
+  const unrelatedSim = cosineSimilarity(vK8s, vCake);
+  assert.ok(unrelatedSim < 0.16, `Expected unrelated cosine < 0.16, got ${unrelatedSim}`);
+
+  // P0 #3: Cross-provider baseUrl isolation & Gemini models/ stripping
+  const crossCfg = resolveEmbeddingConfig({
+    provider: "anthropic",
+    baseUrl: "https://anthropic-proxy.example/v1",
+    embeddingProvider: "openai",
+  });
+  assert.equal(crossCfg.baseUrl, undefined, "Must NOT inherit unrelated LLM provider baseUrl");
+  const geminiCfg = resolveEmbeddingConfig({
+    embeddingProvider: "gemini",
+    embeddingModel: "models/text-embedding-004",
+  });
+  assert.equal(geminiCfg.model, "text-embedding-004");
+
+  // P2 #11: NaN / Infinity vector safety & unnormalized cosine
+  const badVec = normalizeVector(new Float32Array([1, Number.NaN, Number.POSITIVE_INFINITY, 0]));
+  assert.ok(Array.from(badVec).every((v) => Number.isFinite(v)));
+  assert.ok(Math.abs(cosineSimilarity(new Float32Array([3, 4]), new Float32Array([6, 8])) - 1) < 1e-6);
+
+  // Vault DB tests: P0 #4 (limit safety), P1 #8 (CJK-only match & LIKE escaping), P1 #10 (??? vs C++ vs 锁), P2 #12 (getNeighbors)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-r2-"));
+  try {
+    const vault = new KolvVault(tmpDir);
+    vault.init({ autoGitCommit: false });
+    vault.savePage("zh-storage", "---\ntitle: 本地存储\n---\n# 本地存储\n\n本地数据库并发控制与持久化存储设计，避免锁冲突。\n");
+    vault.savePage("cpp-guide", "---\ntitle: Modern C++ Guide\n---\n# Modern C++ Guide\n\nUsing C++ templates safely.\n");
+
+    // Limit edge cases must not throw or dump all rows on -1
+    assert.deepEqual(vault.search("", -1), []);
+    assert.deepEqual(vault.search("sqlite", -1), []);
+    assert.deepEqual(vault.search("sqlite", 0), []);
+    assert.ok(Array.isArray(vault.search("", Number.NaN)));
+    assert.ok(Array.isArray(vault.search("", 1.5)));
+    assert.ok(Array.isArray(vault.search("", Number.POSITIVE_INFINITY)));
+
+    // Punctuation-only non-empty query must return [] (not recent pages)
+    assert.deepEqual(vault.search("???"), []);
+
+    // CJK-only substring inside long unsegmented sentence must match
+    const cjkHits = vault.search("持久化");
+    assert.ok(cjkHits.some((h) => h.slug === "zh-storage"), "CJK substring match must be included in results");
+
+    // LIKE wildcard injection ("中文__") must not match unrelated English page
+    const wildHits = vault.search("中文__");
+    assert.ok(!wildHits.some((h) => h.slug === "cpp-guide"), "SQL LIKE _ wildcard must be escaped");
+
+    // Technical token C++ and single CJK char 锁
+    const cppHits = vault.search("C++");
+    assert.ok(cppHits.some((h) => h.slug === "cpp-guide"), "C++ query should match cpp-guide");
+    const lockHits = vault.search("锁");
+    assert.ok(lockHits.some((h) => h.slug === "zh-storage"), "Single CJK char query should match");
+
+    // getNeighbors on nonexistent slug returns empty
+    const missingNeighbors = vault.getNeighbors("does-not-exist", 2);
+    assert.deepEqual(missingNeighbors.pages, []);
+    assert.deepEqual(missingNeighbors.edges, []);
+
+    // P0 #1: syncEmbeddings followed by reindex must keep vector cache intact (cached === 2 on 2nd sync)
+    await vault.syncEmbeddings();
+    vault.reindex();
+    const secondSync = await vault.syncEmbeddings();
+    assert.equal(secondSync.cached, 2, "reindex() must NOT invalidate canonical content_hash vectors");
+    assert.equal(secondSync.embedded, 0);
+
+    vault.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

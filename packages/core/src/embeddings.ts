@@ -17,6 +17,7 @@ export interface EmbeddingResult {
 }
 
 const LOCAL_DIM = 384;
+export const LOCAL_EMBEDDING_MODEL = "local-hybrid-384d-v2";
 
 /**
  * Lightweight domain synonym buckets so offline fallback still bridges cross-phrasing & bilingual queries.
@@ -40,14 +41,24 @@ CONCEPT_GROUPS.forEach((group, idx) => {
 
 /**
  * Splits mixed CJK + ASCII queries without spaces (e.g. "怎么启动openclaw" -> ["怎么启动", "openclaw"]).
+ * Preserves single CJK characters and common tech tokens like c++ / c# / f#.
  */
 export function tokenizeMixed(text: string): string[] {
-  const spaced = text
-    .toLowerCase()
-    .replace(/([\u4e00-\u9fff])([a-z0-9])/gi, "$1 $2")
-    .replace(/([a-z0-9])([\u4e00-\u9fff])/gi, "$1 $2")
+  const lowered = text.toLowerCase();
+  const specialTech = Array.from(lowered.matchAll(/(?:^|[\s,.;:()[\]{}"'`])([cf]\+\+|[cf]#)(?=$|[\s,.;:()[\]{}"'`])/g)).map(
+    (m) => m[1]
+  );
+
+  const spaced = lowered
+    .replace(/([\u4e00-\u9fff])([a-z0-9_-])/gi, "$1 $2")
+    .replace(/([a-z0-9_-])([\u4e00-\u9fff])/gi, "$1 $2")
     .replace(/[^\p{L}\p{N}_-]+/gu, " ");
-  return spaced.split(/\s+/).filter((t) => t.length >= 2);
+
+  const tokens = spaced
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 || /^[\u4e00-\u9fff]$/.test(t));
+
+  return specialTech.length > 0 ? Array.from(new Set([...tokens, ...specialTech])) : tokens;
 }
 
 /**
@@ -76,6 +87,8 @@ export function computeLocalSemanticVector(text: string): Float32Array {
       for (let i = 0; i < token.length; i++) {
         const ch = token[i];
         addHash(vec, `c:${ch}`, 1.0);
+        const chGroup = TOKEN_TO_GROUP.get(ch);
+        if (chGroup !== undefined) addHash(vec, `concept:${chGroup}`, 2.2);
         if (i + 1 < token.length) {
           const bi = token.slice(i, i + 2);
           addHash(vec, `b:${bi}`, 1.9);
@@ -96,31 +109,73 @@ function addHash(vec: Float32Array, feature: string, weight: number): void {
     h = Math.imul(h, 16777619);
   }
   const idx = (h >>> 0) % vec.length;
-  const sign = (h & 1) === 0 ? 1 : -1;
+  // Independent avalanche mix for sign so even vec.length (384) has unbiased +/- polarity across all indices
+  const h2 = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  const sign = ((h2 >>> 31) & 1) === 0 ? 1 : -1;
   vec[idx] += sign * weight;
 }
 
 export function normalizeVector(vec: Float32Array): Float32Array {
   let normSq = 0;
-  for (let i = 0; i < vec.length; i++) normSq += vec[i] * vec[i];
+  for (let i = 0; i < vec.length; i++) {
+    const v = vec[i];
+    if (!Number.isFinite(v)) {
+      vec[i] = 0;
+      continue;
+    }
+    normSq += v * v;
+  }
   const norm = Math.sqrt(normSq);
-  if (norm > 0) {
+  if (Number.isFinite(norm) && norm > 0) {
     for (let i = 0; i < vec.length; i++) vec[i] /= norm;
   }
   return vec;
 }
 
 export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
-  if (a.length !== b.length) return 0;
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
-  return sum;
+  if (a.length !== b.length || a.length === 0) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const av = a[i];
+    const bv = b[i];
+    if (!Number.isFinite(av) || !Number.isFinite(bv)) return 0;
+    dot += av * bv;
+    normA += av * av;
+    normB += bv * bv;
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  if (!Number.isFinite(denom) || denom <= 0) return 0;
+  const sim = dot / denom;
+  return Number.isFinite(sim) ? sim : 0;
 }
 
-function resolveEmbeddingConfig(
+function safeTruncate(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let end = maxChars;
+  const code = text.charCodeAt(end - 1);
+  // Avoid splitting a UTF-16 high surrogate at the cut boundary
+  if (code >= 0xd800 && code <= 0xdbff) end--;
+  return text.slice(0, end);
+}
+
+function isValidFiniteNumberArray(arr: unknown): arr is number[] {
+  return Array.isArray(arr) && arr.length > 0 && arr.every((v) => typeof v === "number" && Number.isFinite(v));
+}
+
+export interface ResolvedEmbeddingConfig {
+  provider: EmbeddingProvider;
+  model: string;
+  fullModel: string;
+  apiKey?: string;
+  baseUrl?: string;
+}
+
+export function resolveEmbeddingConfig(
   config?: Partial<KolvConfig>,
   runtime?: EmbeddingRuntime
-): { provider: EmbeddingProvider; model: string; apiKey?: string; baseUrl?: string } {
+): ResolvedEmbeddingConfig {
   const provider: EmbeddingProvider =
     runtime?.provider ??
     config?.embeddingProvider ??
@@ -128,8 +183,12 @@ function resolveEmbeddingConfig(
       ? config.provider
       : "local-hybrid");
 
+  const sameAsLlmProvider = provider === config?.provider;
+  const envFromConfig = sameAsLlmProvider && config?.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined;
+
   const apiKey =
     runtime?.apiKey ??
+    envFromConfig ??
     (provider === "openai"
       ? process.env.OPENAI_API_KEY
       : provider === "gemini"
@@ -143,13 +202,22 @@ function resolveEmbeddingConfig(
         ? "text-embedding-004"
         : provider === "ollama"
           ? "nomic-embed-text"
-          : "local-hybrid-384d";
+          : LOCAL_EMBEDDING_MODEL;
+
+  const rawModel = runtime?.model || config?.embeddingModel || defaultModel;
+  const model = provider === "gemini" ? rawModel.replace(/^models\//i, "") : rawModel;
+  const fullModel = provider === "local-hybrid" ? LOCAL_EMBEDDING_MODEL : `${provider}:${model}`;
+
+  // Only inherit config.baseUrl when embedding provider matches the configured LLM provider
+  // to prevent sending one provider's API key to another provider's endpoint.
+  const baseUrl = runtime?.baseUrl || (sameAsLlmProvider ? config?.baseUrl : undefined);
 
   return {
     provider,
-    model: runtime?.model || config?.embeddingModel || defaultModel,
+    model,
+    fullModel,
     apiKey,
-    baseUrl: runtime?.baseUrl || config?.baseUrl,
+    baseUrl,
   };
 }
 
@@ -163,7 +231,7 @@ export async function embedText(
   runtime?: EmbeddingRuntime
 ): Promise<EmbeddingResult> {
   const resolved = resolveEmbeddingConfig(config, runtime);
-  const clipped = text.slice(0, 8000);
+  const clipped = safeTruncate(text, resolved.provider === "gemini" ? 5000 : 8000);
 
   if (resolved.provider === "openai" && resolved.apiKey) {
     try {
@@ -178,12 +246,14 @@ export async function embedText(
         signal: AbortSignal.timeout(10_000),
       });
       if (res.ok) {
-        const data = (await res.json()) as { data?: Array<{ embedding?: number[] }> };
+        const data = (await res.json()) as { data?: Array<{ embedding?: unknown }> };
         const arr = data.data?.[0]?.embedding;
-        if (Array.isArray(arr) && arr.length > 0) {
+        if (isValidFiniteNumberArray(arr)) {
           const vec = normalizeVector(Float32Array.from(arr));
-          return { vector: vec, model: `openai:${resolved.model}`, dim: vec.length, isNeural: true };
+          return { vector: vec, model: resolved.fullModel, dim: vec.length, isNeural: true };
         }
+      } else {
+        await res.body?.cancel().catch(() => {});
       }
     } catch {
       // fall through gracefully
@@ -193,21 +263,26 @@ export async function embedText(
   if (resolved.provider === "gemini" && resolved.apiKey) {
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolved.model)}:embedContent?key=${encodeURIComponent(resolved.apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolved.model)}:embedContent`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": resolved.apiKey,
+          },
           body: JSON.stringify({ content: { parts: [{ text: clipped }] } }),
           signal: AbortSignal.timeout(10_000),
         }
       );
       if (res.ok) {
-        const data = (await res.json()) as { embedding?: { values?: number[] } };
+        const data = (await res.json()) as { embedding?: { values?: unknown } };
         const arr = data.embedding?.values;
-        if (Array.isArray(arr) && arr.length > 0) {
+        if (isValidFiniteNumberArray(arr)) {
           const vec = normalizeVector(Float32Array.from(arr));
-          return { vector: vec, model: `gemini:${resolved.model}`, dim: vec.length, isNeural: true };
+          return { vector: vec, model: resolved.fullModel, dim: vec.length, isNeural: true };
         }
+      } else {
+        await res.body?.cancel().catch(() => {});
       }
     } catch {
       // fall through gracefully
@@ -224,12 +299,14 @@ export async function embedText(
         signal: AbortSignal.timeout(8_000),
       });
       if (res.ok) {
-        const data = (await res.json()) as { embedding?: number[] };
+        const data = (await res.json()) as { embedding?: unknown };
         const arr = data.embedding;
-        if (Array.isArray(arr) && arr.length > 0) {
+        if (isValidFiniteNumberArray(arr)) {
           const vec = normalizeVector(Float32Array.from(arr));
-          return { vector: vec, model: `ollama:${resolved.model}`, dim: vec.length, isNeural: true };
+          return { vector: vec, model: resolved.fullModel, dim: vec.length, isNeural: true };
         }
+      } else {
+        await res.body?.cancel().catch(() => {});
       }
     } catch {
       // fall through gracefully
@@ -239,7 +316,7 @@ export async function embedText(
   const localVec = computeLocalSemanticVector(clipped);
   return {
     vector: localVec,
-    model: "local-hybrid-384d",
+    model: LOCAL_EMBEDDING_MODEL,
     dim: localVec.length,
     isNeural: false,
   };

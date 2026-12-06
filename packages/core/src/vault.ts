@@ -174,13 +174,17 @@ export class KolvVault {
       }
     }
 
-    this.pageCache.clear();
     for (const page of parsedPages) {
       page.backlinks = Array.from(backlinkMap.get(page.slug) ?? []);
-      this.pageCache.set(page.slug, page);
     }
 
+    this.indexed = false;
     this.getDB().rebuild(parsedPages);
+
+    this.pageCache.clear();
+    for (const page of parsedPages) {
+      this.pageCache.set(page.slug, page);
+    }
     this.indexed = true;
     return parsedPages;
   }
