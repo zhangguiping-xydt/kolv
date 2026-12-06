@@ -179,7 +179,7 @@ export function GraphView({
         n.vx *= 0.84;
         n.vy *= 0.84;
         n.x = Math.max(105, Math.min(width - 105, n.x + n.vx));
-        n.y = Math.max(92, Math.min(height - 96, n.y + n.vy));
+        n.y = Math.max(92, Math.min(height - 128, n.y + n.vy));
       }
 
       const ctx = canvas.getContext("2d");

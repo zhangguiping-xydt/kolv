@@ -18,7 +18,17 @@ const IGNORED_DIRS = new Set([
   "venv",
   "coverage",
   "web-dist",
+  "__tests__",
+  "fixtures",
+  "testdata",
+  "__mocks__",
+  "e2e",
+  "benchmarks",
 ]);
+
+const HIGH_PRIORITY_ROOTS = new Set(["src", "packages", "crates", "core", "server", "cli", "lib", "libs", "services", "api", "extensions"]);
+const MAX_TOTAL_FILES = 2500;
+const MAX_FILES_PER_MODULE = 120;
 
 const CODE_EXTENSIONS = new Set([
   ".ts",
@@ -102,7 +112,8 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
   const moduleToPackageName = new Map<string, string>();
   const rawFiles: Array<{ fullPath: string; relPath: string; ext: string }> = [];
 
-  walkFiles(resolved, (fullPath) => {
+  const moduleCounts = new Map<string, number>();
+  walkFilesStratified(resolved, (fullPath) => {
     const relPath = path.relative(resolved, fullPath).replace(/\\/g, "/");
     const base = path.basename(fullPath);
     const ext = path.extname(fullPath).toLowerCase();
@@ -123,9 +134,16 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
       }
     }
 
-    if (CODE_EXTENSIONS.has(ext) && rawFiles.length < 700) {
-      rawFiles.push({ fullPath, relPath, ext });
-    }
+    if (!CODE_EXTENSIONS.has(ext)) return;
+    // Skip unit test files so large test suites do not crowd out production architecture
+    if (/\.(test|spec)\.[a-z]+$/i.test(base) || /_test\.(go|py|rs)$/i.test(base)) return;
+
+    const modKey = deriveModuleKey(relPath);
+    const curCount = moduleCounts.get(modKey) ?? 0;
+    if (curCount >= MAX_FILES_PER_MODULE || rawFiles.length >= MAX_TOTAL_FILES) return;
+
+    moduleCounts.set(modKey, curCount + 1);
+    rawFiles.push({ fullPath, relPath, ext });
   });
 
   const fileSet = new Set(rawFiles.map((f) => f.relPath));
@@ -537,6 +555,34 @@ function buildCompactExcerpt(content: string, maxChars: number): string {
   const lines = content.split("\n");
   // Keep imports + top declarations/comments up to maxChars
   return lines.slice(0, 75).join("\n").slice(0, maxChars);
+}
+
+function walkFilesStratified(dir: string, visitor: (filePath: string) => void): void {
+  let topEntries: fs.Dirent[];
+  try {
+    topEntries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  // Prioritize core source roots (src/, packages/, crates/, etc.) before ancillary dirs (.github/, apps/)
+  const sortedTop = [...topEntries].sort((a, b) => {
+    const aPrio = HIGH_PRIORITY_ROOTS.has(a.name) ? 0 : a.name.startsWith(".") ? 2 : 1;
+    const bPrio = HIGH_PRIORITY_ROOTS.has(b.name) ? 0 : b.name.startsWith(".") ? 2 : 1;
+    if (aPrio !== bPrio) return aPrio - bPrio;
+    return a.name.localeCompare(b.name);
+  });
+
+  for (const entry of sortedTop) {
+    if (entry.name.startsWith(".") && entry.name !== ".github") continue;
+    if (IGNORED_DIRS.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkFiles(full, visitor);
+    } else if (entry.isFile()) {
+      visitor(full);
+    }
+  }
 }
 
 function walkFiles(dir: string, visitor: (filePath: string) => void): void {
