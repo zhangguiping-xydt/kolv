@@ -379,6 +379,15 @@ export function startKolvServer(options: ServerOptions = {}): Promise<{ url: str
       const message = err instanceof Error ? err.message : String(err);
       if (res.headersSent) {
         res.end();
+      } else if (status === 413) {
+        res.setHeader("Connection", "close");
+        res.writeHead(413, {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
+        });
+        res.end(JSON.stringify({ error: message }), () => {
+          req.destroy();
+        });
       } else {
         sendJson(res, status, { error: message });
       }
@@ -489,7 +498,7 @@ async function handleApi(
 
   // Overview + Graph + Pages + Proposals
   if (req.method === "GET" && pathname === "/api/state") {
-    vault.reindex();
+    vault.refreshIfStale();
     sendJson(res, 200, {
       vaultId: active.id,
       dir: active.dir,
@@ -516,6 +525,7 @@ async function handleApi(
   if (req.method === "GET" && pathname.startsWith("/api/pages/")) {
     const slug = decodePathSegment(pathname.slice("/api/pages/".length)).trim();
     if (!slug) throw new HttpError(400, "Missing page slug");
+    vault.refreshIfStale();
     const page = vault.getPage(slug);
     if (!page) {
       sendJson(res, 404, { error: `Page not found: ${slug}` });
@@ -541,6 +551,7 @@ async function handleApi(
   // Search
   if (req.method === "GET" && pathname === "/api/search") {
     const q = reqUrl.searchParams.get("q") ?? "";
+    vault.refreshIfStale();
     const hits = vault.search(q, 15);
     sendJson(res, 200, { query: q, hits });
     return;
@@ -807,7 +818,6 @@ function readJsonObject(req: http.IncomingMessage, maxBytes: number): Promise<Re
       if (totalBytes > maxBytes) {
         req.pause();
         finishReject(new HttpError(413, `Request body exceeds limit (${Math.round(maxBytes / (1024 * 1024))} MB)`));
-        req.destroy();
         return;
       }
       chunks.push(chunk);

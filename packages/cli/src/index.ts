@@ -251,41 +251,49 @@ async function main(): Promise<void> {
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     let running = false;
+    let shuttingDown = false;
     let pendingReason: string | null = null;
+    let activeCompilePromise: Promise<void> | null = null;
 
     const trigger = async (reason: string) => {
+      if (shuttingDown) return;
       if (running) {
         pendingReason = reason;
         return;
       }
       running = true;
-      try {
-        const res = await vault.compile([{ kind: "path", value: target }], {
-          force: false,
-          autoMergeClean: true,
-        });
-        if (res.autoMerged.length > 0 || res.heldForReview.length > 0) {
-          console.log(
-            `[${new Date().toLocaleTimeString()}] (${reason}) ✓ ${res.autoMerged.length} auto-merged · ⚠ ${res.heldForReview.length} contradiction(s) held for review`
-          );
+      const runPromise = (async () => {
+        try {
+          const res = await vault.compile([{ kind: "path", value: target }], {
+            force: false,
+            autoMergeClean: true,
+          });
+          if (res.autoMerged.length > 0 || res.heldForReview.length > 0) {
+            console.log(
+              `[${new Date().toLocaleTimeString()}] (${reason}) ✓ ${res.autoMerged.length} auto-merged · ⚠ ${res.heldForReview.length} contradiction(s) held for review`
+            );
+          }
+        } catch (err) {
+          console.error(`[kolv watch] compile error:`, err instanceof Error ? err.message : err);
+        } finally {
+          running = false;
+          activeCompilePromise = null;
+          if (!shuttingDown && pendingReason) {
+            const next = pendingReason;
+            pendingReason = null;
+            void trigger(next);
+          }
         }
-      } catch (err) {
-        console.error(`[kolv watch] compile error:`, err instanceof Error ? err.message : err);
-      } finally {
-        running = false;
-        if (pendingReason) {
-          const next = pendingReason;
-          pendingReason = null;
-          void trigger(next);
-        }
-      }
+      })();
+      activeCompilePromise = runPromise;
+      await runPromise;
     };
 
     await trigger("initial sync");
 
     const ignoredSegments = new Set([".git", ".wiki", ".kolv", "node_modules", "dist", "build", ".next", "target"]);
     const watcher = fs.watch(target, { recursive: true }, (_event, filename) => {
-      if (!filename) return;
+      if (shuttingDown || !filename) return;
       const fullChanged = path.resolve(target, filename.toString());
       // Always ignore changes inside the active vaultDir (prevents infinite loops with custom --vault paths)
       if (fullChanged === vaultDir || fullChanged.startsWith(vaultDir + path.sep)) {
@@ -306,18 +314,28 @@ async function main(): Promise<void> {
 
     await new Promise<void>((resolve) => {
       const shutdown = () => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        pendingReason = null;
         if (timer) clearTimeout(timer);
         try {
           watcher.close();
         } catch {
           // ignore
         }
-        try {
-          vault.close();
-        } catch {
-          // ignore
+        const finish = () => {
+          try {
+            vault.close();
+          } catch {
+            // ignore
+          }
+          resolve();
+        };
+        if (activeCompilePromise) {
+          void activeCompilePromise.finally(finish);
+        } else {
+          finish();
         }
-        resolve();
       };
       process.once("SIGINT", shutdown);
       process.once("SIGTERM", shutdown);
@@ -395,7 +413,9 @@ async function main(): Promise<void> {
   }
 
   if (command === "mcp") {
-    const vaultDir = path.resolve(parsed.values.get("--vault") ?? parsed.positionals[0] ?? process.cwd());
+    const vaultDir = path.resolve(
+      parsed.values.get("--vault") ?? parsed.positionals[0] ?? process.env.KOLV_VAULT ?? process.cwd()
+    );
     await startKolvMcpStdio(vaultDir);
     return;
   }
@@ -417,6 +437,9 @@ async function main(): Promise<void> {
 
     const shutdown = () => {
       server.close(() => process.exit(0));
+      if (typeof server.closeAllConnections === "function") {
+        server.closeAllConnections();
+      }
       setTimeout(() => process.exit(0), 2000).unref();
     };
     process.once("SIGINT", shutdown);

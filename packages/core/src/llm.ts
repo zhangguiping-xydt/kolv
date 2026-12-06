@@ -1299,7 +1299,7 @@ function extractContentTerms(text: string): Set<string> {
   return out;
 }
 
-function detectLocalContradictions(source: IngestedSource, relatedPages: WikiPage[]): Contradiction[] {
+export function detectLocalContradictions(source: IngestedSource, relatedPages: WikiPage[]): Contradiction[] {
   const results: Contradiction[] = [];
   const newLines = stripFencedCodeForScan(source.text)
     .split(/\r?\n/)

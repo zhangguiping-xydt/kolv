@@ -29,7 +29,20 @@ import {
 } from "./markdown.js";
 import { computeLineDiff } from "./diff.js";
 import { ingestInput } from "./ingestors.js";
-import { answerQuestionFromPages, compileSourceToCandidates, type LLMRuntimeOptions } from "./llm.js";
+import {
+  answerQuestionFromPages,
+  compileSourceToCandidates,
+  detectLocalContradictions,
+  type LLMRuntimeOptions,
+} from "./llm.js";
+
+function writeFileAtomic(filePath: string, content: string): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`);
+  fs.writeFileSync(tmpPath, content, "utf8");
+  fs.renameSync(tmpPath, filePath);
+}
 
 export class KolvVault {
   readonly rootDir: string;
@@ -43,6 +56,7 @@ export class KolvVault {
   private db: KolvIndexDB | null = null;
   private pageCache = new Map<string, WikiPage>();
   private indexed = false;
+  private wikiFingerprint: string | null = null;
 
   constructor(rootDir: string) {
     this.rootDir = path.resolve(rootDir);
@@ -100,8 +114,7 @@ export class KolvVault {
 
   updateConfig(patch: Partial<KolvConfig>): KolvConfig {
     const next = { ...this.getConfig(), ...patch };
-    fs.mkdirSync(this.metaDir, { recursive: true });
-    fs.writeFileSync(this.configPath, JSON.stringify(next, null, 2) + "\n", "utf8");
+    writeFileAtomic(this.configPath, JSON.stringify(next, null, 2) + "\n");
     return next;
   }
 
@@ -185,8 +198,44 @@ export class KolvVault {
     for (const page of parsedPages) {
       this.pageCache.set(page.slug, page);
     }
+    this.wikiFingerprint = this.computeWikiFingerprint();
     this.indexed = true;
     return parsedPages;
+  }
+
+  /**
+   * Lightweight staleness check: compares sorted wiki/ file paths + mtimeMs + size
+   * without reading file contents or acquiring a SQLite write lock when unchanged.
+   * Returns true if a reindex was performed.
+   */
+  refreshIfStale(): boolean {
+    if (!this.indexed) {
+      this.reindex();
+      return true;
+    }
+    const nextFp = this.computeWikiFingerprint();
+    if (nextFp !== this.wikiFingerprint) {
+      this.reindex();
+      return true;
+    }
+    return false;
+  }
+
+  private computeWikiFingerprint(): string {
+    if (!fs.existsSync(this.wikiDir)) return "";
+    const files: string[] = [];
+    this.collectMarkdownFiles(this.wikiDir, files);
+    files.sort((a, b) => a.localeCompare(b));
+    const parts: string[] = [];
+    for (const f of files) {
+      try {
+        const st = fs.statSync(f);
+        parts.push(`${path.relative(this.wikiDir, f)}:${st.size}:${Math.trunc(st.mtimeMs)}`);
+      } catch {
+        // file removed concurrently
+      }
+    }
+    return parts.join("|");
   }
 
   private ensureIndexed(): void {
@@ -206,7 +255,7 @@ export class KolvVault {
   }
 
   savePage(slug: string, rawMarkdown: string, commitMessage?: string): WikiPage {
-    this.ensureIndexed();
+    this.refreshIfStale();
     const cleanSlug = slugify(slug);
     const existing = this.pageCache.get(cleanSlug);
     const resolvedWikiDir = path.resolve(this.wikiDir);
@@ -253,7 +302,7 @@ export class KolvVault {
       const arr = pendingBySlug.get(prop.targetSlug) ?? [];
       arr.push(prop);
       pendingBySlug.set(prop.targetSlug, arr);
-      contradictionCount += prop.contradictions.length;
+      contradictionCount += Array.isArray(prop.contradictions) ? prop.contradictions.length : 0;
     }
 
     const validSlugs = new Set(pages.map((p) => p.slug));
@@ -473,6 +522,7 @@ export class KolvVault {
     citations?: Citation[];
     sources?: string[];
   }): ReviewProposal {
+    this.refreshIfStale();
     fs.mkdirSync(this.proposalsDir, { recursive: true });
     const slug = slugify(params.targetSlug);
     // Deduplicate using real directory entries (never untrusted JSON .id)
@@ -513,10 +563,9 @@ export class KolvVault {
       sources: params.sources ?? [],
     };
 
-    fs.writeFileSync(
+    writeFileAtomic(
       this.resolveProposalPath(proposal.id),
-      JSON.stringify(proposal, null, 2) + "\n",
-      "utf8"
+      JSON.stringify(proposal, null, 2) + "\n"
     );
     return proposal;
   }
@@ -532,31 +581,68 @@ export class KolvVault {
     agentName?: string;
     sourceRef?: string;
   }): ReviewProposal {
-    const slug = slugify(params.slug || params.title);
+    this.refreshIfStale();
+    const rawSlug = params.slug?.trim() || params.title?.trim() || "";
+    if (!rawSlug) {
+      throw new Error("Proposal requires a non-empty slug or title");
+    }
+    const cleanBody = parseFrontmatter(params.body ?? "").body.trim();
+    if (!cleanBody) {
+      throw new Error("Proposal body cannot be empty");
+    }
+    if (cleanBody.length > 200_000) {
+      throw new Error("Proposal body exceeds maximum length (200,000 characters)");
+    }
+
+    const slug = slugify(rawSlug);
     const existing = this.getPage(slug);
     const now = new Date().toISOString();
-    const resolvedTitle = params.title || existing?.title || slug;
-    const cleanBody = parseFrontmatter(params.body).body;
+    const resolvedTitle = params.title?.trim() || existing?.title || slug;
+    const resolvedCategory = params.category?.trim() || existing?.category || "Agent Learnings";
+    const resolvedAgent = params.agentName?.trim() || "MCP Coding Agent";
+    const resolvedSource = params.sourceRef?.trim() || resolvedAgent;
+    const resolvedReason = params.reason?.trim() || `Proposed update by ${resolvedAgent}`;
+    const incomingTags = (params.tags ?? ["mcp", "agent"])
+      .map((t) => (typeof t === "string" ? t.trim() : ""))
+      .filter(Boolean);
+    const mergedTags = Array.from(new Set([...(existing?.tags ?? []), ...incomingTags])).slice(0, 32);
+    const mergedSources = Array.from(new Set([...(existing?.sources ?? []), resolvedSource]));
+
     const newContent = serializeMarkdown(
       {
         slug,
         title: resolvedTitle,
-        category: params.category || existing?.category || "Agent Learnings",
-        tags: Array.from(new Set([...(existing?.tags ?? []), ...(params.tags ?? ["mcp", "agent"])])),
-        summary: params.summary || params.reason,
+        category: resolvedCategory,
+        tags: mergedTags,
+        summary: params.summary?.trim() || resolvedReason,
         updatedAt: now,
-        sources: Array.from(new Set([...(existing?.sources ?? []), params.sourceRef || params.agentName || "mcp-agent"])),
+        sources: mergedSources,
       },
       cleanBody
     );
 
+    const contradictions = existing
+      ? detectLocalContradictions(
+          {
+            id: `agent-${slug}`,
+            kind: "note",
+            name: resolvedTitle,
+            origin: resolvedSource,
+            contentHash: "",
+            text: cleanBody,
+          },
+          [existing]
+        )
+      : [];
+
     return this.stageProposal({
       targetSlug: slug,
       title: resolvedTitle,
-      reason: params.reason,
-      proposedBy: params.agentName || "MCP Coding Agent",
+      reason: resolvedReason,
+      proposedBy: resolvedAgent,
       newContent,
-      sources: [params.sourceRef || params.agentName || "mcp-agent"],
+      contradictions,
+      sources: [resolvedSource],
     });
   }
 
@@ -566,13 +652,34 @@ export class KolvVault {
     const items: ReviewProposal[] = [];
     for (const file of files) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(path.join(this.proposalsDir, file), "utf8")) as ReviewProposal;
-        if (!status || parsed.status === status) items.push(parsed);
+        const raw = JSON.parse(fs.readFileSync(path.join(this.proposalsDir, file), "utf8")) as unknown;
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const parsed = raw as Partial<ReviewProposal>;
+        if (
+          typeof parsed.id !== "string" ||
+          typeof parsed.targetSlug !== "string" ||
+          typeof parsed.status !== "string" ||
+          typeof parsed.createdAt !== "string"
+        ) {
+          continue;
+        }
+        const normalized: ReviewProposal = {
+          ...(parsed as ReviewProposal),
+          contradictions: Array.isArray(parsed.contradictions) ? parsed.contradictions : [],
+          citations: Array.isArray(parsed.citations) ? parsed.citations : [],
+          sources: Array.isArray(parsed.sources) ? parsed.sources : [],
+          diffLines: Array.isArray(parsed.diffLines) ? parsed.diffLines : [],
+          stats:
+            parsed.stats && typeof parsed.stats === "object"
+              ? parsed.stats
+              : { additions: 0, deletions: 0 },
+        };
+        if (!status || normalized.status === status) items.push(normalized);
       } catch {
         // skip corrupted proposal
       }
     }
-    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return items.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")));
   }
 
   getProposal(id: string): ReviewProposal | null {
@@ -591,6 +698,7 @@ export class KolvVault {
     editedContent?: string,
     options?: { force?: boolean }
   ): { proposal: ReviewProposal; page: WikiPage } {
+    this.refreshIfStale();
     const file = this.resolveProposalPath(id);
     if (!fs.existsSync(file)) throw new Error(`Proposal not found: ${id}`);
     const proposal = JSON.parse(fs.readFileSync(file, "utf8")) as ReviewProposal;
@@ -626,7 +734,7 @@ export class KolvVault {
 
     proposal.status = "accepted";
     proposal.newContent = finalContent;
-    fs.writeFileSync(file, JSON.stringify(proposal, null, 2) + "\n", "utf8");
+    writeFileAtomic(file, JSON.stringify(proposal, null, 2) + "\n");
     return { proposal, page };
   }
 
@@ -638,7 +746,7 @@ export class KolvVault {
       throw new Error(`Proposal ${id} is already ${proposal.status}`);
     }
     proposal.status = "rejected";
-    fs.writeFileSync(file, JSON.stringify(proposal, null, 2) + "\n", "utf8");
+    writeFileAtomic(file, JSON.stringify(proposal, null, 2) + "\n");
     return proposal;
   }
 
