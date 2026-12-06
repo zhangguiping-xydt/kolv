@@ -19,6 +19,8 @@ function rawHttpRequest(options: {
   body?: string;
 }): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let gotResponse = false;
     const req = http.request(
       {
         hostname: "127.0.0.1",
@@ -28,9 +30,12 @@ function rawHttpRequest(options: {
         headers: options.headers,
       },
       (res) => {
+        gotResponse = true;
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
         res.on("end", () => {
+          if (settled) return;
+          settled = true;
           resolve({
             status: res.statusCode ?? 0,
             headers: res.headers,
@@ -39,7 +44,14 @@ function rawHttpRequest(options: {
         });
       }
     );
-    req.on("error", reject);
+    req.on("error", (err: NodeJS.ErrnoException) => {
+      // Server may reply early with 413 + Connection: close while client is still flushing the oversized body
+      if (settled || (gotResponse && (err.code === "EPIPE" || err.code === "ECONNRESET"))) {
+        return;
+      }
+      settled = true;
+      reject(err);
+    });
     if (options.body) req.write(options.body);
     req.end();
   });

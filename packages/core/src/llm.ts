@@ -775,11 +775,15 @@ async function compileCodebaseDeep(
 
   const metricsLine = `<!-- kolv-metrics: files=${analysis.totalFiles} modules=${analysis.modules.length} -->`;
   const archStatsLine = `Repository snapshot: **${analysis.totalFiles} source files** (**${analysis.totalLines.toLocaleString()} LOC**) across **${analysis.modules.length} modules** and **${analysis.moduleEdges.length} static cross-module edges**. [^1]`;
+  const overviewSection = analysis.overviewExcerpt
+    ? ["## Overview (项目简介)", "", analysis.overviewExcerpt, ""]
+    : [];
 
   const archBody = [
     `# ${analysis.repoName} — Living Architecture`,
     "",
     metricsLine,
+    ...overviewSection,
     ...(llmArchCommentary ? [llmArchCommentary, "", archStatsLine] : [archStatsLine]),
     "",
     "## System Dependency Topology",
@@ -812,12 +816,17 @@ async function compileCodebaseDeep(
     ...archCitations.map((c) => `- [^${c.id}] ${sanitizePipe(c.source)} | ${sanitizePipe(c.location)} | "${sanitizePipe(c.excerpt).replace(/"/g, "'")}"`),
   ].join("\n");
 
+  const firstOverviewSentence = analysis.overviewExcerpt
+    ? analysis.overviewExcerpt.split(/\r?\n/)[0].slice(0, 220)
+    : "";
   const archMeta = {
     slug: archSlug,
     title: `${analysis.repoName} Architecture`,
     category: "Architecture",
     tags: ["codebase", "architecture", "mermaid", slugify(analysis.repoName)],
-    summary: `DeepWiki architecture map for ${analysis.repoName} (${analysis.totalFiles} files, ${analysis.modules.length} modules, PageRank-ranked).`,
+    summary: firstOverviewSentence
+      ? `${firstOverviewSentence} (${analysis.totalFiles} files, ${analysis.modules.length} modules).`
+      : `DeepWiki architecture map for ${analysis.repoName} (${analysis.totalFiles} files, ${analysis.modules.length} modules, PageRank-ranked).`,
     updatedAt: now,
     sources: Array.from(new Set([...(existingArch?.sources ?? []), analysis.rootPath])),
   };
@@ -1358,6 +1367,10 @@ const QA_INTENT_EXPANSIONS: Array<{ pattern: RegExp; extra: string[] }> = [
     extra: ["architecture", "module", "dependency", "core", "layer"],
   },
   {
+    pattern: /(是什么|干什么|做什么|介绍|简介|用途|概述|what is|about|overview|summary|explain)/i,
+    extra: ["overview", "项目简介", "open-source", "assistant", "platform", "compiler", "framework", "architecture"],
+  },
+  {
     pattern: /(配置|环境|密钥|config|env|setting|key|token)/i,
     extra: ["config", "env", "api", "port", "setting"],
   },
@@ -1512,6 +1525,7 @@ export async function answerQuestionFromPages(
   }
 
   const wantsCommands = /(启动|运行|安装|部署|开启|怎么用|命令|start|startup|install|quickstart|onboard|launch|run|cli)/i.test(question);
+  const wantsOverview = /(是什么|干什么|做什么|介绍|简介|用途|概述|what is|about|overview)/i.test(question);
   const highlights: string[] = [];
   for (let pIdx = 0; pIdx < Math.min(pages.length, 4); pIdx++) {
     const page = pages[pIdx];
@@ -1563,18 +1577,25 @@ export async function answerQuestionFromPages(
       let score = textHits + Math.min(3, headHits);
       if (wantsCommands && c.isCommand) score += c.isShell ? 4.5 : 3;
       if (wantsCommands && /(quick\s*start|install|startup|安装|启动)/i.test(c.heading)) score += 2.5;
+      if (wantsOverview && /(overview|项目简介|about|intro)/i.test(c.heading)) score += 6;
       return { ...c, score };
     });
 
     scored.sort((a, b) => b.score - a.score || a.order - b.order);
 
-    const maxSnippets = pIdx === 0 && wantsCommands ? 4 : pIdx === 0 ? 2 : 1;
+    const hasHighValueCommands = wantsCommands && scored.some((s) => s.isCommand && s.score >= 5);
+    const maxSnippets =
+      wantsCommands && (pIdx === 0 || hasHighValueCommands)
+        ? 4
+        : pIdx === 0
+          ? 2
+          : 1;
     const picked: typeof scored = [];
     const seenText = new Set<string>();
     for (const item of scored) {
       if (picked.length >= maxSnippets) break;
       if (picked.length > 0 && item.score <= 0) break;
-      const clean = item.text.replace(/^[-*]\s*/, "");
+      const clean = item.text.replace(/^[-*]\s+/, "");
       if (seenText.has(clean)) continue;
       seenText.add(clean);
       picked.push(item);
@@ -1583,12 +1604,12 @@ export async function answerQuestionFromPages(
     if (picked.length === 0) {
       highlights.push(`- **[[${page.slug}|${page.title}]]**: ${page.summary}`);
     } else if (picked.length === 1) {
-      highlights.push(`- **[[${page.slug}|${page.title}]]**: ${picked[0].text.replace(/^[-*]\s*/, "")}`);
+      highlights.push(`- **[[${page.slug}|${page.title}]]**: ${picked[0].text.replace(/^[-*]\s+/, "")}`);
     } else {
       highlights.push(`- **[[${page.slug}|${page.title}]]**:`);
       for (const item of picked) {
         const prefix = item.heading ? `*(${item.heading})* ` : "";
-        highlights.push(`  - ${prefix}${item.text.replace(/^[-*]\s*/, "")}`);
+        highlights.push(`  - ${prefix}${item.text.replace(/^[-*]\s+/, "")}`);
       }
     }
   }

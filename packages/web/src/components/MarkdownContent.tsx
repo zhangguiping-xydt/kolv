@@ -211,18 +211,24 @@ export function MarkdownContent({
       continue;
     }
 
-    // Unordered bullet lists
+    // Unordered bullet lists (preserve nested indentation for sub-bullets)
     if (/^\s*[-*]\s+/.test(line)) {
-      const items: string[] = [];
+      const items: Array<{ text: string; nested: boolean }> = [];
       while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*]\s+/, ""));
+        const m = lines[i].match(/^(\s*)[-*]\s+(.*)$/);
+        if (m) {
+          items.push({ text: m[2], nested: m[1].length >= 2 });
+        }
         i++;
       }
       blocks.push(
         <ul key={`ul-${i}`} className={`my-2.5 space-y-2 pl-4 list-disc leading-relaxed text-zinc-300 ${compact ? "text-xs" : "text-sm"}`}>
           {items.map((item, idx) => (
-            <li key={idx} className="marker:text-indigo-400">
-              {renderInline(item, onNavigate, onSelectCitation)}
+            <li
+              key={idx}
+              className={item.nested ? "ml-5 list-[circle] text-zinc-300/90 marker:text-zinc-500" : "marker:text-indigo-400"}
+            >
+              {renderInline(item.text, onNavigate, onSelectCitation)}
             </li>
           ))}
         </ul>

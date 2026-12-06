@@ -121,6 +121,7 @@ export interface DeepCodebaseAnalysis {
   readingPath: Array<{ relPath: string; moduleKey: string; pageRank: number; reason: string }>;
   recentCommits: string[];
   readmeExcerpt: string;
+  overviewExcerpt: string;
   runScripts: Array<{ name: string; command: string }>;
   binCommands: string[];
   quickStartExcerpt: string;
@@ -129,15 +130,51 @@ export interface DeepCodebaseAnalysis {
   renderedSnapshot: string;
 }
 
+const PROJECT_ROOT_MARKERS = ["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "README.md", "readme.md", ".git"];
+
+/**
+ * If the user points at a workspace wrapper directory (e.g. `daily-fix-workspace/` containing
+ * `repository/` + `evidence/`), automatically descend into the sole nested project root so we
+ * analyze the actual codebase instead of treating `repository` as a single flat module.
+ */
+function resolveEffectiveRepoRoot(inputDir: string): string {
+  const hasRootMarker = PROJECT_ROOT_MARKERS.some((m) => fs.existsSync(path.join(inputDir, m)));
+  if (hasRootMarker) return inputDir;
+
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(inputDir, { withFileTypes: true });
+  } catch {
+    return inputDir;
+  }
+
+  const projectChildren: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    if (entry.name.startsWith(".") || IGNORED_DIRS.has(entry.name) || entry.name === "worktrees") continue;
+    const childDir = path.join(inputDir, entry.name);
+    const hasGit = fs.existsSync(path.join(childDir, ".git"));
+    const hasManifestOrReadme = ["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "README.md", "readme.md"].some(
+      (m) => fs.existsSync(path.join(childDir, m))
+    );
+    if (hasGit && hasManifestOrReadme) {
+      projectChildren.push(childDir);
+    }
+  }
+
+  return projectChildren.length === 1 ? projectChildren[0] : inputDir;
+}
+
 /**
  * Deep static codebase analyzer: builds file & module import graphs, runs PageRank to rank
  * architectural hubs, extracts key source excerpts, and synthesizes valid Mermaid diagrams.
  */
 export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): DeepCodebaseAnalysis {
-  const resolved = path.resolve(repoDir);
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-    throw new Error(`Codebase directory not found: ${resolved}`);
+  const initialDir = path.resolve(repoDir);
+  if (!fs.existsSync(initialDir) || !fs.statSync(initialDir).isDirectory()) {
+    throw new Error(`Codebase directory not found: ${initialDir}`);
   }
+  const resolved = resolveEffectiveRepoRoot(initialDir);
 
   const repoName = explicitTitle?.trim() || path.basename(resolved);
   const languages: Record<string, number> = {};
@@ -343,6 +380,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
   }
 
   let readmeExcerpt = "";
+  let overviewExcerpt = "";
   let quickStartExcerpt = "";
   for (const candidate of ["README.md", "readme.md", "README.MD"]) {
     const p = path.join(resolved, candidate);
@@ -350,6 +388,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
       if (fs.existsSync(p) && fs.statSync(p).isFile()) {
         const fullReadme = readFileHeadUtf8(p, MAX_READ_FILE_BYTES);
         readmeExcerpt = fullReadme.slice(0, 6000);
+        overviewExcerpt = extractOverviewFromReadme(fullReadme);
         quickStartExcerpt = extractQuickStartFromReadme(fullReadme);
         break;
       }
@@ -364,9 +403,13 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
   if (fs.existsSync(rootPkgPath)) {
     try {
       const pkg = JSON.parse(readFileHeadUtf8(rootPkgPath, 128 * 1024)) as {
+        description?: string;
         scripts?: Record<string, string>;
         bin?: string | Record<string, string>;
       };
+      if (!overviewExcerpt && typeof pkg.description === "string" && pkg.description.trim()) {
+        overviewExcerpt = pkg.description.trim();
+      }
       if (pkg.scripts) {
         const priorityScripts = ["dev", "start", "serve", "gateway", "cli", "build", "test", "setup", "onboard"];
         const entries = Object.entries(pkg.scripts).sort(([a], [b]) => {
@@ -424,6 +467,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
     readingPath,
     recentCommits,
     readmeExcerpt,
+    overviewExcerpt,
     runScripts,
     binCommands,
     quickStartExcerpt,
@@ -653,7 +697,7 @@ function computePageRank(files: AnalyzedFile[]): void {
   files.forEach((f, i) => {
     const symbolBoost = Math.min(0.35, f.exports.length * 0.03);
     const routeBoost = Math.min(0.3, f.routes.length * 0.05);
-    f.pageRank = ((pr[i] / maxPr) * 1.0 + symbolBoost + routeBoost) * 10;
+    f.pageRank = Number((((pr[i] / maxPr) * 1.0 + symbolBoost + routeBoost) * 10).toFixed(3));
   });
 }
 
@@ -826,6 +870,73 @@ function extractQuickStartFromReadme(readme: string): string {
     .slice(0, 2)
     .map((m) => "```bash\n" + m[1].trim() + "\n```");
   return codeBlocks.join("\n\n").slice(0, 1800);
+}
+
+/**
+ * Extracts a clean, human-readable project overview from README.md (stripping HTML banners,
+ * badge bars, and nav link rows) so "What is <project>?" queries get grounded answers.
+ */
+function extractOverviewFromReadme(readme: string): string {
+  // Strip HTML comments and centered badge/banner blocks before parsing prose
+  const stripped = readme
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(?:p|div|picture|figure)\b[^>]*>[\s\S]*?<\/(?:p|div|picture|figure)>/gi, "")
+    .replace(/<(?:img|br|hr|source)\b[^>]*\/?>/gi, "");
+
+  const lines = stripped.split(/\r?\n/);
+  const introParagraphs: string[] = [];
+  let tagline = "";
+  let inFence = false;
+  let currentPara: string[] = [];
+
+  const flushPara = () => {
+    const joined = currentPara.join(" ").replace(/\s+/g, " ").trim();
+    currentPara = [];
+    if (!joined || joined.length < 24) return;
+    // Skip badge-only or link-bar lines like "[Website](...) · [Docs](...)"
+    if (/^(\[!?\[[^\]]*\]\([^)]*\)\]\([^)]*\)\s*)+$/.test(joined)) return;
+    if (/^(?:\[[^\]]+\]\([^)]+\)\s*[·|•\-]\s*){2,}/.test(joined)) return;
+    introParagraphs.push(joined);
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (/^(`{3,}|~{3,})/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    if (/^#\s+/.test(trimmed) && !tagline) {
+      tagline = trimmed.replace(/^#\s+/, "").trim();
+      continue;
+    }
+    if (/^##\s+/.test(trimmed)) {
+      flushPara();
+      if (introParagraphs.length > 0) break;
+      // If no intro before the first H2, check if this H2 is itself an Overview/About/Intro section
+      if (!/^##\s+.*(overview|about|intro|what is|why |features|简介|概述|是什么|特性)/i.test(trimmed)) {
+        break;
+      }
+      continue;
+    }
+    if (!trimmed) {
+      flushPara();
+      if (introParagraphs.length >= 2) break;
+      continue;
+    }
+    if (trimmed.startsWith("<") && trimmed.endsWith(">")) continue;
+    currentPara.push(trimmed);
+  }
+  flushPara();
+
+  if (introParagraphs.length === 0) {
+    return tagline.slice(0, 300);
+  }
+  const combined = introParagraphs.slice(0, 2).join("\n\n").trim();
+  if (combined.length <= 1500) return combined;
+  const cut = combined.slice(0, 1500);
+  const lastStop = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("。"), cut.lastIndexOf("\n"));
+  return (lastStop > 400 ? cut.slice(0, lastStop + 1) : cut).trim();
 }
 
 function buildCompactExcerpt(content: string, maxChars: number): string {
