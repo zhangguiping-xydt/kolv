@@ -7,6 +7,7 @@ import {
   analyzeGitDiffDrift,
   detectLocalEnvironmentProviders,
   estimateCodebaseCompileCost,
+  resolveEffectiveRepoRoot,
   type CompileInput,
   type KolvConfig,
   type VaultSchema,
@@ -413,12 +414,13 @@ async function main(): Promise<void> {
         ? envStatus.recommended.model
         : undefined;
 
+    const effectiveDir = resolveEffectiveRepoRoot(projectDir);
     const isCodebase =
-      fs.existsSync(path.join(projectDir, ".git")) ||
-      fs.existsSync(path.join(projectDir, "package.json")) ||
-      fs.existsSync(path.join(projectDir, "Cargo.toml")) ||
-      fs.existsSync(path.join(projectDir, "go.mod")) ||
-      fs.existsSync(path.join(projectDir, "pyproject.toml"));
+      fs.existsSync(path.join(effectiveDir, ".git")) ||
+      fs.existsSync(path.join(effectiveDir, "package.json")) ||
+      fs.existsSync(path.join(effectiveDir, "Cargo.toml")) ||
+      fs.existsSync(path.join(effectiveDir, "go.mod")) ||
+      fs.existsSync(path.join(effectiveDir, "pyproject.toml"));
 
     console.log(`\n⚡ Kolv Attach — "${path.basename(projectDir)}"`);
     console.log(

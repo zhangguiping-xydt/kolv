@@ -5,7 +5,7 @@ import net from "node:net";
 import path from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import type { CompileInput, IngestedSource } from "./types.js";
-import { analyzeCodebaseDeep, type DeepCodebaseAnalysis } from "./codebase-analyzer.js";
+import { analyzeCodebaseDeep, resolveEffectiveRepoRoot, type DeepCodebaseAnalysis } from "./codebase-analyzer.js";
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -242,9 +242,10 @@ export async function ingestInput(input: CompileInput): Promise<IngestedSource[]
     return [await ingestFile(resolved)];
   }
 
+  const effectiveDir = resolveEffectiveRepoRoot(resolved);
   const codebaseMarkers = [".git", "package.json", "Cargo.toml", "go.mod", "pyproject.toml", "pom.xml"];
-  if (codebaseMarkers.some((m) => fs.existsSync(path.join(resolved, m)))) {
-    return [ingestCodebase(resolved, input.title)];
+  if (codebaseMarkers.some((m) => fs.existsSync(path.join(effectiveDir, m)))) {
+    return [ingestCodebase(effectiveDir, input.title)];
   }
 
   const filePaths: string[] = [];

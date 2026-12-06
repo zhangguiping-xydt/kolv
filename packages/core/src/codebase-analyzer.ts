@@ -138,7 +138,7 @@ const PROJECT_ROOT_MARKERS = ["package.json", "Cargo.toml", "go.mod", "pyproject
  * `repository/` + `evidence/`), automatically descend into the sole nested project root so we
  * analyze the actual codebase instead of treating `repository` as a single flat module.
  */
-function resolveEffectiveRepoRoot(inputDir: string): string {
+export function resolveEffectiveRepoRoot(inputDir: string): string {
   const hasRootMarker = PROJECT_ROOT_MARKERS.some((m) => fs.existsSync(path.join(inputDir, m)));
   if (hasRootMarker) return inputDir;
 
