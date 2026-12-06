@@ -172,10 +172,10 @@ export interface ResolvedEmbeddingConfig {
   baseUrl?: string;
 }
 
-const OFFICIAL_EMBEDDING_HOSTS: Record<string, string[]> = {
-  openai: ["api.openai.com"],
-  gemini: ["generativelanguage.googleapis.com"],
-  ollama: ["127.0.0.1", "localhost", "[::1]"],
+const OFFICIAL_EMBEDDING_ORIGINS: Record<string, string[]> = {
+  openai: ["https://api.openai.com"],
+  gemini: ["https://generativelanguage.googleapis.com"],
+  ollama: ["http://127.0.0.1:11434", "http://localhost:11434", "http://[::1]:11434"],
 };
 
 function parseOptionalHttpUrl(raw?: string): URL | null {
@@ -205,14 +205,14 @@ export function resolveEmbeddingConfig(
 
   const runtimeUrl = parseOptionalHttpUrl(runtime?.baseUrl);
   const configUrl = sameAsLlmProvider ? parseOptionalHttpUrl(config?.baseUrl) : null;
-  const officialHosts = OFFICIAL_EMBEDDING_HOSTS[provider] ?? [];
+  const officialOrigins = OFFICIAL_EMBEDDING_ORIGINS[provider] ?? [];
 
-  // Security: never attach server env API keys when a runtime baseUrl redirects to an unknown origin
+  // Security: never attach server env API keys when a runtime baseUrl redirects to an unknown or cleartext-downgraded origin
   const runtimeOverridesToUnknownOrigin = Boolean(
     runtime?.baseUrl?.trim() &&
       (!runtimeUrl ||
         (runtimeUrl.origin !== configUrl?.origin &&
-          !officialHosts.includes(runtimeUrl.hostname.toLowerCase())))
+          !officialOrigins.includes(runtimeUrl.origin.toLowerCase())))
   );
 
   const envFallback =

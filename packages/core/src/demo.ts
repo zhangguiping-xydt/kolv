@@ -412,11 +412,11 @@ Most open-source AI knowledge bases require Docker Compose, Neo4j, or Python C-e
 
 ## Decision
 
-Use Node 22.5+ built-in \`node:sqlite\` with \`FTS5\` for [[core-compiler-engine]] indexing. Zero native compilation, zero containers, sub-50ms startup. [^1]
+Use Node 22.13+ built-in \`node:sqlite\` with \`FTS5\` for [[core-compiler-engine]] indexing. Zero native compilation, zero containers, sub-50ms startup. [^1]
 
 ## Consequences
 
-- Requires Node \`>=22.5.0\`.
+- Requires Node \`>=22.13.0\`.
 - Vector search uses lightweight local extensions or hybrid BM25 + graph traversal.
 
 ## Sources & Citations
@@ -484,11 +484,11 @@ Most open-source AI knowledge bases require Docker Compose, Neo4j, or Python C-e
 
 ## Decision
 
-Use Node 22.5+ built-in \`node:sqlite\` with \`FTS5\` and **mandatory \`PRAGMA journal_mode = WAL\`** for [[core-compiler-engine]] indexing so [[mcp-server-module]] and [[cli-and-local-server]] can read concurrently without \`SQLITE_BUSY\` locks. [^2]
+Use Node 22.13+ built-in \`node:sqlite\` with \`FTS5\` and **mandatory \`PRAGMA journal_mode = WAL\`** for [[core-compiler-engine]] indexing so [[mcp-server-module]] and [[cli-and-local-server]] can read concurrently without \`SQLITE_BUSY\` locks. [^2]
 
 ## Consequences
 
-- Requires Node \`>=22.5.0\`.
+- Requires Node \`>=22.13.0\`.
 - Always enable WAL mode and keep writes serialized through \`KolvVault\`. [^2]
 
 ## Sources & Citations

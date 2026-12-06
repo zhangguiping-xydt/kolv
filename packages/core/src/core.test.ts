@@ -487,6 +487,12 @@ test("Round 10 release-readiness regressions: embedding key exfiltration guard &
     );
     assert.equal(officialResolved.apiKey, "sk-server-secret-test-key");
 
+    const cleartextDowngrade = resolveEmbeddingConfig(
+      { provider: "openai", model: "gpt-4o-mini" },
+      { provider: "openai", baseUrl: "http://api.openai.com/v1" }
+    );
+    assert.equal(cleartextDowngrade.apiKey, undefined, "Cleartext http:// downgrade must NOT inherit server env API key");
+
     const badProto = resolveEmbeddingConfig(
       { provider: "openai", model: "gpt-4o-mini" },
       { provider: "openai", baseUrl: "file:///etc/passwd" }

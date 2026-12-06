@@ -147,7 +147,7 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
         inputs: [
           {
             kind: "text",
-            name: "Alpha Architecture",
+            title: "Alpha Architecture",
             value: "# Alpha Architecture\n\nAlpha runs on SQLite WAL mode with zero external services.",
           },
         ],
@@ -166,6 +166,7 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
     };
     assert.ok(stateData.proposals.length >= 1, "SSE compile with autoMergeClean:false must stage a proposal");
     const prop = stateData.proposals[0];
+    assert.equal(prop.targetSlug, "alpha-architecture");
 
     // Simulate concurrent manual creation of target page to trigger 409 stale proposal protection
     const saveRes = await fetch(`${url}/api/pages/${encodeURIComponent(prop.targetSlug)}?vault=workspace`, {

@@ -61,12 +61,16 @@ function ensureMermaidInit() {
 }
 
 function stripUnsafeCssUrls(css: string): string {
-  // Strip CSS comments first so `url(/*x*/https://...)` cannot bypass protocol filtering
+  // Strip CSS comments first, then allowlist ONLY internal SVG fragment refs `url(#...)`
+  // so hex escapes (`\68ttps://`), HTML entities, `data:`, `//`, or `http(s):` can never trigger fetches.
   const noComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   return noComments
     .replace(/@import\b[^;]*;?/gi, "")
     .replace(/image-set\s*\([^)]*\)/gi, "none")
-    .replace(/url\(\s*['"]?\s*(?:https?:|\/\/|data:)[^)]*\)/gi, "none");
+    .replace(/url\s*\(\s*([^)]*)\)/gi, (_full, rawArg: string) => {
+      const inner = rawArg.trim().replace(/^['"]|['"]$/g, "").trim();
+      return /^#[A-Za-z0-9_.:-]+$/.test(inner) ? `url(${inner})` : "none";
+    });
 }
 
 /**
