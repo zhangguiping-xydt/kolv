@@ -1,9 +1,6 @@
 name: Release Desktop Installers (Tauri v2)
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -47,6 +44,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
+          pnpm --dir apps/desktop install
 
       - name: Build Tauri v2 Desktop App
         uses: tauri-apps/tauri-action@v0

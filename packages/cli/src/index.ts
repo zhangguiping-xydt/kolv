@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { KolvVault, type CompileInput, type VaultSchema } from "@kolv/core";
+import { KolvVault, type CompileInput, type KolvConfig, type VaultSchema } from "@kolv/core";
 import { startKolvMcpStdio } from "@kolv/mcp";
 import { startKolvServer } from "./server.js";
 
 const VALID_SCHEMAS = new Set<VaultSchema>(["personal", "codebase", "team-sop"]);
-const VALUE_FLAGS = new Set(["--vault", "--port", "--schema", "--ci-report", "--accept", "--reject"]);
-const BOOL_FLAGS = new Set(["--force", "--auto-accept", "--help", "-h"]);
+const VALID_PROVIDERS = new Set(["local-heuristic", "openai", "anthropic", "gemini", "ollama"]);
+const VALUE_FLAGS = new Set(["--vault", "--port", "--schema", "--ci-report", "--accept", "--reject", "--provider"]);
+const BOOL_FLAGS = new Set(["--force", "--auto-accept", "--no-git", "--help", "-h"]);
 
 interface ParsedCliArgs {
   positionals: string[];
@@ -95,7 +96,10 @@ async function main(): Promise<void> {
     }
     const vault = new KolvVault(dir);
     try {
-      const cfg = vault.init({ schema: rawSchema as VaultSchema });
+      const cfg = vault.init({
+        schema: rawSchema as VaultSchema,
+        autoGitCommit: parsed.booleans.has("--no-git") ? false : undefined,
+      });
       console.log(`\n✓ Initialized Kolv vault "${cfg.vaultName}" at ${vault.rootDir}`);
       console.log(`  Schema: ${cfg.schema} | Storage: wiki/*.md + Git + SQLite FTS5`);
       console.log(`\nNext:\n  kolv compile <file|url|repo>\n  kolv serve --vault "${vault.rootDir}"\n`);
@@ -114,6 +118,10 @@ async function main(): Promise<void> {
     const vaultDir = parsed.values.get("--vault") ?? process.cwd();
     const autoAccept = parsed.booleans.has("--auto-accept");
     const ciReportPath = parsed.values.get("--ci-report");
+    const rawProvider = parsed.values.get("--provider");
+    if (rawProvider && !VALID_PROVIDERS.has(rawProvider)) {
+      throw new Error(`Invalid --provider "${rawProvider}". Allowed: local-heuristic, openai, anthropic, gemini, ollama`);
+    }
     const vault = new KolvVault(vaultDir);
 
     try {
@@ -125,6 +133,7 @@ async function main(): Promise<void> {
 
       const result = await vault.compile([input], {
         force: parsed.booleans.has("--force"),
+        runtime: rawProvider ? { provider: rawProvider as KolvConfig["provider"] } : undefined,
         onEvent: (ev) => {
           console.log(`[${String(ev.progress).padStart(3, " ")}%] (${ev.stage}) ${ev.message}`);
         },

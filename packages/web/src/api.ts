@@ -40,13 +40,16 @@ export interface KnowledgeGraph {
   stats: GraphStats;
 }
 
-export interface PageListItem {
+export interface WikiPageMeta {
   slug: string;
   title: string;
   category: string;
   tags: string[];
   summary: string;
   updatedAt: string;
+}
+
+export interface PageListItem extends WikiPageMeta {
   linkCount: number;
   backlinkCount: number;
   citationCount: number;
@@ -59,7 +62,7 @@ export interface Citation {
   excerpt: string;
 }
 
-export interface WikiPage extends PageListItem {
+export interface WikiPage extends WikiPageMeta {
   path: string;
   body: string;
   rawMarkdown: string;
@@ -109,7 +112,10 @@ export interface KolvConfig {
   provider: "local-heuristic" | "openai" | "anthropic" | "gemini" | "ollama";
   model: string;
   baseUrl?: string;
+  embeddingProvider?: "local-hybrid" | "openai" | "gemini" | "ollama";
+  embeddingModel?: string;
   autoGitCommit: boolean;
+  createdAt?: string;
 }
 
 export interface VaultState {

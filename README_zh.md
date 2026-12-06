@@ -7,7 +7,7 @@
 <br />
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](./LICENSE)
-[![Node.js >=22.5](https://img.shields.io/badge/Node-%3E%3D22.5-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node.js >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![MCP Ready](https://img.shields.io/badge/MCP-原生支持-c084fc?style=flat-square)](./packages/mcp)
 [![Obsidian 兼容](https://img.shields.io/badge/Obsidian-100%25%20兼容-a78bfa?style=flat-square)](./packages/core)
 [![零 Docker](https://img.shields.io/badge/零%20Docker-内置%20SQLite%20FTS5-38bdf8?style=flat-square)](#系统架构)
@@ -51,10 +51,10 @@
   - **PDF 按页解析与拖拽上传**：纯本地逐页提取文本并保留 `[Page N/Total]` 精确页码溯源。
   - **Git 代码库 / GitHub PR & Issue**：自动扫描本地仓库模块与导出符号，或解析 GitHub PR/Issue 讨论，沉淀架构百科与 ADR 决策。
   - **YouTube & B站（Bilibili）**：自动识别视频链接，抓取字幕时间戳、分 P 章节与视频简介。
-- **Git 风格 Diff 审核门禁 + 矛盾检测**
-  - AI **绝不静默篡改你的笔记**。所有编译产出先进入 **Review Inbox**，直观呈现红绿行级 Diff、引用证据与 **Contradiction Detected（矛盾冲突对比卡）**，人工一键 **Accept & Commit** 落盘并生成 Git 快照。
+- **智能无冲突自动合并 + Git 风格 Diff 审核门禁与矛盾检测**
+  - 默认支持 **Smart Auto-Merge**：无矛盾更新自动落盘并生成 Git 快照（也可切换为 **严格审阅** 模式全量进待审箱）；一旦检测到新旧观点或架构规范冲突，自动拦截在 **Review Inbox** 中呈现红绿行级 Diff、引用证据与 **Contradiction Detected（矛盾冲突对比卡）**。
 - **零外部数据库混合检索引擎**
-  - 基于 Node 原生 `node:sqlite`，融合 **`FTS5` BM25 全文检索 + 本地 256 维语义向量余弦相似度（RRF 融合）+ 1-hop 双链图谱扩展**。删除 `.kolv/index.sqlite` 随时可从纯 Markdown 毫秒重建。
+  - 基于 Node 原生 `node:sqlite`，融合 **`FTS5` BM25 全文检索 + 本地 384 维语义向量 / 神经 Embedding（OpenAI / Gemini / Ollama，RRF 融合）+ 1-hop 双链图谱扩展**。删除 `.kolv/index.sqlite` 随时可从纯 Markdown 毫秒重建。
 - **真流式 SSE 编译体验**
   - 实时推送编译进度（扫描 → 哈希缓存跳过未变更源 → 抽取 → 交叉链接与冲突检测 → 暂存 Diff）。
 - **双向原生 MCP 协议**
@@ -74,17 +74,16 @@
 
 ## 快速开始（60 秒体验）
 
-> 环境要求：**Node.js >= 22.5**（直接复用原生内置 `node:sqlite`，无需 Docker，无需 C++ 编译）。
+> 环境要求：**Node.js >= 22.13**（直接复用原生免 Flag 内置 `node:sqlite`，无需 Docker，无需 C++ 编译）。
 
 ```bash
-# 1. 克隆并构建
-git clone https://github.com/your-org/kolv.git
-cd kolv
-pnpm install && pnpm build
-
-# 2. 启动旗舰 Web UI（自带免 Key 演示知识库）
-pnpm serve
+# 方式一：直接使用 npx 启动（自带免 Key 演示知识库）
+npx kolv serve
 # ➜ 浏览器打开 http://127.0.0.1:4789
+
+# 方式二：在源码目录构建启动
+pnpm install && pnpm build
+pnpm serve
 ```
 
 ### 常用 CLI 命令
@@ -98,6 +97,10 @@ npx kolv init ./repo-wiki --schema codebase
 npx kolv compile ./papers/hybrid-retrieval.pdf --vault ./my-vault
 npx kolv compile https://github.com/owner/repo/pull/42 --vault ./repo-wiki
 npx kolv compile https://www.bilibili.com/video/BV1xx411c7mD --vault ./my-vault
+
+# 一键挂载到代码仓库（自动编译 + 写入 .mcp.json）或监听变更
+npx kolv attach .
+npx kolv watch . --vault ./.kolv-wiki
 
 # 终端审核或混合检索
 npx kolv review --vault ./my-vault

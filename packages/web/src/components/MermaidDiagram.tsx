@@ -60,17 +60,33 @@ function ensureMermaidInit() {
   mermaidInitialized = true;
 }
 
+function stripUnsafeCssUrls(css: string): string {
+  // Strip CSS comments first so `url(/*x*/https://...)` cannot bypass protocol filtering
+  const noComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return noComments
+    .replace(/@import\b[^;]*;?/gi, "")
+    .replace(/image-set\s*\([^)]*\)/gi, "none")
+    .replace(/url\(\s*['"]?\s*(?:https?:|\/\/|data:)[^)]*\)/gi, "none");
+}
+
 /**
- * Strips any external `url(http...)` / `@import` directives inside SVG `<style>` tags
- * so compiled Mermaid diagrams can never trigger outbound requests or CSS exfiltration.
+ * Strips any external `url(http...)` / `@import` / `image-set(...)` directives inside SVG
+ * `<style>` blocks AND inline `style="..."` attributes so compiled Mermaid diagrams can
+ * never trigger outbound network requests or CSS exfiltration.
  */
 function sanitizeMermaidSvg(rawSvg: string): string {
-  return rawSvg.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (full, css: string) => {
-    const safeCss = css
-      .replace(/@import\b[^;]*;?/gi, "")
-      .replace(/url\(\s*['"]?\s*(?:https?:|\/\/|data:)[^)]*\)/gi, "none");
-    return full.replace(css, safeCss);
-  });
+  const withoutStyleBlocks = rawSvg.replace(
+    /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    (_full, open: string, css: string, close: string) => `${open}${stripUnsafeCssUrls(css)}${close}`
+  );
+  return withoutStyleBlocks.replace(
+    /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
+    (_full, dbl: string | undefined, sgl: string | undefined) => {
+      const rawStyle = dbl ?? sgl ?? "";
+      const cleaned = stripUnsafeCssUrls(rawStyle);
+      return `style="${cleaned.replace(/"/g, "&quot;")}"`;
+    }
+  );
 }
 
 export function MermaidDiagram({ code }: { code: string }) {

@@ -39,6 +39,7 @@ export function WikiView({
     prevSlugRef.current = page?.slug ?? null;
 
     if (slugChanged) {
+      citationRefs.current.clear();
       setEditing(false);
       setDraft(page?.rawMarkdown ?? "");
       setSaveError(null);
@@ -79,8 +80,10 @@ export function WikiView({
   }, [railOpen]);
 
   useEffect(() => {
+    const map = citationRefs.current;
     return () => {
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      map.clear();
     };
   }, []);
 
@@ -287,8 +290,10 @@ export function WikiView({
                   <div
                     key={`${c.id}-${idx}`}
                     ref={(el) => {
-                      if (!citationRefs.current.has(c.id) || el) {
+                      if (el) {
                         citationRefs.current.set(c.id, el);
+                      } else if (citationRefs.current.get(c.id) !== null) {
+                        citationRefs.current.delete(c.id);
                       }
                     }}
                     onClick={() => setActiveCitation(c.id)}

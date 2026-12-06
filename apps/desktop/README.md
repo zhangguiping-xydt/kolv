@@ -4,7 +4,7 @@ Lightweight native desktop shell (~15MB) wrapping the Kolv Web UI and local Node
 
 ## Prerequisites
 - [Rust toolchain](https://rustup.rs/) (`rustup`)
-- Node.js >= 22.5 & pnpm 9
+- Node.js >= 22.13 & pnpm 9
 
 ## Build Locally
 

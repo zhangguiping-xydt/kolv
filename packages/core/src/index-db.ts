@@ -107,7 +107,9 @@ export class KolvIndexDB {
   }
 
   rebuild(pages: WikiPage[]): void {
+    let inTx = false;
     this.db.exec("BEGIN IMMEDIATE");
+    inTx = true;
     try {
       this.db.exec("DELETE FROM pages; DELETE FROM pages_fts; DELETE FROM edges;");
 
@@ -182,8 +184,9 @@ export class KolvIndexDB {
       }
 
       this.db.exec("COMMIT");
+      inTx = false;
     } catch (err) {
-      if (this.db.isTransaction) {
+      if (inTx) {
         try {
           this.db.exec("ROLLBACK");
         } catch {

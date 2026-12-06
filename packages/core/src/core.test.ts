@@ -467,3 +467,60 @@ test("Round 4 LLM compiler & Q&A regressions: extractJsonBlock with Mermaid, pro
   assert.ok(!qa.answer.includes("Node A"), "Heuristic Q&A must not leak Mermaid syntax");
   assert.ok(qa.answer.includes("openclaw onboard --install-daemon"), "Heuristic Q&A must surface startup command");
 });
+
+test("Round 10 release-readiness regressions: embedding key exfiltration guard & out-of-band ask() refresh", async () => {
+  const { resolveEmbeddingConfig } = await import("./embeddings.js");
+
+  // P1 1.2: runtime.baseUrl pointing to an unknown origin must NOT inherit server OPENAI_API_KEY
+  const prevOpenAi = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "sk-server-secret-test-key";
+  try {
+    const attackerResolved = resolveEmbeddingConfig(
+      { provider: "openai", model: "gpt-4o-mini" },
+      { provider: "openai", baseUrl: "https://attacker.example/v1" }
+    );
+    assert.equal(attackerResolved.apiKey, undefined, "Unknown embedding baseUrl must NOT inherit server env API key");
+
+    const officialResolved = resolveEmbeddingConfig(
+      { provider: "openai", model: "gpt-4o-mini" },
+      { provider: "openai", baseUrl: "https://api.openai.com/v1" }
+    );
+    assert.equal(officialResolved.apiKey, "sk-server-secret-test-key");
+
+    const badProto = resolveEmbeddingConfig(
+      { provider: "openai", model: "gpt-4o-mini" },
+      { provider: "openai", baseUrl: "file:///etc/passwd" }
+    );
+    assert.equal(badProto.apiKey, undefined);
+    assert.equal(badProto.baseUrl, undefined);
+  } finally {
+    if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevOpenAi;
+  }
+
+  // P2 1.3: ask() must refresh stale index when wiki/*.md is modified out-of-band
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-r10-"));
+  try {
+    const vault = new KolvVault(tmpDir);
+    vault.init({ schema: "personal", autoGitCommit: false });
+    vault.savePage("alpha", "---\ntitle: Alpha\ncategory: Notes\ntags: [alpha]\nsummary: Initial\n---\n\n# Alpha\n\nInitial text.\n");
+    const firstAsk = await vault.ask("quantumzebra");
+    assert.equal(firstAsk.referencedPages.length, 0);
+
+    // Out-of-band external edit (simulating Obsidian or CLI write)
+    fs.writeFileSync(
+      path.join(tmpDir, "wiki", "alpha.md"),
+      "---\ntitle: Alpha\ncategory: Notes\ntags: [alpha, quantumzebra]\nsummary: Updated with quantumzebra\n---\n\n# Alpha\n\nQuantumzebra startup command is `kolv serve`.\n",
+      "utf8"
+    );
+
+    const secondAsk = await vault.ask("quantumzebra");
+    assert.ok(
+      secondAsk.referencedPages.some((p) => p.slug === "alpha"),
+      "ask() must detect out-of-band disk changes via refreshIfStale()"
+    );
+    vault.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -356,6 +356,7 @@ export class KolvVault {
       onEvent?: (event: CompileEvent) => void;
     }
   ): Promise<CompileResult> {
+    this.refreshIfStale();
     const emit = options?.onEvent ?? (() => {});
     const autoMergeClean = options?.autoMergeClean ?? false;
     const config = this.getConfig();
@@ -751,6 +752,7 @@ export class KolvVault {
   }
 
   async ask(question: string, runtime?: LLMRuntimeOptions): Promise<AskResult> {
+    this.refreshIfStale();
     const { hits, embeddingModel } = await this.getDB().searchHybrid(
       question,
       5,

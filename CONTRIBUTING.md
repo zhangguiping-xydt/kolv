@@ -4,7 +4,7 @@ Thanks for your interest in **Kolv** — the local-first AI Knowledge Compiler! 
 
 ## Development Setup
 
-Requires **Node.js >= 22.5** (built-in `node:sqlite`) and **pnpm 9**.
+Requires **Node.js >= 22.13** (built-in unflagged `node:sqlite`) and **pnpm 9**.
 
 ```bash
 pnpm install

@@ -172,6 +172,23 @@ export interface ResolvedEmbeddingConfig {
   baseUrl?: string;
 }
 
+const OFFICIAL_EMBEDDING_HOSTS: Record<string, string[]> = {
+  openai: ["api.openai.com"],
+  gemini: ["generativelanguage.googleapis.com"],
+  ollama: ["127.0.0.1", "localhost", "[::1]"],
+};
+
+function parseOptionalHttpUrl(raw?: string): URL | null {
+  if (!raw?.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveEmbeddingConfig(
   config?: Partial<KolvConfig>,
   runtime?: EmbeddingRuntime
@@ -186,14 +203,28 @@ export function resolveEmbeddingConfig(
   const sameAsLlmProvider = provider === config?.provider;
   const envFromConfig = sameAsLlmProvider && config?.apiKeyEnv ? process.env[config.apiKeyEnv] : undefined;
 
-  const apiKey =
-    runtime?.apiKey ??
-    envFromConfig ??
-    (provider === "openai"
+  const runtimeUrl = parseOptionalHttpUrl(runtime?.baseUrl);
+  const configUrl = sameAsLlmProvider ? parseOptionalHttpUrl(config?.baseUrl) : null;
+  const officialHosts = OFFICIAL_EMBEDDING_HOSTS[provider] ?? [];
+
+  // Security: never attach server env API keys when a runtime baseUrl redirects to an unknown origin
+  const runtimeOverridesToUnknownOrigin = Boolean(
+    runtime?.baseUrl?.trim() &&
+      (!runtimeUrl ||
+        (runtimeUrl.origin !== configUrl?.origin &&
+          !officialHosts.includes(runtimeUrl.hostname.toLowerCase())))
+  );
+
+  const envFallback =
+    provider === "openai"
       ? process.env.OPENAI_API_KEY
       : provider === "gemini"
         ? process.env.GEMINI_API_KEY
-        : undefined);
+        : undefined;
+
+  const explicitKey = runtime?.apiKey?.trim() || undefined;
+  const apiKey =
+    explicitKey ?? (runtimeOverridesToUnknownOrigin ? undefined : envFromConfig || envFallback);
 
   const defaultModel =
     provider === "openai"
@@ -204,13 +235,12 @@ export function resolveEmbeddingConfig(
           ? "nomic-embed-text"
           : LOCAL_EMBEDDING_MODEL;
 
-  const rawModel = runtime?.model || config?.embeddingModel || defaultModel;
+  const rawModel = runtime?.model?.trim() || config?.embeddingModel?.trim() || defaultModel;
   const model = provider === "gemini" ? rawModel.replace(/^models\//i, "") : rawModel;
   const fullModel = provider === "local-hybrid" ? LOCAL_EMBEDDING_MODEL : `${provider}:${model}`;
 
-  // Only inherit config.baseUrl when embedding provider matches the configured LLM provider
-  // to prevent sending one provider's API key to another provider's endpoint.
-  const baseUrl = runtime?.baseUrl || (sameAsLlmProvider ? config?.baseUrl : undefined);
+  // Only accept valid http(s) URLs and only inherit config.baseUrl for the same provider
+  const baseUrl = runtimeUrl?.toString().replace(/\/$/, "") || configUrl?.toString().replace(/\/$/, "");
 
   return {
     provider,

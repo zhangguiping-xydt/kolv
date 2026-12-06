@@ -12,3 +12,4 @@ packages/cli/README.md
 packages/cli/LICENSE
 *.tgz
 apps/desktop/src-tauri/target/
+package-lock.json

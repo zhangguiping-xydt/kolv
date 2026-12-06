@@ -223,6 +223,91 @@ function sanitizeConfigPatch(raw: Record<string, unknown>): Partial<KolvConfig> 
   return patch;
 }
 
+function sanitizeRuntimeOptions(raw: unknown): LLMRuntimeOptions | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isPlainObject(raw)) {
+    throw new HttpError(400, "runtime must be a JSON object");
+  }
+  const out: LLMRuntimeOptions = {};
+  if (raw.provider !== undefined) {
+    if (typeof raw.provider !== "string" || !VALID_PROVIDERS.has(raw.provider as LLMProvider)) {
+      throw new HttpError(400, `Invalid runtime.provider: ${String(raw.provider)}`);
+    }
+    out.provider = raw.provider as LLMProvider;
+  }
+  if (raw.model !== undefined) {
+    if (typeof raw.model !== "string") throw new HttpError(400, "runtime.model must be a string");
+    if (raw.model.trim()) out.model = raw.model.trim().slice(0, 120);
+  }
+  if (raw.apiKey !== undefined) {
+    if (typeof raw.apiKey !== "string") throw new HttpError(400, "runtime.apiKey must be a string");
+    if (raw.apiKey.trim()) out.apiKey = raw.apiKey.trim().slice(0, 512);
+  }
+  if (raw.baseUrl !== undefined) {
+    if (typeof raw.baseUrl !== "string") throw new HttpError(400, "runtime.baseUrl must be a string");
+    const trimmed = raw.baseUrl.trim();
+    if (trimmed) {
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        throw new HttpError(400, `Invalid runtime.baseUrl: ${trimmed}`);
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new HttpError(400, `Unsupported runtime.baseUrl protocol: ${parsed.protocol}`);
+      }
+      out.baseUrl = trimmed;
+    }
+  }
+  if (raw.embedding !== undefined) {
+    if (!isPlainObject(raw.embedding)) {
+      throw new HttpError(400, "runtime.embedding must be a JSON object");
+    }
+    const emb: NonNullable<LLMRuntimeOptions["embedding"]> = {};
+    if (raw.embedding.provider !== undefined) {
+      if (
+        typeof raw.embedding.provider !== "string" ||
+        !VALID_EMBEDDING_PROVIDERS.has(raw.embedding.provider)
+      ) {
+        throw new HttpError(400, `Invalid runtime.embedding.provider: ${String(raw.embedding.provider)}`);
+      }
+      emb.provider = raw.embedding.provider as NonNullable<LLMRuntimeOptions["embedding"]>["provider"];
+    }
+    if (raw.embedding.model !== undefined) {
+      if (typeof raw.embedding.model !== "string") {
+        throw new HttpError(400, "runtime.embedding.model must be a string");
+      }
+      if (raw.embedding.model.trim()) emb.model = raw.embedding.model.trim().slice(0, 120);
+    }
+    if (raw.embedding.apiKey !== undefined) {
+      if (typeof raw.embedding.apiKey !== "string") {
+        throw new HttpError(400, "runtime.embedding.apiKey must be a string");
+      }
+      if (raw.embedding.apiKey.trim()) emb.apiKey = raw.embedding.apiKey.trim().slice(0, 512);
+    }
+    if (raw.embedding.baseUrl !== undefined) {
+      if (typeof raw.embedding.baseUrl !== "string") {
+        throw new HttpError(400, "runtime.embedding.baseUrl must be a string");
+      }
+      const trimmed = raw.embedding.baseUrl.trim();
+      if (trimmed) {
+        let parsed: URL;
+        try {
+          parsed = new URL(trimmed);
+        } catch {
+          throw new HttpError(400, `Invalid runtime.embedding.baseUrl: ${trimmed}`);
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          throw new HttpError(400, `Unsupported runtime.embedding.baseUrl protocol: ${parsed.protocol}`);
+        }
+        emb.baseUrl = trimmed;
+      }
+    }
+    out.embedding = emb;
+  }
+  return out;
+}
+
 function mapProposalError(err: unknown): HttpError {
   if (err instanceof HttpError) return err;
   const msg = err instanceof Error ? err.message : String(err);
@@ -570,11 +655,12 @@ async function handleApi(
   if (req.method === "POST" && pathname === "/api/compile") {
     const body = await readJsonObject(req, COMPILE_MAX_BODY_BYTES);
     const inputs = validateCompileInputs(body.inputs);
+    const runtime = sanitizeRuntimeOptions(body.runtime);
     const events: unknown[] = [];
     const result = await vault.compile(inputs, {
       force: typeof body.force === "boolean" ? body.force : true,
       autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
-      runtime: isPlainObject(body.runtime) ? (body.runtime as LLMRuntimeOptions) : undefined,
+      runtime,
       onEvent: (ev) => events.push(ev),
     });
     sendJson(res, 200, { result, events, graph: vault.getGraph() });
@@ -585,6 +671,7 @@ async function handleApi(
   if (req.method === "POST" && pathname === "/api/compile/stream") {
     const body = await readJsonObject(req, COMPILE_MAX_BODY_BYTES);
     const inputs = validateCompileInputs(body.inputs);
+    const runtime = sanitizeRuntimeOptions(body.runtime);
 
     let closed = false;
     res.on("close", () => {
@@ -617,7 +704,7 @@ async function handleApi(
       const result = await vault.compile(inputs, {
         force: typeof body.force === "boolean" ? body.force : true,
         autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
-        runtime: isPlainObject(body.runtime) ? (body.runtime as LLMRuntimeOptions) : undefined,
+        runtime,
         onEvent: (ev) => {
           writeSse("progress", { ...ev, timestamp: new Date().toISOString() });
         },
@@ -697,7 +784,7 @@ async function handleApi(
   // Test LLM model connection
   if (req.method === "POST" && pathname === "/api/test-connection") {
     const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
-    const runtime = isPlainObject(body.runtime) ? (body.runtime as LLMRuntimeOptions) : undefined;
+    const runtime = sanitizeRuntimeOptions(body.runtime);
     const result = await testLLMConnection(vault.getConfig(), runtime);
     sendJson(res, 200, result);
     return;
@@ -709,7 +796,7 @@ async function handleApi(
     if (typeof body.question !== "string" || !body.question.trim()) {
       throw new HttpError(400, "Missing question");
     }
-    const runtime = isPlainObject(body.runtime) ? (body.runtime as LLMRuntimeOptions) : undefined;
+    const runtime = sanitizeRuntimeOptions(body.runtime);
     const answer = await vault.ask(body.question.trim(), runtime);
     sendJson(res, 200, answer);
     return;

@@ -7,7 +7,7 @@
     "beforeDevCommand": "pnpm --filter @kolv/web dev",
     "devUrl": "http://127.0.0.1:5173",
     "beforeBuildCommand": "pnpm --filter @kolv/web build",
-    "frontendDist": "../../packages/web/dist"
+    "frontendDist": "../../../packages/web/dist"
   },
   "app": {
     "windows": [

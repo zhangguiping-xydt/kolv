@@ -7,7 +7,7 @@
 <br />
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](./LICENSE)
-[![Node.js >=22.5](https://img.shields.io/badge/Node-%3E%3D22.5-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node.js >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![MCP Ready](https://img.shields.io/badge/MCP-Native%20Server-c084fc?style=flat-square)](./packages/mcp)
 [![Obsidian Compatible](https://img.shields.io/badge/Obsidian-100%25%20Compatible-a78bfa?style=flat-square)](./packages/core)
 [![Zero Docker](https://img.shields.io/badge/Zero%20Docker-Built--in%20SQLite%20FTS5-38bdf8?style=flat-square)](#architecture)
@@ -51,10 +51,10 @@
   - **PDFs** with local page-by-page extraction (`[Page N/Total]` citation pinning) & browser drag-and-drop.
   - **Git Codebases, PRs & Issues** — scans local repos (modules, exports, commits) or public GitHub PR/Issue/Repo URLs into living architecture docs & ADRs.
   - **YouTube & Bilibili (B站)** — extracts transcripts/timestamps, chapters, and video metadata automatically.
-- **Git-Style Diff Review Gate & Contradiction Alerts**
-  - AI **never silently overwrites your notes**. Every compiled update lands in the **Review Inbox** with line-numbered red/green diffs, inline source evidence, and side-by-side **Contradiction Detected** cards. Click **Accept & Commit** to write Markdown + record a Git snapshot.
+- **Smart Auto-Merge + Git-Style Diff Review Gate & Contradiction Alerts**
+  - Clean, conflict-free updates can **Smart Auto-Merge** directly into `wiki/` with an automatic Git snapshot (or switch to **Strict Review** mode so every update waits in the inbox). Any detected contradiction or conflicting claim automatically halts in the **Review Inbox** with line-numbered red/green diffs, inline source evidence, and side-by-side **Contradiction Detected** cards.
 - **Hybrid Retrieval with Zero External Databases**
-  - Built directly on Node's native `node:sqlite`: combines **`FTS5` BM25 lexical search** + **local 256-dim semantic vector cosine similarity (RRF)** + **1-hop wikilink graph expansion**. Delete `.kolv/index.sqlite` anytime — it rebuilds deterministically from your Markdown files in milliseconds.
+  - Built directly on Node's native `node:sqlite`: combines **`FTS5` BM25 lexical search** + **384-dim local semantic vectors or neural embeddings (OpenAI / Gemini / Ollama) via RRF** + **1-hop wikilink graph expansion**. Delete `.kolv/index.sqlite` anytime — it rebuilds deterministically from your Markdown files in milliseconds.
 - **Real-Time SSE Streaming Compiler**
   - Watch the compiler scan, hash-check (skipping unchanged files), extract, synthesize cross-links, and detect contradictions live.
 - **Bi-Directional Native MCP Server**
@@ -75,7 +75,7 @@ kolv/
 ├── packages/
 │   ├── core/   # Multi-source ingestors (PDF/YT/Bili/GitHub/Repo), SQLite FTS5+Vector RRF, Diff Gate
 │   ├── mcp/    # Standard stdio MCP server (5 read + propose tools for AI coding agents)
-│   ├── cli/    # CLI (init / compile / review / search / serve / mcp) + HTTP/SSE local server
+│   ├── cli/    # CLI (init / compile / attach / watch / review / search / serve / mcp) + HTTP/SSE local server
 │   └── web/    # Dark-mode flagship UI (Live Graph, Wiki Editor, Diff Inbox, SSE Compiler & Q&A)
 └── assets/     # Brand SVG logo, Hero Banner & Architecture visuals
 ```
@@ -84,17 +84,16 @@ kolv/
 
 ## Quick Start (60 Seconds)
 
-> Requires **Node.js >= 22.5** (uses built-in `node:sqlite` — zero Docker, zero native compilation).
+> Requires **Node.js >= 22.13** (uses built-in unflagged `node:sqlite` — zero Docker, zero native compilation).
 
 ```bash
-# 1. Clone, install & build
-git clone https://github.com/your-org/kolv.git
-cd kolv
-pnpm install && pnpm build
-
-# 2. Launch the flagship Web UI with built-in zero-key demo vaults
-pnpm serve
+# Option A: Zero-install via npx
+npx kolv serve
 # ➜ Open http://127.0.0.1:4789
+
+# Option B: Build from local checkout
+pnpm install && pnpm build
+pnpm serve
 ```
 
 ### CLI Workflow
@@ -149,7 +148,7 @@ Works out of the box with the built-in **Zero-Key Offline Compiler**, or plug in
 
 ## Roadmap
 
-- [x] **v0.1**: Core local-first Markdown compiler, SQLite FTS5 + 256-dim vector RRF hybrid search, Git-style Diff Review & Contradiction Detection, PDF/YouTube/Bilibili/GitHub PR/Codebase ingestors, SSE streaming UI, Native MCP Server
+- [x] **v0.1**: Core local-first Markdown compiler, SQLite FTS5 + 384-dim/neural vector RRF hybrid search, Smart Auto-Merge + Git-style Diff Review & Contradiction Detection, PDF/YouTube/Bilibili/GitHub PR/Codebase ingestors, SSE streaming UI, Native MCP Server (`attach` / `watch` / `mcp`)
 - [ ] **v0.2**: Official GitHub Action (`.github/workflows/kolv-wiki.yml`) to auto-update repo `.wiki/` on PR merge, Tree-sitter AST call-graph extraction, `npm publish` (`npx kolv`)
 - [ ] **v0.3**: Tauri v2 lightweight native desktop app (macOS / Windows / Linux) & Chrome clipper extension
 - [ ] **v1.0**: Team self-hosted Docker mode, Feishu/Lark / Confluence / Notion / Slack enterprise connectors, collaborative PR-based knowledge review
