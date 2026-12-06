@@ -564,10 +564,27 @@ async function compileCodebaseDeep(
   });
 
   const existingOnboarding = existingPages.find((p) => p.slug === onboardingSlug);
-  const onboardingBody = [
-    `# ${analysis.repoName} — Start Here & Reading Guide`,
+  const quickStartBlock = [
+    "## Quick Start & Startup Commands (安装与启动)",
     "",
-    `Recommended engineering onboarding path for [[${archSlug}|${analysis.repoName} Architecture]], ordered by static import **PageRank centrality**. [^1]`,
+    ...(analysis.binCommands.length
+      ? [`- **CLI Binaries**: ${analysis.binCommands.map((b) => `\`${b}\``).join(", ")}`]
+      : []),
+    ...(analysis.runScripts.length
+      ? [
+          "- **Package Scripts**:",
+          ...analysis.runScripts.slice(0, 10).map((s) => `  - \`${s.name}\`: \`${s.command}\``),
+        ]
+      : []),
+    ...(analysis.quickStartExcerpt ? ["", analysis.quickStartExcerpt] : []),
+  ];
+
+  const onboardingBody = [
+    `# ${analysis.repoName} — Start Here, Quick Start & Reading Guide`,
+    "",
+    `Recommended engineering onboarding, installation/startup guide, and reading path for [[${archSlug}|${analysis.repoName} Architecture]], ordered by static import **PageRank centrality**. [^1]`,
+    "",
+    ...quickStartBlock,
     "",
     "## High-Centrality Files (Read in Order)",
     "",

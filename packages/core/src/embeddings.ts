@@ -38,13 +38,24 @@ CONCEPT_GROUPS.forEach((group, idx) => {
 });
 
 /**
+ * Splits mixed CJK + ASCII queries without spaces (e.g. "怎么启动openclaw" -> ["怎么启动", "openclaw"]).
+ */
+export function tokenizeMixed(text: string): string[] {
+  const spaced = text
+    .toLowerCase()
+    .replace(/([\u4e00-\u9fff])([a-z0-9])/gi, "$1 $2")
+    .replace(/([a-z0-9])([\u4e00-\u9fff])/gi, "$1 $2")
+    .replace(/[^\p{L}\p{N}_-]+/gu, " ");
+  return spaced.split(/\s+/).filter((t) => t.length >= 2);
+}
+
+/**
  * Deterministic 384-dim local semantic vector combining lexical tokens, char trigrams, CJK bigrams,
  * and bilingual concept-cluster projections (zero native binaries, sub-millisecond).
  */
 export function computeLocalSemanticVector(text: string): Float32Array {
   const vec = new Float32Array(LOCAL_DIM);
-  const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, " ");
-  const tokens = normalized.split(/\s+/).filter((t) => t.length >= 2);
+  const tokens = tokenizeMixed(text);
 
   for (const token of tokens) {
     addHash(vec, `w:${token}`, 2.0);

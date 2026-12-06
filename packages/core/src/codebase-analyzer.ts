@@ -90,6 +90,9 @@ export interface DeepCodebaseAnalysis {
   readingPath: Array<{ relPath: string; moduleKey: string; pageRank: number; reason: string }>;
   recentCommits: string[];
   readmeExcerpt: string;
+  runScripts: Array<{ name: string; command: string }>;
+  binCommands: string[];
+  quickStartExcerpt: string;
   architectureMermaid: string;
   executionMermaid: string;
   renderedSnapshot: string;
@@ -278,11 +281,46 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
   }
 
   let readmeExcerpt = "";
+  let quickStartExcerpt = "";
   for (const candidate of ["README.md", "readme.md", "README.MD"]) {
     const p = path.join(resolved, candidate);
     if (fs.existsSync(p)) {
-      readmeExcerpt = fs.readFileSync(p, "utf8").slice(0, 6000);
+      const fullReadme = fs.readFileSync(p, "utf8");
+      readmeExcerpt = fullReadme.slice(0, 6000);
+      quickStartExcerpt = extractQuickStartFromReadme(fullReadme);
       break;
+    }
+  }
+
+  const runScripts: Array<{ name: string; command: string }> = [];
+  const binCommands: string[] = [];
+  const rootPkgPath = path.join(resolved, "package.json");
+  if (fs.existsSync(rootPkgPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(rootPkgPath, "utf8")) as {
+        scripts?: Record<string, string>;
+        bin?: string | Record<string, string>;
+      };
+      if (pkg.scripts) {
+        const priorityScripts = ["dev", "start", "serve", "gateway", "cli", "build", "test", "setup", "onboard"];
+        const entries = Object.entries(pkg.scripts).sort(([a], [b]) => {
+          const ia = priorityScripts.findIndex((p) => a.toLowerCase().includes(p));
+          const ib = priorityScripts.findIndex((p) => b.toLowerCase().includes(p));
+          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        });
+        for (const [name, command] of entries.slice(0, 14)) {
+          runScripts.push({ name, command });
+        }
+      }
+      if (typeof pkg.bin === "string") {
+        binCommands.push(`${repoName} -> ${pkg.bin}`);
+      } else if (pkg.bin && typeof pkg.bin === "object") {
+        for (const [cmd, target] of Object.entries(pkg.bin)) {
+          binCommands.push(`${cmd} -> ${target}`);
+        }
+      }
+    } catch {
+      // ignore invalid package.json
     }
   }
 
@@ -320,6 +358,9 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
     readingPath,
     recentCommits,
     readmeExcerpt,
+    runScripts,
+    binCommands,
+    quickStartExcerpt,
     architectureMermaid,
     executionMermaid,
     renderedSnapshot,
@@ -549,6 +590,19 @@ function buildModuleMermaid(
     lines.push(`  ${centerId} -.-> ${safeMermaidId("f_" + f.relPath)}["${base} (${f.lines}L)"]`);
   }
   return lines.join("\n");
+}
+
+function extractQuickStartFromReadme(readme: string): string {
+  // Capture Quick Start / Getting Started / Install / Usage / Running section if present
+  const sectionMatch = readme.match(
+    /^#{1,3}\s+.*?(?:quick\s*start|getting\s*started|install|usage|running|how\s+to\s+run|快速开始|启动|安装)[^\n]*\n([\s\S]{0,2200}?)(?=\n#{1,2}\s+|$)/im
+  );
+  if (sectionMatch) return sectionMatch[0].trim().slice(0, 2000);
+  // Otherwise capture first 2 fenced shell/bash code blocks
+  const codeBlocks = Array.from(readme.matchAll(/```(?:bash|sh|zsh|shell|console)?\n([\s\S]*?)```/gi))
+    .slice(0, 2)
+    .map((m) => "```bash\n" + m[1].trim() + "\n```");
+  return codeBlocks.join("\n\n").slice(0, 1800);
 }
 
 function buildCompactExcerpt(content: string, maxChars: number): string {

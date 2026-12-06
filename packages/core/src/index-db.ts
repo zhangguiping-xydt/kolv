@@ -5,6 +5,7 @@ import {
   computeLocalSemanticVector,
   cosineSimilarity,
   embedText,
+  tokenizeMixed,
   type EmbeddingRuntime,
 } from "./embeddings.js";
 
@@ -215,11 +216,7 @@ export class KolvIndexDB {
   }
 
   private runHybridFusion(query: string, qVec: Float32Array, qModel: string, limit: number): SearchHit[] {
-    const cleaned = query
-      .trim()
-      .replace(/[^\p{L}\p{N}\s]+/gu, " ")
-      .split(/\s+/)
-      .filter(Boolean);
+    const cleaned = tokenizeMixed(query);
 
     if (cleaned.length === 0) {
       const rows = this.db
@@ -301,7 +298,7 @@ export class KolvIndexDB {
       }
 
       const sim = cosineSimilarity(qVec, pVec);
-      if (sim > 0.08) {
+      if (sim > 0.16) {
         vecScored.push({ slug, sim, model });
       }
     }

@@ -97,6 +97,10 @@ test("KolvVault full lifecycle: seed, search, graph, compile, diff review, accep
     const zhHits = vault.search("数据库 并发 存储");
     assert.ok(zhHits.length > 0, "Cross-lingual semantic hybrid search should match storage/SQLite pages");
 
+    // Mixed CJK+ASCII query without spaces ("怎么使用sqlite") must split and hit SQLite page lexically
+    const mixedHits = vault.search("怎么使用sqlite");
+    assert.ok(mixedHits.length > 0 && mixedHits[0].slug === "hybrid-sqlite-graph-index");
+
     vault.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
