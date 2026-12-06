@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import http from "node:http";
+import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +11,9 @@ import {
   testLLMConnection,
   type CompileInput,
   type KolvConfig,
+  type LLMProvider,
   type LLMRuntimeOptions,
+  type VaultSchema,
 } from "@kolv/core";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -22,16 +26,42 @@ interface VaultRegistryEntry {
   vault: KolvVault;
 }
 
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
   ".ico": "image/x-icon",
+  ".woff": "font/woff",
   ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".wasm": "application/wasm",
 };
+
+const VALID_SCHEMAS = new Set<VaultSchema>(["personal", "codebase", "team-sop"]);
+const VALID_PROVIDERS = new Set<LLMProvider>(["local-heuristic", "openai", "anthropic", "gemini", "ollama"]);
+const VALID_EMBEDDING_PROVIDERS = new Set(["local-hybrid", "openai", "gemini", "ollama"]);
+const VALID_INPUT_KINDS = new Set<CompileInput["kind"]>(["path", "url", "text", "codebase", "file-base64"]);
+
+const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
+const COMPILE_MAX_BODY_BYTES = 40 * 1024 * 1024; // 40 MB (for base64 PDFs up to 25 MB)
+const MAX_COMPILE_INPUTS = 50;
 
 export interface ServerOptions {
   port?: number;
@@ -39,51 +69,242 @@ export interface ServerOptions {
   vaultDir?: string;
 }
 
+function formatHostForUrl(host: string): string {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+}
+
+function isLoopbackHostHeader(hostHeader: string | undefined, boundHost: string, boundPort: number): boolean {
+  if (!hostHeader) return true; // non-browser CLI / HTTP/1.0 clients may omit
+  const trimmed = hostHeader.trim().toLowerCase();
+  const allowedHosts = new Set(["127.0.0.1", "localhost", "[::1]", formatHostForUrl(boundHost).toLowerCase()]);
+  // Match bare host or host:port
+  const match = trimmed.match(/^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/);
+  if (!match) return false;
+  const hostname = match[1];
+  const portStr = match[2];
+  if (!allowedHosts.has(hostname)) return false;
+  if (portStr !== undefined && Number(portStr) !== boundPort) return false;
+  return true;
+}
+
+function isAllowedOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return h === "localhost" || h === "127.0.0.1" || h === "::1";
+  } catch {
+    return false;
+  }
+}
+
+function decodePathSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpError(400, "Invalid URL percent-encoding");
+  }
+}
+
+function shellSingleQuote(s: string): string {
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+function validateCompileInputs(raw: unknown): CompileInput[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new HttpError(400, "Provide at least one compile input");
+  }
+  if (raw.length > MAX_COMPILE_INPUTS) {
+    throw new HttpError(400, `Too many compile inputs (max ${MAX_COMPILE_INPUTS})`);
+  }
+  const validated: CompileInput[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!isPlainObject(item)) {
+      throw new HttpError(400, `Compile input at index ${i} must be an object`);
+    }
+    const kind = item.kind;
+    if (typeof kind !== "string" || !VALID_INPUT_KINDS.has(kind as CompileInput["kind"])) {
+      throw new HttpError(400, `Invalid compile input kind at index ${i}: ${String(kind)}`);
+    }
+    if (typeof item.value !== "string" || item.value.trim().length === 0) {
+      throw new HttpError(400, `Compile input at index ${i} requires a non-empty string value`);
+    }
+    if (item.title !== undefined && typeof item.title !== "string") {
+      throw new HttpError(400, `Compile input title at index ${i} must be a string`);
+    }
+    if (item.filename !== undefined && typeof item.filename !== "string") {
+      throw new HttpError(400, `Compile input filename at index ${i} must be a string`);
+    }
+    validated.push({
+      kind: kind as CompileInput["kind"],
+      value: item.value,
+      title: item.title,
+      filename: item.filename,
+    });
+  }
+  return validated;
+}
+
+function sanitizeConfigPatch(raw: Record<string, unknown>): Partial<KolvConfig> {
+  const patch: Partial<KolvConfig> = {};
+
+  if (raw.vaultName !== undefined) {
+    if (typeof raw.vaultName !== "string" || !raw.vaultName.trim()) {
+      throw new HttpError(400, "vaultName must be a non-empty string");
+    }
+    patch.vaultName = raw.vaultName.trim().slice(0, 120);
+  }
+  if (raw.schema !== undefined) {
+    if (typeof raw.schema !== "string" || !VALID_SCHEMAS.has(raw.schema as VaultSchema)) {
+      throw new HttpError(400, `Invalid schema: ${String(raw.schema)}`);
+    }
+    patch.schema = raw.schema as VaultSchema;
+  }
+  if (raw.provider !== undefined) {
+    if (typeof raw.provider !== "string" || !VALID_PROVIDERS.has(raw.provider as LLMProvider)) {
+      throw new HttpError(400, `Invalid provider: ${String(raw.provider)}`);
+    }
+    patch.provider = raw.provider as LLMProvider;
+  }
+  if (raw.model !== undefined) {
+    if (typeof raw.model !== "string") {
+      throw new HttpError(400, "model must be a string");
+    }
+    patch.model = raw.model.trim().slice(0, 120);
+  }
+  if (raw.embeddingProvider !== undefined) {
+    if (typeof raw.embeddingProvider !== "string" || !VALID_EMBEDDING_PROVIDERS.has(raw.embeddingProvider)) {
+      throw new HttpError(400, `Invalid embeddingProvider: ${String(raw.embeddingProvider)}`);
+    }
+    patch.embeddingProvider = raw.embeddingProvider as KolvConfig["embeddingProvider"];
+  }
+  if (raw.embeddingModel !== undefined) {
+    if (typeof raw.embeddingModel !== "string") {
+      throw new HttpError(400, "embeddingModel must be a string");
+    }
+    patch.embeddingModel = raw.embeddingModel.trim().slice(0, 120);
+  }
+  if (raw.baseUrl !== undefined) {
+    if (typeof raw.baseUrl !== "string") {
+      throw new HttpError(400, "baseUrl must be a string");
+    }
+    const trimmed = raw.baseUrl.trim();
+    if (trimmed) {
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        throw new HttpError(400, `Invalid baseUrl: ${trimmed}`);
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new HttpError(400, `Unsupported baseUrl protocol: ${parsed.protocol}`);
+      }
+      patch.baseUrl = trimmed;
+    } else {
+      patch.baseUrl = "";
+    }
+  }
+  if (raw.autoGitCommit !== undefined) {
+    if (typeof raw.autoGitCommit !== "boolean") {
+      throw new HttpError(400, "autoGitCommit must be a boolean");
+    }
+    patch.autoGitCommit = raw.autoGitCommit;
+  }
+  // Explicitly disallow mutating apiKeyEnv over HTTP to prevent server env var exfiltration
+  if (raw.apiKeyEnv !== undefined) {
+    throw new HttpError(400, "Mutating apiKeyEnv over HTTP is not permitted");
+  }
+
+  return patch;
+}
+
+function mapProposalError(err: unknown): HttpError {
+  if (err instanceof HttpError) return err;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/Invalid proposal (id|path)/i.test(msg)) return new HttpError(400, msg);
+  if (/Proposal not found/i.test(msg)) return new HttpError(404, msg);
+  if (/already (accepted|rejected)|Stale proposal/i.test(msg)) return new HttpError(409, msg);
+  return new HttpError(500, msg);
+}
+
 export function startKolvServer(options: ServerOptions = {}): Promise<{ url: string; server: http.Server }> {
   const port = options.port ?? 4789;
-  const host = options.host ?? "127.0.0.1";
+  const host = (options.host ?? "127.0.0.1").trim() || "127.0.0.1";
+
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    return Promise.reject(new Error(`Invalid port number: ${String(options.port)} (expected integer 0..65535)`));
+  }
 
   const demoRoot = path.join(os.homedir(), ".kolv", "demo-vaults");
   const researchDir = path.join(demoRoot, "ai-research");
   const codebaseDir = path.join(demoRoot, "codebase-wiki");
 
   const registry = new Map<string, VaultRegistryEntry>();
+  const closeAllVaults = () => {
+    for (const entry of registry.values()) {
+      try {
+        entry.vault.close();
+      } catch {
+        // ignore close failure
+      }
+    }
+    registry.clear();
+  };
 
-  if (options.vaultDir) {
-    const userVault = new KolvVault(options.vaultDir);
-    userVault.init();
-    registry.set("workspace", {
-      id: "workspace",
-      label: userVault.getConfig().vaultName,
-      kind: "workspace",
-      dir: userVault.rootDir,
-      vault: userVault,
+  try {
+    if (options.vaultDir) {
+      const userVault = new KolvVault(options.vaultDir);
+      userVault.init();
+      registry.set("workspace", {
+        id: "workspace",
+        label: userVault.getConfig().vaultName,
+        kind: "workspace",
+        dir: userVault.rootDir,
+        vault: userVault,
+      });
+    }
+
+    const researchVault = seedDemoVault(researchDir, "ai-research");
+    registry.set("demo-research", {
+      id: "demo-research",
+      label: "AI Systems Research (Demo)",
+      kind: "demo-research",
+      dir: researchDir,
+      vault: researchVault,
     });
+
+    const codebaseVault = seedDemoVault(codebaseDir, "codebase-wiki");
+    registry.set("demo-codebase", {
+      id: "demo-codebase",
+      label: "Kolv Codebase Wiki (Demo)",
+      kind: "demo-codebase",
+      dir: codebaseDir,
+      vault: codebaseVault,
+    });
+  } catch (err) {
+    closeAllVaults();
+    return Promise.reject(err);
   }
-
-  const researchVault = seedDemoVault(researchDir, "ai-research");
-  registry.set("demo-research", {
-    id: "demo-research",
-    label: "AI Systems Research (Demo)",
-    kind: "demo-research",
-    dir: researchDir,
-    vault: researchVault,
-  });
-
-  const codebaseVault = seedDemoVault(codebaseDir, "codebase-wiki");
-  registry.set("demo-codebase", {
-    id: "demo-codebase",
-    label: "Kolv Codebase Wiki (Demo)",
-    kind: "demo-codebase",
-    dir: codebaseDir,
-    vault: codebaseVault,
-  });
 
   const defaultVaultId = options.vaultDir ? "workspace" : "demo-research";
 
   const getVault = (reqUrl: URL): VaultRegistryEntry => {
-    const id = reqUrl.searchParams.get("vault") || defaultVaultId;
-    return registry.get(id) ?? registry.get(defaultVaultId)!;
+    const requested = reqUrl.searchParams.get("vault");
+    if (requested) {
+      const entry = registry.get(requested);
+      if (!entry) {
+        throw new HttpError(404, `Vault not found: ${requested}`);
+      }
+      return entry;
+    }
+    const def = registry.get(defaultVaultId);
+    if (!def) throw new HttpError(500, "Default vault unavailable");
+    return def;
   };
 
   // Locate prebuilt @kolv/web/dist
@@ -92,30 +313,58 @@ export function startKolvServer(options: ServerOptions = {}): Promise<{ url: str
     path.resolve(__dirname, "../web-dist"),
   ];
   const webDistDir = webDistCandidates.find((d) => fs.existsSync(path.join(d, "index.html"))) ?? null;
+  let boundPort = port;
+  const hostForUrl = formatHostForUrl(host);
 
   const server = http.createServer(async (req, res) => {
-    const reqUrl = new URL(req.url ?? "/", `http://${host}:${port}`);
-    const pathname = reqUrl.pathname;
-
-    // CORS headers for local Vite dev mode
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-
-    if (req.method === "OPTIONS") {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-
     try {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+
+      // DNS-rebinding protection: strictly enforce loopback Host header
+      if (!isLoopbackHostHeader(req.headers.host, host, boundPort)) {
+        sendJson(res, 403, { error: "Forbidden Host header" });
+        return;
+      }
+
+      let reqUrl: URL;
+      try {
+        reqUrl = new URL(req.url ?? "/", `http://${hostForUrl}:${boundPort}`);
+      } catch {
+        sendJson(res, 400, { error: "Malformed request URL" });
+        return;
+      }
+      const pathname = reqUrl.pathname;
+
+      // Strict loopback-only CORS + cross-site Fetch Metadata guard
+      const origin = req.headers.origin;
+      const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+      if (origin) {
+        if (!isAllowedOrigin(origin)) {
+          sendJson(res, 403, { error: "Cross-origin requests from untrusted origins are forbidden" });
+          return;
+        }
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      } else if (pathname.startsWith("/api/") && secFetchSite === "cross-site") {
+        sendJson(res, 403, { error: "Cross-site API requests are forbidden" });
+        return;
+      }
+
+      if (req.method === "OPTIONS") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
       if (pathname.startsWith("/api/")) {
         await handleApi(req, res, pathname, reqUrl, registry, defaultVaultId, getVault);
         return;
       }
 
       if (webDistDir) {
-        serveStatic(webDistDir, pathname, res);
+        serveStatic(webDistDir, req.method ?? "GET", pathname, res);
         return;
       }
 
@@ -125,14 +374,30 @@ export function startKolvServer(options: ServerOptions = {}): Promise<{ url: str
         hint: "Run `pnpm build` in packages/web or `pnpm dev` for the Web UI.",
       });
     } catch (err) {
+      if (res.writableEnded || res.destroyed) return;
+      const status = err instanceof HttpError ? err.status : 500;
       const message = err instanceof Error ? err.message : String(err);
-      sendJson(res, 500, { error: message });
+      if (res.headersSent) {
+        res.end();
+      } else {
+        sendJson(res, status, { error: message });
+      }
     }
   });
 
-  return new Promise((resolve) => {
+  server.on("close", closeAllVaults);
+
+  return new Promise((resolve, reject) => {
+    const onListenError = (err: Error) => {
+      closeAllVaults();
+      reject(err);
+    };
+    server.once("error", onListenError);
     server.listen(port, host, () => {
-      resolve({ url: `http://${host}:${port}`, server });
+      server.off("error", onListenError);
+      const addr = server.address() as AddressInfo | null;
+      boundPort = addr?.port ?? port;
+      resolve({ url: `http://${hostForUrl}:${boundPort}`, server });
     });
   });
 }
@@ -166,17 +431,56 @@ async function handleApi(
 
   // Open or create a local vault by directory path
   if (req.method === "POST" && pathname === "/api/vaults/open") {
-    const body = (await readJsonBody(req)) as { dir?: string; schema?: KolvConfig["schema"]; vaultName?: string };
-    if (!body.dir?.trim()) {
-      sendJson(res, 400, { error: "Missing `dir` path" });
-      return;
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof body.dir !== "string" || !body.dir.trim()) {
+      throw new HttpError(400, "Missing `dir` path");
     }
+    if (body.schema !== undefined && (typeof body.schema !== "string" || !VALID_SCHEMAS.has(body.schema as VaultSchema))) {
+      throw new HttpError(400, `Invalid schema: ${String(body.schema)}`);
+    }
+    if (body.vaultName !== undefined && typeof body.vaultName !== "string") {
+      throw new HttpError(400, "vaultName must be a string");
+    }
+
     const resolved = path.resolve(body.dir.trim());
+    if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
+      throw new HttpError(400, `Path is not a directory: ${resolved}`);
+    }
+
+    // Reuse already-open vault for the same resolved directory (avoids SQLite handle leaks)
+    for (const existing of registry.values()) {
+      if (existing.dir === resolved) {
+        const cfg = existing.vault.getConfig();
+        sendJson(res, 200, { id: existing.id, label: cfg.vaultName, dir: resolved, schema: cfg.schema });
+        return;
+      }
+    }
+
+    const id = `local-${createHash("sha256").update(resolved).digest("hex").slice(0, 12)}`;
     const vault = new KolvVault(resolved);
-    const cfg = vault.init({ schema: body.schema ?? "personal", vaultName: body.vaultName });
-    const id = `local-${Buffer.from(resolved).toString("base64url").slice(0, 10)}`;
-    registry.set(id, { id, label: cfg.vaultName, kind: "workspace", dir: resolved, vault });
-    sendJson(res, 200, { id, label: cfg.vaultName, dir: resolved, schema: cfg.schema });
+    try {
+      const cfg = vault.init({
+        schema: (body.schema as VaultSchema | undefined) ?? "personal",
+        vaultName: typeof body.vaultName === "string" && body.vaultName.trim() ? body.vaultName.trim() : undefined,
+      });
+      const prev = registry.get(id);
+      if (prev) {
+        try {
+          prev.vault.close();
+        } catch {
+          // ignore
+        }
+      }
+      registry.set(id, { id, label: cfg.vaultName, kind: "workspace", dir: resolved, vault });
+      sendJson(res, 200, { id, label: cfg.vaultName, dir: resolved, schema: cfg.schema });
+    } catch (err) {
+      try {
+        vault.close();
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
     return;
   }
 
@@ -210,7 +514,8 @@ async function handleApi(
 
   // Single Page
   if (req.method === "GET" && pathname.startsWith("/api/pages/")) {
-    const slug = decodeURIComponent(pathname.slice("/api/pages/".length));
+    const slug = decodePathSegment(pathname.slice("/api/pages/".length)).trim();
+    if (!slug) throw new HttpError(400, "Missing page slug");
     const page = vault.getPage(slug);
     if (!page) {
       sendJson(res, 404, { error: `Page not found: ${slug}` });
@@ -222,11 +527,11 @@ async function handleApi(
 
   // Save/Edit Page
   if (req.method === "PUT" && pathname.startsWith("/api/pages/")) {
-    const slug = decodeURIComponent(pathname.slice("/api/pages/".length));
-    const body = (await readJsonBody(req)) as { rawMarkdown?: string };
+    const slug = decodePathSegment(pathname.slice("/api/pages/".length)).trim();
+    if (!slug) throw new HttpError(400, "Missing page slug");
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     if (typeof body.rawMarkdown !== "string") {
-      sendJson(res, 400, { error: "Missing rawMarkdown" });
-      return;
+      throw new HttpError(400, "Missing rawMarkdown");
     }
     const page = vault.savePage(slug, body.rawMarkdown, `kolv(edit): update ${slug}`);
     sendJson(res, 200, { page, graph: vault.getGraph() });
@@ -241,9 +546,10 @@ async function handleApi(
     return;
   }
 
-  // Config update
+  // Config update (allowlisted & type-checked)
   if (req.method === "PATCH" && pathname === "/api/config") {
-    const patch = (await readJsonBody(req)) as Partial<KolvConfig>;
+    const raw = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const patch = sanitizeConfigPatch(raw);
     const updated = vault.updateConfig(patch);
     sendJson(res, 200, { config: updated });
     return;
@@ -251,21 +557,13 @@ async function handleApi(
 
   // Compile (returns full progress log + staged proposals)
   if (req.method === "POST" && pathname === "/api/compile") {
-    const body = (await readJsonBody(req)) as {
-      inputs?: CompileInput[];
-      force?: boolean;
-      autoMergeClean?: boolean;
-      runtime?: LLMRuntimeOptions;
-    };
-    if (!Array.isArray(body.inputs) || body.inputs.length === 0) {
-      sendJson(res, 400, { error: "Provide at least one compile input" });
-      return;
-    }
+    const body = await readJsonObject(req, COMPILE_MAX_BODY_BYTES);
+    const inputs = validateCompileInputs(body.inputs);
     const events: unknown[] = [];
-    const result = await vault.compile(body.inputs, {
-      force: body.force ?? true,
-      autoMergeClean: body.autoMergeClean ?? true,
-      runtime: body.runtime,
+    const result = await vault.compile(inputs, {
+      force: typeof body.force === "boolean" ? body.force : true,
+      autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
+      runtime: isPlainObject(body.runtime) ? (body.runtime as LLMRuntimeOptions) : undefined,
       onEvent: (ev) => events.push(ev),
     });
     sendJson(res, 200, { result, events, graph: vault.getGraph() });
@@ -274,33 +572,41 @@ async function handleApi(
 
   // Real-Time SSE Streaming Compile
   if (req.method === "POST" && pathname === "/api/compile/stream") {
-    const body = (await readJsonBody(req)) as {
-      inputs?: CompileInput[];
-      force?: boolean;
-      autoMergeClean?: boolean;
-      runtime?: LLMRuntimeOptions;
-    };
-    if (!Array.isArray(body.inputs) || body.inputs.length === 0) {
-      sendJson(res, 400, { error: "Provide at least one compile input" });
-      return;
-    }
+    const body = await readJsonObject(req, COMPILE_MAX_BODY_BYTES);
+    const inputs = validateCompileInputs(body.inputs);
 
-    res.writeHead(200, {
+    let closed = false;
+    res.on("close", () => {
+      closed = true;
+    });
+
+    const sseHeaders: Record<string, string> = {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
-      "Access-Control-Allow-Origin": "*",
-    });
+      "X-Content-Type-Options": "nosniff",
+    };
+    const reqOrigin = req.headers.origin;
+    if (reqOrigin && isAllowedOrigin(reqOrigin)) {
+      sseHeaders["Access-Control-Allow-Origin"] = reqOrigin;
+      sseHeaders["Vary"] = "Origin";
+    }
+    res.writeHead(200, sseHeaders);
 
     const writeSse = (event: string, data: unknown) => {
-      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      if (closed || res.writableEnded || res.destroyed) return;
+      try {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {
+        closed = true;
+      }
     };
 
     try {
-      const result = await vault.compile(body.inputs, {
-        force: body.force ?? true,
-        autoMergeClean: body.autoMergeClean ?? true,
-        runtime: body.runtime,
+      const result = await vault.compile(inputs, {
+        force: typeof body.force === "boolean" ? body.force : true,
+        autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
+        runtime: isPlainObject(body.runtime) ? (body.runtime as LLMRuntimeOptions) : undefined,
         onEvent: (ev) => {
           writeSse("progress", { ...ev, timestamp: new Date().toISOString() });
         },
@@ -309,24 +615,38 @@ async function handleApi(
     } catch (err) {
       writeSse("error", { error: err instanceof Error ? err.message : String(err) });
     } finally {
-      res.end();
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
     }
     return;
   }
 
-  // Batch Accept Proposals (all pending or only safe non-contradiction ones)
+  // Batch Accept Proposals (all pending or only safe non-contradiction ones; resilient to partial failures)
   if (req.method === "POST" && pathname === "/api/proposals/accept-all") {
-    const body = (await readJsonBody(req)) as { onlySafe?: boolean };
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const onlySafe = Boolean(body.onlySafe);
     const pending = vault.listProposals("pending");
-    const targets = body.onlySafe ? pending.filter((p) => p.contradictions.length === 0) : pending;
+    const targets = onlySafe ? pending.filter((p) => p.contradictions.length === 0) : pending;
     const acceptedSlugs: string[] = [];
+    const failed: Array<{ id: string; targetSlug: string; error: string }> = [];
+
     for (const prop of targets) {
-      const { page } = vault.acceptProposal(prop.id);
-      acceptedSlugs.push(page.slug);
+      try {
+        const { page } = vault.acceptProposal(prop.id);
+        acceptedSlugs.push(page.slug);
+      } catch (err) {
+        failed.push({
+          id: prop.id,
+          targetSlug: prop.targetSlug,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
     sendJson(res, 200, {
       acceptedCount: acceptedSlugs.length,
       acceptedSlugs,
+      failed,
       graph: vault.getGraph(),
       gitHistory: vault.getGitHistory(8),
     });
@@ -334,38 +654,52 @@ async function handleApi(
   }
 
   // Accept Proposal
-  if (req.method === "POST" && pathname.match(/^\/api\/proposals\/[^/]+\/accept$/)) {
-    const id = decodeURIComponent(pathname.split("/")[3]);
-    const body = (await readJsonBody(req)) as { editedContent?: string };
-    const outcome = vault.acceptProposal(id, body.editedContent);
-    sendJson(res, 200, { ...outcome, graph: vault.getGraph(), gitHistory: vault.getGitHistory(8) });
+  if (req.method === "POST" && /^\/api\/proposals\/[^/]+\/accept$/.test(pathname)) {
+    const id = decodePathSegment(pathname.split("/")[3]);
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (body.editedContent !== undefined && typeof body.editedContent !== "string") {
+      throw new HttpError(400, "editedContent must be a string");
+    }
+    try {
+      const outcome = vault.acceptProposal(id, body.editedContent, {
+        force: Boolean(body.force),
+      });
+      sendJson(res, 200, { ...outcome, graph: vault.getGraph(), gitHistory: vault.getGitHistory(8) });
+    } catch (err) {
+      throw mapProposalError(err);
+    }
     return;
   }
 
   // Reject Proposal
-  if (req.method === "POST" && pathname.match(/^\/api\/proposals\/[^/]+\/reject$/)) {
-    const id = decodeURIComponent(pathname.split("/")[3]);
-    const proposal = vault.rejectProposal(id);
-    sendJson(res, 200, { proposal, graph: vault.getGraph() });
+  if (req.method === "POST" && /^\/api\/proposals\/[^/]+\/reject$/.test(pathname)) {
+    const id = decodePathSegment(pathname.split("/")[3]);
+    try {
+      const proposal = vault.rejectProposal(id);
+      sendJson(res, 200, { proposal, graph: vault.getGraph() });
+    } catch (err) {
+      throw mapProposalError(err);
+    }
     return;
   }
 
   // Test LLM model connection
   if (req.method === "POST" && pathname === "/api/test-connection") {
-    const body = (await readJsonBody(req)) as { runtime?: LLMRuntimeOptions };
-    const result = await testLLMConnection(vault.getConfig(), body.runtime);
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const runtime = isPlainObject(body.runtime) ? (body.runtime as LLMRuntimeOptions) : undefined;
+    const result = await testLLMConnection(vault.getConfig(), runtime);
     sendJson(res, 200, result);
     return;
   }
 
   // Grounded Q&A
   if (req.method === "POST" && pathname === "/api/ask") {
-    const body = (await readJsonBody(req)) as { question?: string; runtime?: LLMRuntimeOptions };
-    if (!body.question?.trim()) {
-      sendJson(res, 400, { error: "Missing question" });
-      return;
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof body.question !== "string" || !body.question.trim()) {
+      throw new HttpError(400, "Missing question");
     }
-    const answer = await vault.ask(body.question.trim(), body.runtime);
+    const runtime = isPlainObject(body.runtime) ? (body.runtime as LLMRuntimeOptions) : undefined;
+    const answer = await vault.ask(body.question.trim(), runtime);
     sendJson(res, 200, answer);
     return;
   }
@@ -382,7 +716,7 @@ async function handleApi(
     };
     sendJson(res, 200, {
       vaultDir: active.dir,
-      claudeCodeCmd: `claude mcp add kolv -- npx -y kolv mcp "${active.dir}"`,
+      claudeCodeCmd: `claude mcp add kolv -- npx -y kolv mcp ${shellSingleQuote(active.dir)}`,
       jsonConfig: JSON.stringify(mcpSnippet, null, 2),
     });
     return;
@@ -391,38 +725,134 @@ async function handleApi(
   sendJson(res, 404, { error: `Unknown API route: ${pathname}` });
 }
 
-function serveStatic(rootDir: string, pathname: string, res: http.ServerResponse): void {
-  const safePath = pathname === "/" ? "/index.html" : pathname;
-  let target = path.join(rootDir, safePath);
-  if (!target.startsWith(rootDir) || !fs.existsSync(target) || fs.statSync(target).isDirectory()) {
-    target = path.join(rootDir, "index.html");
+function serveStatic(rootDir: string, method: string, pathname: string, res: http.ServerResponse): void {
+  if (method !== "GET" && method !== "HEAD") {
+    sendJson(res, 405, { error: "Method Not Allowed" });
+    return;
   }
+
+  const decoded = decodePathSegment(pathname);
+  if (decoded.includes("\0")) {
+    throw new HttpError(400, "Invalid path");
+  }
+
+  const resolvedRoot = fs.realpathSync(path.resolve(rootDir));
+  const relPath = decoded === "/" ? "index.html" : decoded.replace(/^\/+/, "");
+  let target = path.resolve(resolvedRoot, relPath);
+
+  const isInsideRoot = (candidate: string): boolean => {
+    if (candidate !== resolvedRoot && !candidate.startsWith(resolvedRoot + path.sep)) return false;
+    try {
+      const real = fs.realpathSync(candidate);
+      return real === resolvedRoot || real.startsWith(resolvedRoot + path.sep);
+    } catch {
+      return false;
+    }
+  };
+
+  if (!isInsideRoot(target) || !fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+    target = path.join(resolvedRoot, "index.html");
+  }
+
+  if (!fs.existsSync(target)) {
+    sendJson(res, 404, { error: "Static asset not found" });
+    return;
+  }
+
   const ext = path.extname(target).toLowerCase();
-  res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
-  fs.createReadStream(target).pipe(res);
+  res.writeHead(200, {
+    "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+    "X-Content-Type-Options": "nosniff",
+  });
+
+  if (method === "HEAD") {
+    res.end();
+    return;
+  }
+
+  const stream = fs.createReadStream(target);
+  stream.on("error", () => {
+    if (!res.headersSent) {
+      sendJson(res, 404, { error: "Failed to read static asset" });
+    } else if (!res.writableEnded && !res.destroyed) {
+      res.destroy();
+    }
+  });
+  res.on("close", () => {
+    stream.destroy();
+  });
+  stream.pipe(res);
 }
 
-function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+function readJsonObject(req: http.IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
+    let totalBytes = 0;
+    let settled = false;
+
+    const finishReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const finishResolve = (obj: Record<string, unknown>) => {
+      if (settled) return;
+      settled = true;
+      resolve(obj);
+    };
+
+    req.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxBytes) {
+        req.pause();
+        finishReject(new HttpError(413, `Request body exceeds limit (${Math.round(maxBytes / (1024 * 1024))} MB)`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
     req.on("end", () => {
+      if (settled) return;
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       if (!raw) {
-        resolve({});
+        finishResolve({});
         return;
       }
       try {
-        resolve(JSON.parse(raw));
+        const parsed = JSON.parse(raw) as unknown;
+        if (!isPlainObject(parsed)) {
+          finishReject(new HttpError(400, "JSON request body must be an object"));
+          return;
+        }
+        finishResolve(parsed);
       } catch (err) {
-        reject(new Error(`Invalid JSON body: ${err instanceof Error ? err.message : String(err)}`));
+        finishReject(new HttpError(400, `Invalid JSON body: ${err instanceof Error ? err.message : String(err)}`));
       }
     });
-    req.on("error", reject);
+
+    req.on("aborted", () => {
+      finishReject(new HttpError(400, "Request aborted by client"));
+    });
+
+    req.on("close", () => {
+      if (!settled && !req.complete) {
+        finishReject(new HttpError(400, "Connection closed before request completed"));
+      }
+    });
+
+    req.on("error", (err) => {
+      finishReject(err instanceof Error ? err : new Error(String(err)));
+    });
   });
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  if (res.writableEnded || res.destroyed) return;
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+  });
   res.end(JSON.stringify(payload));
 }
