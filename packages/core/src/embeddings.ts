@@ -30,6 +30,7 @@ const CONCEPT_GROUPS: string[][] = [
   ["graph", "wikilink", "backlink", "node", "edge", "mermaid", "architecture", "图谱", "双链", "架构"],
   ["markdown", "obsidian", "vault", "local", "sovereignty", "privacy", "本地", "隐私", "笔记"],
   ["compiler", "compile", "ingest", "pdf", "youtube", "bilibili", "codebase", "编译", "解析", "代码库"],
+  ["start", "startup", "quickstart", "run", "launch", "serve", "dev", "install", "setup", "cli", "command", "script", "gateway", "启动", "运行", "安装", "命令", "入门"],
 ];
 
 const TOKEN_TO_GROUP = new Map<string, number>();

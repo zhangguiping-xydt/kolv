@@ -614,7 +614,7 @@ async function compileCodebaseDeep(
     slug: onboardingSlug,
     title: `${analysis.repoName} Reading Guide`,
     category: "Onboarding",
-    tags: ["reading-guide", "pagerank", "codebase", slugify(analysis.repoName)],
+    tags: ["reading-guide", "quickstart", "startup", "cli", "pagerank", "codebase", slugify(analysis.repoName)],
     summary: `PageRank-ordered reading guide and Git commit timeline for ${analysis.repoName}.`,
     updatedAt: now,
     sources: [analysis.rootPath],
@@ -677,8 +677,15 @@ async function compileSingleModuleDeep(
   // Detect real stale-doc drift if previously documented exported symbols disappeared
   const contradictions: Contradiction[] = [];
   if (existing && mod.exports.length > 0) {
-    const oldBackticks = Array.from(existing.body.matchAll(/`([A-Z][A-Za-z0-9_]{3,})`/g)).map((m) => m[1]);
-    const currentSet = new Set(mod.exports);
+    const exportSectionMatch = existing.body.match(
+      /##\s+Exported Public Interface\s*\n([\s\S]*?)(?=\n##\s+|$)/i
+    );
+    const scanText = exportSectionMatch ? exportSectionMatch[1] : "";
+    const oldBackticks = Array.from(scanText.matchAll(/`([A-Z][A-Za-z0-9_]{3,})`/g)).map((m) => m[1]);
+    const currentSet = new Set([
+      ...mod.exports,
+      ...mod.topFiles.flatMap((f) => f.exports),
+    ]);
     const removed = Array.from(new Set(oldBackticks)).filter(
       (sym) => !currentSet.has(sym) && !["PageRank", "SQLite", "FTS5", "Mermaid", "Markdown", "GitHub"].includes(sym)
     );

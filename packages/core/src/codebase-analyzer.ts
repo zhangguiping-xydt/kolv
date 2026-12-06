@@ -593,12 +593,58 @@ function buildModuleMermaid(
 }
 
 function extractQuickStartFromReadme(readme: string): string {
-  // Capture Quick Start / Getting Started / Install / Usage / Running section if present
-  const sectionMatch = readme.match(
-    /^#{1,3}\s+.*?(?:quick\s*start|getting\s*started|install|usage|running|how\s+to\s+run|快速开始|启动|安装)[^\n]*\n([\s\S]{0,2200}?)(?=\n#{1,2}\s+|$)/im
-  );
-  if (sectionMatch) return sectionMatch[0].trim().slice(0, 2000);
-  // Otherwise capture first 2 fenced shell/bash code blocks
+  const lines = readme.split(/\r?\n/);
+  const headingRe =
+    /^(#{1,3})\s+.*?(?:quick\s*start|getting\s*started|install|usage|running|how\s+to\s+run|快速开始|启动|安装)/i;
+  const anyHeadingRe = /^(#{1,3})\s+/;
+  const sections: string[] = [];
+
+  let inFence = false;
+  let capturingLevel = 0;
+  let buffer: string[] = [];
+
+  const flush = () => {
+    const text = buffer.join("\n").trim();
+    if (text) sections.push(text);
+    buffer = [];
+    capturingLevel = 0;
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      inFence = !inFence;
+      if (capturingLevel > 0) buffer.push(line);
+      continue;
+    }
+
+    if (!inFence) {
+      const hMatch = line.match(anyHeadingRe);
+      if (hMatch) {
+        const level = hMatch[1].length;
+        if (capturingLevel > 0 && level <= capturingLevel) {
+          flush();
+          if (sections.length >= 2) break;
+        }
+        if (capturingLevel === 0 && headingRe.test(line)) {
+          capturingLevel = level;
+          buffer.push(line);
+          continue;
+        }
+      }
+    }
+
+    if (capturingLevel > 0) {
+      buffer.push(line);
+    }
+  }
+  if (capturingLevel > 0 && sections.length < 2) flush();
+
+  if (sections.length > 0) {
+    return sections.join("\n\n").slice(0, 2800).trim();
+  }
+
+  // Fallback: capture first 2 fenced shell/bash code blocks
   const codeBlocks = Array.from(readme.matchAll(/```(?:bash|sh|zsh|shell|console)?\n([\s\S]*?)```/gi))
     .slice(0, 2)
     .map((m) => "```bash\n" + m[1].trim() + "\n```");

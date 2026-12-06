@@ -235,9 +235,21 @@ export class KolvIndexDB {
       }));
     }
 
-    // 1. Lexical ranking (SQLite FTS5 BM25)
+    // 1. Lexical ranking (SQLite FTS5 BM25 + CJK bigram substring boost)
     const lexicalRank = new Map<string, { rank: number; snippet: string }>();
-    const ftsQuery = cleaned.map((t) => `"${t}"*`).join(" OR ");
+    const ftsTerms = new Set<string>();
+    const cjkBigrams: string[] = [];
+    for (const tok of cleaned) {
+      ftsTerms.add(tok);
+      if (/[\u4e00-\u9fff]{2,}/.test(tok)) {
+        for (let i = 0; i < tok.length - 1; i++) {
+          const bi = tok.slice(i, i + 2);
+          ftsTerms.add(bi);
+          cjkBigrams.push(bi);
+        }
+      }
+    }
+    const ftsQuery = Array.from(ftsTerms).map((t) => `"${t}"*`).join(" OR ");
     try {
       const ftsRows = this.db
         .prepare(`
@@ -257,6 +269,19 @@ export class KolvIndexDB {
       });
     } catch {
       // ignore malformed FTS query
+    }
+
+    // Boost exact Chinese bigram hits inside title/body (SQLite unicode61 doesn't segment Chinese words)
+    const cjkHitBonus = new Map<string, number>();
+    if (cjkBigrams.length > 0) {
+      const likeStmt = this.db.prepare("SELECT slug FROM pages WHERE title LIKE ? OR body LIKE ?");
+      for (const bi of cjkBigrams) {
+        const pat = `%${bi}%`;
+        const rows = likeStmt.all(pat, pat) as Array<{ slug: string }>;
+        for (const r of rows) {
+          cjkHitBonus.set(r.slug, (cjkHitBonus.get(r.slug) ?? 0) + 1);
+        }
+      }
     }
 
     // 2. Semantic Vector ranking (cosine similarity against stored embeddings)
@@ -319,9 +344,11 @@ export class KolvIndexDB {
       if (!meta) continue;
       const lex = lexicalRank.get(slug);
       const vec = vectorRank.get(slug);
+      const cjkBonus = (cjkHitBonus.get(slug) ?? 0) * 0.012;
       const rrfScore =
         (lex ? 1.15 / (K + lex.rank) : 0) +
-        (vec ? 1.1 / (K + vec.rank) + vec.sim * 0.02 : 0);
+        (vec ? 1.1 / (K + vec.rank) + vec.sim * 0.02 : 0) +
+        cjkBonus;
 
       const matchMode: SearchHit["matchMode"] =
         lex && vec ? "hybrid" : lex ? "lexical" : "vector";

@@ -141,6 +141,20 @@ test("DeepWiki multi-pass codebase analyzer & compiler produces Mermaid architec
     assert.equal(autoMergedRes.autoMerged.length, 1);
     assert.equal(autoMergedRes.heldForReview.length, 0);
     assert.ok(vault.getPage("clean-note-auto-merge"), "Clean note should be auto-merged into wiki/");
+
+    // Accept all initial codebase pages, then recompile unchanged repo -> must NOT trigger false-positive drift
+    for (const p of vault.listProposals("pending")) {
+      vault.acceptProposal(p.id);
+    }
+    const recompiled = await vault.compile([{ kind: "codebase", value: repoRoot, title: "kolv" }], {
+      force: true,
+      autoMergeClean: true,
+    });
+    assert.equal(recompiled.heldForReview.length, 0, "Recompiling unchanged codebase must not emit false-positive contradictions");
+
+    // Mixed Chinese+English startup query must rank Reading Guide #1
+    const startupHits = vault.search("怎么启动kolv", 5);
+    assert.ok(startupHits.length > 0 && startupHits[0].slug === "kolv-reading-guide", `Expected kolv-reading-guide #1, got ${startupHits[0]?.slug}`);
     vault.close();
   } finally {
     fs.rmSync(tmpVaultDir, { recursive: true, force: true });
