@@ -1,0 +1,228 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { startKolvServer } from "./server.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const cliEntry = path.resolve(__dirname, "index.js");
+
+function rawHttpRequest(options: {
+  port: number;
+  method?: string;
+  path: string;
+  headers?: Record<string, string>;
+  body?: string;
+}): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: options.port,
+        method: options.method ?? "GET",
+        path: options.path,
+        headers: options.headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      }
+    );
+    req.on("error", reject);
+    if (options.body) req.write(options.body);
+    req.end();
+  });
+}
+
+test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & SSE compile", async () => {
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-cli-srv-test-"));
+  const { server, url } = await startKolvServer({ port: 0, host: "127.0.0.1", vaultDir: tmpVault });
+  const port = Number(new URL(url).port);
+
+  try {
+    // 1. DNS-rebinding Host header guard
+    const evilHost = await rawHttpRequest({
+      port,
+      path: "/api/vaults",
+      headers: { Host: "evil.attacker.com:4789" },
+    });
+    assert.equal(evilHost.status, 403);
+    assert.match(evilHost.body, /Forbidden Host header/);
+
+    // 2. Cross-origin Origin & Sec-Fetch-Site guards
+    const evilOrigin = await rawHttpRequest({
+      port,
+      path: "/api/vaults",
+      headers: { Host: `127.0.0.1:${port}`, Origin: "https://evil.example" },
+    });
+    assert.equal(evilOrigin.status, 403);
+
+    const crossSite = await rawHttpRequest({
+      port,
+      path: "/api/vaults",
+      headers: { Host: `127.0.0.1:${port}`, "Sec-Fetch-Site": "cross-site" },
+    });
+    assert.equal(crossSite.status, 403);
+
+    // 3. Unknown vault returns 404 (not silent fallback)
+    const missingVault = await fetch(`${url}/api/state?vault=does-not-exist`);
+    assert.equal(missingVault.status, 404);
+
+    // 4. PATCH /api/config blocks apiKeyEnv mutation & rejects invalid types
+    const blockApiKeyEnv = await fetch(`${url}/api/config?vault=workspace`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKeyEnv: "AWS_SECRET_ACCESS_KEY" }),
+    });
+    assert.equal(blockApiKeyEnv.status, 400);
+
+    const badProtocol = await fetch(`${url}/api/config?vault=workspace`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: "file:///etc/passwd" }),
+    });
+    assert.equal(badProtocol.status, 400);
+
+    // 5. POST /api/ask rejects malformed runtime types with 400 (never 500)
+    const badRuntime = await fetch(`${url}/api/ask?vault=workspace`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "hello", runtime: { model: 12345 } }),
+    });
+    assert.equal(badRuntime.status, 400);
+
+    const badEmbedRuntime = await fetch(`${url}/api/ask?vault=workspace`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question: "hello",
+        runtime: { embedding: { provider: "openai", baseUrl: "javascript:alert(1)" } },
+      }),
+    });
+    assert.equal(badEmbedRuntime.status, 400);
+
+    // 6. Oversized payload (> 2 MB on /api/ask) flushes clean HTTP 413 JSON without ECONNRESET
+    const hugeBody = JSON.stringify({ question: "x".repeat(2_300_000) });
+    const tooLarge = await rawHttpRequest({
+      port,
+      method: "POST",
+      path: "/api/ask?vault=workspace",
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        "Content-Type": "application/json",
+        "Content-Length": String(Buffer.byteLength(hugeBody)),
+      },
+      body: hugeBody,
+    });
+    assert.equal(tooLarge.status, 413);
+    assert.match(tooLarge.body, /exceeds limit/i);
+
+    // 7. Static path traversal blocked & nosniff header set
+    const traversal = await rawHttpRequest({
+      port,
+      path: "/..%2f..%2fpackage.json",
+      headers: { Host: `127.0.0.1:${port}` },
+    });
+    assert.equal(traversal.headers["x-content-type-options"], "nosniff");
+    assert.ok(!traversal.body.includes('"kolv-monorepo"'), "Path traversal must never expose repository package.json");
+
+    // 8. Real-time SSE compile stream -> stages proposal -> stale 409 check -> force overwrite recovery
+    const sseRes = await fetch(`${url}/api/compile/stream?vault=workspace`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        autoMergeClean: false,
+        force: true,
+        inputs: [
+          {
+            kind: "text",
+            name: "Alpha Architecture",
+            value: "# Alpha Architecture\n\nAlpha runs on SQLite WAL mode with zero external services.",
+          },
+        ],
+      }),
+    });
+    assert.equal(sseRes.status, 200);
+    assert.match(sseRes.headers.get("content-type") ?? "", /text\/event-stream/);
+    const sseText = await sseRes.text();
+    assert.match(sseText, /event: progress/);
+    assert.match(sseText, /event: complete/);
+
+    const stateRes = await fetch(`${url}/api/state?vault=workspace`);
+    assert.equal(stateRes.status, 200);
+    const stateData = (await stateRes.json()) as {
+      proposals: Array<{ id: string; targetSlug: string }>;
+    };
+    assert.ok(stateData.proposals.length >= 1, "SSE compile with autoMergeClean:false must stage a proposal");
+    const prop = stateData.proposals[0];
+
+    // Simulate concurrent manual creation of target page to trigger 409 stale proposal protection
+    const saveRes = await fetch(`${url}/api/pages/${encodeURIComponent(prop.targetSlug)}?vault=workspace`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        rawMarkdown: "---\ntitle: Manual Override\ncategory: Notes\ntags: [manual]\nsummary: Manual edit\n---\n\n# Manual Override\n\nManual content.\n",
+      }),
+    });
+    assert.equal(saveRes.status, 200);
+
+    const staleAccept = await fetch(`${url}/api/proposals/${encodeURIComponent(prop.id)}/accept?vault=workspace`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(staleAccept.status, 409, "Accepting stale proposal without force must return 409");
+
+    const forcedAccept = await fetch(`${url}/api/proposals/${encodeURIComponent(prop.id)}/accept?vault=workspace`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: true }),
+    });
+    assert.equal(forcedAccept.status, 200, "Accepting stale proposal with force:true must succeed");
+  } finally {
+    await new Promise<void>((resolve) => {
+      server.closeAllConnections?.();
+      server.close(() => resolve());
+    });
+    fs.rmSync(tmpVault, { recursive: true, force: true });
+  }
+});
+
+test("CLI init --no-git & compile --provider validation", () => {
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-cli-cmd-test-"));
+  try {
+    execFileSync(process.execPath, [cliEntry, "init", tmpVault, "--schema", "codebase", "--no-git"], {
+      stdio: "pipe",
+    });
+    assert.equal(fs.existsSync(path.join(tmpVault, ".git")), false, "--no-git must not create nested .git");
+    const cfg = JSON.parse(fs.readFileSync(path.join(tmpVault, ".kolv", "config.json"), "utf8")) as {
+      autoGitCommit: boolean;
+      schema: string;
+    };
+    assert.equal(cfg.autoGitCommit, false);
+    assert.equal(cfg.schema, "codebase");
+
+    assert.throws(
+      () =>
+        execFileSync(
+          process.execPath,
+          [cliEntry, "compile", ".", "--vault", tmpVault, "--provider", "invalid-provider"],
+          { stdio: "pipe" }
+        ),
+      /Invalid --provider/
+    );
+  } finally {
+    fs.rmSync(tmpVault, { recursive: true, force: true });
+  }
+});

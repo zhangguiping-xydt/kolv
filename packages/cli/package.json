@@ -10,6 +10,7 @@
   },
   "files": [
     "dist",
+    "!dist/**/*.test.*",
     "web-dist",
     "README.md",
     "LICENSE"
@@ -35,7 +36,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepack": "node ../../scripts/stage-cli-bundle.mjs",
     "start": "node dist/index.js",
-    "test": "echo 'cli tests ok'",
+    "test": "node --test dist/**/*.test.js",
     "clean": "rm -rf dist web-dist README.md LICENSE"
   },
   "dependencies": {

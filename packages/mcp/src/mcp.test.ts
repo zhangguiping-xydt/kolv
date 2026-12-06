@@ -1,0 +1,131 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { KolvVault } from "@kolv/core";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const mcpEntry = path.resolve(__dirname, "index.js");
+
+function getFirstText(result: unknown): string {
+  const obj = result && typeof result === "object" ? (result as { content?: unknown }) : {};
+  const arr = Array.isArray(obj.content) ? obj.content : [];
+  const first = arr[0] as { type?: string; text?: string } | undefined;
+  return first?.text ?? "";
+}
+
+test("MCP stdio server: tools/list, search, read, graph, contradictions, propose & cross-process refresh", async () => {
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-mcp-test-"));
+  const seedVault = new KolvVault(tmpVault);
+  seedVault.init({ schema: "codebase", autoGitCommit: false });
+  seedVault.savePage(
+    "core-architecture",
+    "---\ntitle: Core Architecture\ncategory: Architecture\ntags: [architecture, sqlite]\nsummary: Core system uses SQLite WAL mode.\n---\n\n# Core Architecture\n\nLinks to [[storage-engine]].\n"
+  );
+  seedVault.savePage(
+    "storage-engine",
+    "---\ntitle: Storage Engine\ncategory: Architecture\ntags: [storage, wal]\nsummary: Embedded SQLite FTS5 storage.\n---\n\n# Storage Engine\n\nBacked by [[core-architecture]].\n"
+  );
+  seedVault.close();
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [mcpEntry, "--vault", tmpVault],
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "kolv-mcp-test-client", version: "1.0.0" });
+
+  try {
+    await client.connect(transport);
+
+    // 1. Verify all 5 tools are exposed
+    const listed = await client.listTools();
+    const names = listed.tools.map((t) => t.name).sort();
+    assert.deepEqual(names, [
+      "kolv_graph_neighbors",
+      "kolv_list_contradictions",
+      "kolv_propose_knowledge",
+      "kolv_read_page",
+      "kolv_search",
+    ]);
+
+    // 2. Hybrid search returns seeded page
+    const searchRes = await client.callTool({
+      name: "kolv_search",
+      arguments: { query: "SQLite WAL", limit: 5 },
+    });
+    assert.notEqual(searchRes.isError, true);
+    assert.match(getFirstText(searchRes), /core-architecture/);
+
+    // 3. Read page works; missing page returns structured isError:true without crashing
+    const readRes = await client.callTool({
+      name: "kolv_read_page",
+      arguments: { slug: "core-architecture" },
+    });
+    assert.notEqual(readRes.isError, true);
+    assert.match(getFirstText(readRes), /Links to \[\[storage-engine\]\]/);
+
+    const missingRead = await client.callTool({
+      name: "kolv_read_page",
+      arguments: { slug: "does-not-exist" },
+    });
+    assert.equal(missingRead.isError, true);
+
+    // 4. Graph neighbors returns linked neighbor; missing center returns isError:true
+    const neighbors = await client.callTool({
+      name: "kolv_graph_neighbors",
+      arguments: { slug: "core-architecture", depth: 1 },
+    });
+    assert.notEqual(neighbors.isError, true);
+    assert.match(getFirstText(neighbors), /storage-engine/);
+
+    const missingNeighbors = await client.callTool({
+      name: "kolv_graph_neighbors",
+      arguments: { slug: "nonexistent-node", depth: 1 },
+    });
+    assert.equal(missingNeighbors.isError, true);
+
+    // 5. Cross-process out-of-band disk edit is automatically detected via refreshIfStale()
+    fs.writeFileSync(
+      path.join(tmpVault, "wiki", "live-hotfix.md"),
+      "---\ntitle: Live Hotfix\ncategory: Ops\ntags: [hotfix, nebulacode]\nsummary: Added externally while MCP server was running.\n---\n\n# Live Hotfix\n\nUnique token: nebulacode.\n",
+      "utf8"
+    );
+    const liveSearch = await client.callTool({
+      name: "kolv_search",
+      arguments: { query: "nebulacode", limit: 5 },
+    });
+    assert.notEqual(liveSearch.isError, true);
+    assert.match(getFirstText(liveSearch), /live-hotfix/);
+
+    // 6. Agent proposal stages into Review Inbox and shows up in contradictions check if conflicting
+    const proposeRes = await client.callTool({
+      name: "kolv_propose_knowledge",
+      arguments: {
+        slug: "core-architecture",
+        title: "Core Architecture",
+        category: "Architecture",
+        tags: ["architecture", "concurrency"],
+        body: "# Core Architecture\n\nDeprecated SQLite WAL mode in favor of single-writer lock.",
+        reason: "Document concurrency finding",
+        agentName: "test-agent",
+      },
+    });
+    assert.notEqual(proposeRes.isError, true);
+    assert.match(getFirstText(proposeRes), /"staged": true/);
+
+    const contradictions = await client.callTool({
+      name: "kolv_list_contradictions",
+      arguments: {},
+    });
+    assert.notEqual(contradictions.isError, true);
+    assert.match(getFirstText(contradictions), /core-architecture/);
+  } finally {
+    await client.close();
+    fs.rmSync(tmpVault, { recursive: true, force: true });
+  }
+});

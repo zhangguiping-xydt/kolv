@@ -10,7 +10,8 @@
     "kolv-mcp": "./dist/index.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.test.*"
   ],
   "exports": {
     ".": {
@@ -35,7 +36,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "echo 'mcp tests ok'",
+    "test": "node --test dist/**/*.test.js",
     "clean": "rm -rf dist"
   },
   "dependencies": {
