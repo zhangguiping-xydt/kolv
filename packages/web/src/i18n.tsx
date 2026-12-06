@@ -170,8 +170,10 @@ const EN = {
   toastAutoMerged: "Auto-merged {merged} page(s) into wiki · {held} conflict(s) held for review",
   testConnectionBtn: "Test Model Connection",
   testingConnectionBtn: "Testing...",
-  settingsSavedHint: "Settings persist locally in your browser (survives refresh).",
+  settingsSavedHint: "Provider & model persist locally; API Key is kept in this tab session (survives refresh).",
   clearKeyBtn: "Clear Key",
+  saveSettingsBtn: "Save & Close",
+  toastSettingsSaved: "Settings saved for this session",
 
   // Cmd+K & Drag-Drop & Smart Auto-Merge
   cmdkTrigger: "Quick actions & search...",
@@ -373,8 +375,10 @@ const ZH: Record<I18nKey, string> = {
   toastAutoMerged: "已自动合入 {merged} 篇无冲突百科 · {held} 处矛盾待审核",
   testConnectionBtn: "测试模型连通性",
   testingConnectionBtn: "测试中...",
-  settingsSavedHint: "配置已自动保存在本地浏览器（刷新不丢失）。",
+  settingsSavedHint: "模型与地址本地持久化；API Key 保存在当前标签页会话中（刷新不丢失，关闭标签页自动清除）。",
   clearKeyBtn: "清空 Key",
+  saveSettingsBtn: "保存并关闭",
+  toastSettingsSaved: "系统设置已保存",
 
   // Cmd+K & Drag-Drop & Smart Auto-Merge
   cmdkTrigger: "搜索词条 / 命令...",

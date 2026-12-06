@@ -156,12 +156,14 @@ export function SettingsModal({
   runtime,
   onChange,
   onOpenLocalVault,
+  onSaved,
   onClose,
 }: {
   vaultId: string;
   runtime: RuntimeConfig;
   onChange: (next: RuntimeConfig) => void;
   onOpenLocalVault: (dir: string, schema: "personal" | "codebase") => Promise<void>;
+  onSaved?: () => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -427,6 +429,21 @@ export function SettingsModal({
               className="mt-2.5 w-full rounded-xl border border-indigo-500/40 bg-indigo-500/15 py-2 font-medium text-indigo-300 hover:bg-indigo-500/25 disabled:opacity-40"
             >
               {opening ? t("openingVaultBtn") : t("openLocalVaultBtn")}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-white/8 pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                onChange(runtime);
+                onSaved?.();
+                onClose();
+              }}
+              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {t("saveSettingsBtn")}
             </button>
           </div>
         </div>

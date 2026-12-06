@@ -775,6 +775,7 @@ export function App() {
           runtime={runtime}
           onChange={setRuntime}
           onOpenLocalVault={handleOpenLocalVault}
+          onSaved={() => notify(t("toastSettingsSaved"), "success")}
           onClose={() => setShowSettings(false)}
         />
       )}
