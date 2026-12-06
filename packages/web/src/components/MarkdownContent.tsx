@@ -37,6 +37,18 @@ export function MarkdownContent({
       continue;
     }
 
+    // Hide internal Markdown HTML comments (e.g. <!-- kolv-metrics: ... -->)
+    if (trimmed.startsWith("<!--")) {
+      if (trimmed.includes("-->")) {
+        i++;
+        continue;
+      }
+      i++;
+      while (i < lines.length && !lines[i].includes("-->")) i++;
+      if (i < lines.length) i++;
+      continue;
+    }
+
     // Horizontal rule (---, ***, ___)
     if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       blocks.push(<hr key={`hr-${i}`} className="my-5 border-white/10" />);
