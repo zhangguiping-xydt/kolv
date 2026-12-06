@@ -397,6 +397,16 @@ export class KolvVault {
   }): ReviewProposal {
     fs.mkdirSync(this.proposalsDir, { recursive: true });
     const slug = slugify(params.targetSlug);
+    // Deduplicate: replace any older pending proposal targeting the exact same wiki page
+    for (const prev of this.listProposals("pending")) {
+      if (prev.targetSlug === slug) {
+        try {
+          fs.rmSync(path.join(this.proposalsDir, `${prev.id}.json`), { force: true });
+        } catch {
+          // ignore
+        }
+      }
+    }
     const existing = this.getPage(slug);
     const oldContent = existing?.rawMarkdown ?? "";
     const diff = computeLineDiff(oldContent, params.newContent);

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   KolvVault,
   seedDemoVault,
+  testLLMConnection,
   type CompileInput,
   type KolvConfig,
   type LLMRuntimeOptions,
@@ -327,6 +328,14 @@ async function handleApi(
     const id = decodeURIComponent(pathname.split("/")[3]);
     const proposal = vault.rejectProposal(id);
     sendJson(res, 200, { proposal, graph: vault.getGraph() });
+    return;
+  }
+
+  // Test LLM model connection
+  if (req.method === "POST" && pathname === "/api/test-connection") {
+    const body = (await readJsonBody(req)) as { runtime?: LLMRuntimeOptions };
+    const result = await testLLMConnection(vault.getConfig(), body.runtime);
+    sendJson(res, 200, result);
     return;
   }
 

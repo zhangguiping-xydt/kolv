@@ -44,6 +44,50 @@ function resolveApiKey(config: KolvConfig, runtime?: LLMRuntimeOptions): string 
   return undefined;
 }
 
+export async function testLLMConnection(
+  config: KolvConfig,
+  runtime?: LLMRuntimeOptions
+): Promise<{ ok: boolean; provider: LLMProvider; model: string; latencyMs: number; message: string }> {
+  const provider = runtime?.provider ?? config.provider;
+  const model = runtime?.model ?? config.model;
+  const t0 = Date.now();
+  if (provider === "local-heuristic") {
+    return { ok: true, provider, model: "local-heuristic", latencyMs: 1, message: "Offline zero-key compiler ready." };
+  }
+  try {
+    const reply = await callLLM(
+      config,
+      "Reply with exactly: OK",
+      "Ping",
+      runtime
+    );
+    if (!reply) {
+      return {
+        ok: false,
+        provider,
+        model,
+        latencyMs: Date.now() - t0,
+        message: `Missing API key for provider "${provider}".`,
+      };
+    }
+    return {
+      ok: true,
+      provider,
+      model,
+      latencyMs: Date.now() - t0,
+      message: `Connected (${Date.now() - t0}ms): ${reply.trim().slice(0, 60)}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      provider,
+      model,
+      latencyMs: Date.now() - t0,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 async function callLLM(
   config: KolvConfig,
   systemPrompt: string,
@@ -61,6 +105,7 @@ async function callLLM(
     const res = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
         model: model || "qwen2.5:7b",
         stream: false,
@@ -70,21 +115,26 @@ async function callLLM(
         ],
       }),
     });
-    if (!res.ok) throw new Error(`Ollama error ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new Error(`Ollama HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
     const data = (await res.json()) as { message?: { content?: string } };
     return data.message?.content ?? null;
   }
 
-  if (!apiKey) return null;
+  if (!apiKey) {
+    throw new Error(`No API key configured for ${provider}`);
+  }
 
   if (provider === "openai") {
-    const baseUrl = (runtime?.baseUrl ?? config.baseUrl ?? "https://api.openai.com/v1").replace(/\/$/, "");
-    const res = await fetch(`${baseUrl}/chat/completions`, {
+    const rawBase = (runtime?.baseUrl ?? config.baseUrl ?? "https://api.openai.com/v1").trim().replace(/\/$/, "");
+    const baseUrl = /\/v\d+$/i.test(rawBase) || rawBase.includes("/chat/completions") ? rawBase : `${rawBase}/v1`;
+    const endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
+      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
         model: model || "gpt-4o-mini",
         temperature: 0.2,
@@ -94,19 +144,22 @@ async function callLLM(
         ],
       }),
     });
-    if (!res.ok) throw new Error(`OpenAI error ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new Error(`OpenAI-compat HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
     return data.choices?.[0]?.message?.content ?? null;
   }
 
   if (provider === "anthropic") {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
+    const rawBase = (runtime?.baseUrl ?? config.baseUrl ?? "https://api.anthropic.com").trim().replace(/\/$/, "");
+    const endpoint = rawBase.endsWith("/v1/messages") ? rawBase : `${rawBase}/v1/messages`;
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
       },
+      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
         model: model || "claude-3-5-sonnet-latest",
         max_tokens: 4096,
@@ -114,7 +167,7 @@ async function callLLM(
         messages: [{ role: "user", content: userPrompt }],
       }),
     });
-    if (!res.ok) throw new Error(`Anthropic error ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new Error(`Anthropic HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
     const data = (await res.json()) as { content?: Array<{ text?: string }> };
     return data.content?.map((c) => c.text ?? "").join("\n") ?? null;
   }
@@ -126,13 +179,14 @@ async function callLLM(
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(45_000),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         }),
       }
     );
-    if (!res.ok) throw new Error(`Gemini error ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
@@ -206,6 +260,11 @@ export async function compileSourceToCandidates(
       };
 
       if (Array.isArray(parsed.pages) && parsed.pages.length > 0) {
+        onEvent?.({
+          stage: "synthesize",
+          message: `✓ LLM (${runtime?.provider ?? config.provider}:${runtime?.model ?? config.model}) synthesized ${parsed.pages.length} structured wiki page(s).`,
+          progress: 82,
+        });
         const now = new Date().toISOString();
         return parsed.pages.map((p) => {
           const slug = slugify(p.targetSlug || p.title);
@@ -239,8 +298,12 @@ export async function compileSourceToCandidates(
         });
       }
     }
-  } catch {
-    // Fall back gracefully to local heuristic compiler if LLM fails or returns malformed JSON
+  } catch (err) {
+    onEvent?.({
+      stage: "synthesize",
+      message: `⚠ LLM error (${err instanceof Error ? err.message : String(err)}) — falling back to local heuristic compiler.`,
+      progress: 75,
+    });
   }
 
   return compileLocallyHeuristic(source, existingPages, config);
@@ -279,16 +342,32 @@ async function compileCodebaseDeep(
   });
 
   let llmArchCommentary = "";
-  try {
-    const llmReply = await callLLM(
-      config,
-      "You are a Principal Software Architect writing a concise, deeply insightful architectural overview (2 short paragraphs) for a DeepWiki-style codebase encyclopedia. Use plain Markdown without an H1 title.",
-      `${analysis.renderedSnapshot}\n\nREADME:\n${analysis.readmeExcerpt.slice(0, 3000)}`,
-      runtime
-    );
-    if (llmReply) llmArchCommentary = llmReply.trim();
-  } catch {
-    // fallback cleanly to deterministic architectural prose
+  let llmFailedReason: string | null = null;
+  const activeProvider = runtime?.provider ?? config.provider;
+  if (activeProvider !== "local-heuristic") {
+    try {
+      const llmReply = await callLLM(
+        config,
+        "You are a Principal Software Architect writing a concise, deeply insightful architectural overview (2 short paragraphs) for a DeepWiki-style codebase encyclopedia. Use plain Markdown without an H1 title.",
+        `${analysis.renderedSnapshot}\n\nREADME:\n${analysis.readmeExcerpt.slice(0, 3000)}`,
+        runtime
+      );
+      if (llmReply) {
+        llmArchCommentary = llmReply.trim();
+        emit({
+          stage: "synthesize",
+          message: `✓ LLM (${activeProvider}:${runtime?.model ?? config.model}) authored global architecture commentary.`,
+          progress: 42,
+        });
+      }
+    } catch (err) {
+      llmFailedReason = err instanceof Error ? err.message : String(err);
+      emit({
+        stage: "synthesize",
+        message: `⚠ LLM call failed (${llmFailedReason}) — continuing with static DeepWiki analysis.`,
+        progress: 42,
+      });
+    }
   }
 
   const existingArch = existingPages.find((p) => p.slug === archSlug);
@@ -372,6 +451,7 @@ async function compileCodebaseDeep(
   });
 
   // PASS 2: Deep Module Encyclopedias (up to 5 modules ranked by PageRank)
+  const moduleRuntime = llmFailedReason ? { ...runtime, provider: "local-heuristic" as const } : runtime;
   for (let i = 0; i < topModules.length; i++) {
     const mod = topModules[i];
     const mSlug = moduleSlugMap.get(mod.key)!;
@@ -389,7 +469,7 @@ async function compileCodebaseDeep(
       moduleSlugMap,
       existingPages,
       config,
-      runtime,
+      moduleRuntime,
       now
     );
     candidates.push(modCandidate);
@@ -803,6 +883,7 @@ export async function answerQuestionFromPages(
     matchMode: meta?.matchModes?.get(p.slug) ?? "graph",
   }));
 
+  let llmWarning: string | undefined;
   try {
     const llmAnswer = await callLLM(
       config,
@@ -819,8 +900,8 @@ export async function answerQuestionFromPages(
         embeddingModel: meta?.embeddingModel,
       };
     }
-  } catch {
-    // Fall back to grounded local synthesis
+  } catch (err) {
+    llmWarning = `LLM (${provider}) failed: ${err instanceof Error ? err.message : String(err)} — showing local grounded synthesis.`;
   }
 
   const queryTerms = question
@@ -860,6 +941,7 @@ export async function answerQuestionFromPages(
     referencedPages: refPages,
     providerUsed: "local-heuristic",
     embeddingModel: meta?.embeddingModel,
+    llmWarning,
   };
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Plug, Settings2, Terminal, X } from "lucide-react";
-import { api, type RuntimeConfig } from "../api";
+import { Check, Copy, Plug, Settings2, Terminal, Wifi, X } from "lucide-react";
+import { api, toRuntimePayload, type RuntimeConfig } from "../api";
 import { useI18n } from "../i18n";
 
 export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () => void }) {
@@ -85,11 +85,13 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
 }
 
 export function SettingsModal({
+  vaultId,
   runtime,
   onChange,
   onOpenLocalVault,
   onClose,
 }: {
+  vaultId: string;
   runtime: RuntimeConfig;
   onChange: (next: RuntimeConfig) => void;
   onOpenLocalVault: (dir: string, schema: "personal" | "codebase") => Promise<void>;
@@ -99,6 +101,34 @@ export function SettingsModal({
   const [localDir, setLocalDir] = useState("");
   const [schema, setSchema] = useState<"personal" | "codebase">("personal");
   const [opening, setOpening] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const needsApiKey =
+    (runtime.provider !== "local-heuristic" && runtime.provider !== "ollama") ||
+    runtime.embeddingProvider === "openai" ||
+    runtime.embeddingProvider === "gemini";
+
+  const needsBaseUrl =
+    runtime.provider === "openai" ||
+    runtime.provider === "anthropic" ||
+    runtime.provider === "ollama" ||
+    runtime.embeddingProvider === "openai" ||
+    runtime.embeddingProvider === "ollama";
+
+  const handleTest = async () => {
+    if (!vaultId) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api.testConnection(vaultId, toRuntimePayload(runtime));
+      setTestResult({ ok: res.ok, message: res.message });
+    } catch (err) {
+      setTestResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setTesting(false);
+    }
+  };
 
   const handleOpen = async () => {
     if (!localDir.trim()) return;
@@ -140,43 +170,80 @@ export function SettingsModal({
             </select>
           </div>
 
-          {runtime.provider !== "local-heuristic" && (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1.5 block font-medium text-zinc-300">{t("modelLabel")}</label>
-                  <input
-                    type="text"
-                    value={runtime.model}
-                    onChange={(e) => onChange({ ...runtime, model: e.target.value })}
-                    placeholder="gpt-4o-mini / qwen2.5:7b"
-                    className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1.5 block font-medium text-zinc-300">{t("apiKeyLabel")}</label>
-                  <input
-                    type="password"
-                    value={runtime.apiKey}
-                    onChange={(e) => onChange({ ...runtime, apiKey: e.target.value })}
-                    placeholder={runtime.provider === "ollama" ? t("apiKeyNotNeeded") : "sk-..."}
-                    className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
-                  />
-                </div>
+          {(runtime.provider !== "local-heuristic" || needsApiKey) && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1.5 block font-medium text-zinc-300">{t("modelLabel")}</label>
+                <input
+                  type="text"
+                  value={runtime.model}
+                  onChange={(e) => onChange({ ...runtime, model: e.target.value })}
+                  disabled={runtime.provider === "local-heuristic"}
+                  placeholder="gpt-4o-mini / qwen2.5:7b"
+                  className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 disabled:opacity-45 focus:outline-none"
+                />
               </div>
-              {(runtime.provider === "openai" || runtime.provider === "ollama") && (
-                <div>
-                  <label className="mb-1.5 block font-medium text-zinc-300">{t("baseUrlLabel")}</label>
-                  <input
-                    type="text"
-                    value={runtime.baseUrl}
-                    onChange={(e) => onChange({ ...runtime, baseUrl: e.target.value })}
-                    placeholder={runtime.provider === "ollama" ? "http://localhost:11434" : "https://api.openai.com/v1"}
-                    className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
-                  />
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="font-medium text-zinc-300">{t("apiKeyLabel")}</label>
+                  {runtime.apiKey && (
+                    <button
+                      type="button"
+                      onClick={() => onChange({ ...runtime, apiKey: "" })}
+                      className="text-[10px] text-rose-400 hover:text-rose-300"
+                    >
+                      {t("clearKeyBtn")}
+                    </button>
+                  )}
                 </div>
-              )}
-            </>
+                <input
+                  type="password"
+                  value={runtime.apiKey}
+                  onChange={(e) => onChange({ ...runtime, apiKey: e.target.value })}
+                  placeholder={needsApiKey ? "sk-..." : t("apiKeyNotNeeded")}
+                  className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          {needsBaseUrl && (
+            <div>
+              <label className="mb-1.5 block font-medium text-zinc-300">{t("baseUrlLabel")}</label>
+              <input
+                type="text"
+                value={runtime.baseUrl}
+                onChange={(e) => onChange({ ...runtime, baseUrl: e.target.value })}
+                placeholder={runtime.provider === "ollama" ? "http://localhost:11434" : "https://api.openai.com/v1"}
+                className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
+              />
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-zinc-500">{t("settingsSavedHint")}</span>
+            <button
+              type="button"
+              onClick={() => void handleTest()}
+              disabled={testing}
+              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/12 px-3 py-1.5 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
+            >
+              <Wifi className="h-3.5 w-3.5" />
+              {testing ? t("testingConnectionBtn") : t("testConnectionBtn")}
+            </button>
+          </div>
+
+          {testResult && (
+            <div
+              className={`rounded-xl border px-3 py-2 font-mono text-[11px] ${
+                testResult.ok
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                  : "border-rose-500/35 bg-rose-500/10 text-rose-300"
+              }`}
+            >
+              {testResult.ok ? "✓ " : "✕ "}
+              {testResult.message}
+            </div>
           )}
 
           <div className="border-t border-white/8 pt-4">

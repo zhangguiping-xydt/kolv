@@ -158,7 +158,12 @@ const EN = {
   toastRejected: "Proposal rejected",
   toastOpened: "Opened local vault: {label}",
   toastCompiled: "Compilation staged in Review Inbox",
+  toastCompiling: "Compiling into Kolv...",
   toastAutoMerged: "Auto-merged {merged} page(s) into wiki · {held} conflict(s) held for review",
+  testConnectionBtn: "Test Model Connection",
+  testingConnectionBtn: "Testing...",
+  settingsSavedHint: "Settings persist locally in your browser (survives refresh).",
+  clearKeyBtn: "Clear Key",
 
   // Cmd+K & Drag-Drop & Smart Auto-Merge
   cmdkTrigger: "Quick actions & search...",
@@ -331,7 +336,12 @@ const ZH: Record<I18nKey, string> = {
   toastRejected: "已拒绝该变更提案",
   toastOpened: "已打开本地知识库：{label}",
   toastCompiled: "编译完成，变更已暂存至 Diff 审核箱",
+  toastCompiling: "正在编译入库，请稍候...",
   toastAutoMerged: "已自动合入 {merged} 篇无冲突百科 · {held} 处矛盾待审核",
+  testConnectionBtn: "测试模型连通性",
+  testingConnectionBtn: "测试中...",
+  settingsSavedHint: "配置已自动保存在本地浏览器（刷新不丢失）。",
+  clearKeyBtn: "清空 Key",
 
   // Cmd+K & Drag-Drop & Smart Auto-Merge
   cmdkTrigger: "搜索词条 / 命令...",

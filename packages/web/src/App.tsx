@@ -13,7 +13,7 @@ import {
   Search,
   Settings2,
 } from "lucide-react";
-import { api, type RuntimeConfig, type VaultListItem, type VaultState, type WikiPage } from "./api";
+import { api, toRuntimePayload, type RuntimeConfig, type VaultListItem, type VaultState, type WikiPage } from "./api";
 import { useI18n } from "./i18n";
 import { GraphView } from "./components/GraphView";
 import { WikiView } from "./components/WikiView";
@@ -23,6 +23,27 @@ import { McpModal, SettingsModal } from "./components/Modals";
 import { CommandPalette } from "./components/CommandPalette";
 
 type TabId = "graph" | "wiki" | "inbox" | "compile";
+
+const DEFAULT_RUNTIME: RuntimeConfig = {
+  provider: "local-heuristic",
+  model: "gpt-4o-mini",
+  apiKey: "",
+  baseUrl: "",
+  embeddingProvider: "local-hybrid",
+  embeddingModel: "nomic-embed-text",
+};
+
+function loadSavedRuntime(): RuntimeConfig {
+  try {
+    const raw = window.localStorage.getItem("kolv_runtime_v1");
+    if (raw) {
+      return { ...DEFAULT_RUNTIME, ...(JSON.parse(raw) as Partial<RuntimeConfig>) };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_RUNTIME;
+}
 
 export function App() {
   const { locale, toggleLocale, t } = useI18n();
@@ -37,14 +58,16 @@ export function App() {
   const [showCmdK, setShowCmdK] = useState(false);
   const [globalDragging, setGlobalDragging] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [runtime, setRuntime] = useState<RuntimeConfig>({
-    provider: "local-heuristic",
-    model: "gpt-4o-mini",
-    apiKey: "",
-    baseUrl: "",
-    embeddingProvider: "local-hybrid",
-    embeddingModel: "nomic-embed-text",
-  });
+  const [runtime, setRuntimeState] = useState<RuntimeConfig>(loadSavedRuntime);
+
+  const setRuntime = (next: RuntimeConfig) => {
+    setRuntimeState(next);
+    try {
+      window.localStorage.setItem("kolv_runtime_v1", JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -84,6 +107,7 @@ export function App() {
 
   const handleGlobalFileDrop = async (file: File) => {
     if (!vaultId) return;
+    notify(t("toastCompiling"));
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = String(reader.result || "");
@@ -92,7 +116,7 @@ export function App() {
         const res = await api.compileStream(
           vaultId,
           [{ kind: "file-base64", value: base64, filename: file.name, title: file.name.replace(/\.[^.]+$/, "") }],
-          runtime.provider !== "local-heuristic" ? runtime : undefined,
+          runtime.provider !== "local-heuristic" ? toRuntimePayload(runtime) : undefined,
           () => {},
           true
         );
@@ -111,11 +135,12 @@ export function App() {
 
   const handleQuickCompileUrl = async (url: string) => {
     if (!vaultId) return;
+    notify(t("toastCompiling"));
     try {
       const res = await api.compileStream(
         vaultId,
         [{ kind: "url", value: url }],
-        runtime.provider !== "local-heuristic" ? runtime : undefined,
+        runtime.provider !== "local-heuristic" ? toRuntimePayload(runtime) : undefined,
         () => {},
         true
       );
@@ -436,9 +461,13 @@ export function App() {
             <CompileAskView
               vaultId={vaultId}
               runtime={runtime}
-              onCompiled={async () => {
+              onCompiled={async ({ mergedCount, heldCount }) => {
                 await refreshState(vaultId);
-                notify(t("toastCompiled"));
+                notify(
+                  mergedCount > 0
+                    ? t("toastAutoMerged", { merged: mergedCount, held: heldCount })
+                    : t("toastCompiled")
+                );
               }}
               onOpenPage={(slug) => void openPage(slug)}
               onOpenInbox={() => setActiveTab("inbox")}
@@ -482,6 +511,7 @@ export function App() {
       {showMcp && vaultId && <McpModal vaultId={vaultId} onClose={() => setShowMcp(false)} />}
       {showSettings && (
         <SettingsModal
+          vaultId={vaultId}
           runtime={runtime}
           onChange={setRuntime}
           onOpenLocalVault={handleOpenLocalVault}

@@ -15,7 +15,7 @@ import {
   Terminal,
   Video,
 } from "lucide-react";
-import { api, type AskResponse, type RuntimeConfig } from "../api";
+import { api, toRuntimePayload, type AskResponse, type RuntimeConfig } from "../api";
 import { useI18n, type I18nKey } from "../i18n";
 import { MarkdownContent } from "./MarkdownContent";
 
@@ -46,7 +46,7 @@ export function CompileAskView({
 }: {
   vaultId: string;
   runtime: RuntimeConfig;
-  onCompiled: () => Promise<void>;
+  onCompiled: (summary: { mergedCount: number; heldCount: number }) => Promise<void>;
   onOpenPage: (slug: string) => void;
   onOpenInbox: () => void;
 }) {
@@ -92,18 +92,7 @@ export function CompileAskView({
     reader.readAsDataURL(file);
   };
 
-  const buildRuntimePayload = () => ({
-    provider: runtime.provider,
-    model: runtime.model,
-    apiKey: runtime.apiKey || undefined,
-    baseUrl: runtime.baseUrl || undefined,
-    embedding: {
-      provider: runtime.embeddingProvider,
-      model: runtime.embeddingModel || undefined,
-      apiKey: runtime.apiKey || undefined,
-      baseUrl: runtime.baseUrl || undefined,
-    },
-  });
+  const buildRuntimePayload = () => toRuntimePayload(runtime);
 
   const runCompile = async (
     override?: Array<{ kind: "path" | "url" | "text" | "codebase" | "file-base64"; value: string; title?: string; filename?: string }>
@@ -155,7 +144,7 @@ export function CompileAskView({
       const merged = res.result.autoMerged ?? [];
       setStagedCount(held);
       setAutoMergedPages(merged.map((m) => ({ slug: m.slug, title: m.title })));
-      await onCompiled();
+      await onCompiled({ mergedCount: merged.length, heldCount: held });
     } catch (err) {
       setCompileError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -409,13 +398,23 @@ export function CompileAskView({
             <p className="font-mono text-[11px] text-zinc-600">{t("streamReady")}</p>
           ) : (
             <div className="max-h-44 space-y-1.5 overflow-y-auto font-mono text-[11px]">
-              {logs.map((l, i) => (
-                <div key={i} className="flex items-start gap-2 text-zinc-300">
-                  <span className="w-9 shrink-0 text-emerald-400">{l.progress}%</span>
-                  <span className="w-24 shrink-0 text-indigo-300">[{l.stage}]</span>
-                  <span className="text-zinc-300">{l.message}</span>
-                </div>
-              ))}
+              {logs.map((l, i) => {
+                const isWarn = l.message.includes("⚠");
+                const isOk = l.message.includes("✓");
+                return (
+                  <div key={i} className="flex items-start gap-2">
+                    <span className="w-9 shrink-0 text-emerald-400">{l.progress}%</span>
+                    <span className="w-24 shrink-0 text-indigo-300">[{l.stage}]</span>
+                    <span
+                      className={
+                        isWarn ? "text-amber-300" : isOk ? "text-emerald-300" : "text-zinc-300"
+                      }
+                    >
+                      {l.message}
+                    </span>
+                  </div>
+                );
+              })}
               <div ref={logEndRef} />
             </div>
           )}
@@ -503,6 +502,12 @@ export function CompileAskView({
                   )}
                 </div>
               </div>
+
+              {answer.llmWarning && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  ⚠ {answer.llmWarning}
+                </div>
+              )}
 
               <MarkdownContent markdown={answer.answer} onNavigate={onOpenPage} compact />
 

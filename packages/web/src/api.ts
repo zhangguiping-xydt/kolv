@@ -136,6 +136,7 @@ export interface AskResponse {
   referencedPages: Array<{ slug: string; title: string; category: string; matchMode?: string }>;
   providerUsed: string;
   embeddingModel?: string;
+  llmWarning?: string;
 }
 
 export interface RuntimeConfig {
@@ -145,6 +146,21 @@ export interface RuntimeConfig {
   baseUrl: string;
   embeddingProvider: "local-hybrid" | "openai" | "gemini" | "ollama";
   embeddingModel: string;
+}
+
+export function toRuntimePayload(runtime: RuntimeConfig) {
+  return {
+    provider: runtime.provider,
+    model: runtime.model || undefined,
+    apiKey: runtime.apiKey || undefined,
+    baseUrl: runtime.baseUrl || undefined,
+    embedding: {
+      provider: runtime.embeddingProvider,
+      model: runtime.embeddingModel || undefined,
+      apiKey: runtime.apiKey || undefined,
+      baseUrl: runtime.baseUrl || undefined,
+    },
+  };
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -216,30 +232,38 @@ export const api = {
     let buffer = "";
     let finalPayload: { result: CompileSummaryPayload; graph: KnowledgeGraph } | null = null;
 
+    const processFrame = (frame: string) => {
+      const eventMatch = frame.match(/^event:\s*(.+)$/m);
+      const dataMatch = frame.match(/^data:\s*(.+)$/m);
+      if (!eventMatch || !dataMatch) return;
+      const eventName = eventMatch[1].trim();
+      const data = JSON.parse(dataMatch[1]);
+      if (eventName === "progress") {
+        onProgress(data);
+      } else if (eventName === "complete") {
+        finalPayload = data;
+      } else if (eventName === "error") {
+        throw new Error(data.error || "Compilation stream failed");
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const frames = buffer.split("\n\n");
+      const frames = buffer.split(/\r?\n\r?\n/);
       buffer = frames.pop() ?? "";
-      for (const frame of frames) {
-        const eventMatch = frame.match(/^event:\s*(.+)$/m);
-        const dataMatch = frame.match(/^data:\s*(.+)$/m);
-        if (!eventMatch || !dataMatch) continue;
-        const eventName = eventMatch[1].trim();
-        const data = JSON.parse(dataMatch[1]);
-        if (eventName === "progress") {
-          onProgress(data);
-        } else if (eventName === "complete") {
-          finalPayload = data;
-        } else if (eventName === "error") {
-          throw new Error(data.error || "Compilation stream failed");
-        }
-      }
+      for (const frame of frames) processFrame(frame);
     }
+    if (buffer.trim()) processFrame(buffer);
     if (!finalPayload) throw new Error("Compilation stream closed without completion frame");
     return finalPayload;
   },
+  testConnection: (vaultId: string, runtime: ReturnType<typeof toRuntimePayload>) =>
+    req<{ ok: boolean; provider: string; model: string; latencyMs: number; message: string }>(
+      `/api/test-connection?vault=${encodeURIComponent(vaultId)}`,
+      { method: "POST", body: JSON.stringify({ runtime }) }
+    ),
   acceptProposal: (vaultId: string, id: string) =>
     req<{ proposal: ReviewProposal; page: WikiPage; graph: KnowledgeGraph }>(
       `/api/proposals/${encodeURIComponent(id)}/accept?vault=${encodeURIComponent(vaultId)}`,

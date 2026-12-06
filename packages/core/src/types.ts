@@ -176,4 +176,5 @@ export interface AskResult {
   referencedPages: Array<{ slug: string; title: string; category: string; matchMode?: string }>;
   providerUsed: LLMProvider;
   embeddingModel?: string;
+  llmWarning?: string;
 }
