@@ -78,12 +78,13 @@ export async function testLLMConnection(
       message: `Connected (${Date.now() - t0}ms): ${reply.trim().slice(0, 60)}`,
     };
   } catch (err) {
+    const cause = err instanceof Error && err.cause ? ` (${String(err.cause)})` : "";
     return {
       ok: false,
       provider,
       model,
       latencyMs: Date.now() - t0,
-      message: err instanceof Error ? err.message : String(err),
+      message: `${err instanceof Error ? err.message : String(err)}${cause}`,
     };
   }
 }
@@ -126,27 +127,107 @@ async function callLLM(
 
   if (provider === "openai") {
     const rawBase = (runtime?.baseUrl ?? config.baseUrl ?? "https://api.openai.com/v1").trim().replace(/\/$/, "");
-    const baseUrl = /\/v\d+$/i.test(rawBase) || rawBase.includes("/chat/completions") ? rawBase : `${rawBase}/v1`;
-    const endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      signal: AbortSignal.timeout(45_000),
-      body: JSON.stringify({
-        model: model || "gpt-4o-mini",
-        temperature: 0.2,
+    const baseUrl =
+      /\/v\d+$/i.test(rawBase) || rawBase.includes("/chat/completions") || rawBase.includes("/responses")
+        ? rawBase
+        : `${rawBase}/v1`;
+
+    const targetModel = model || "gpt-4o-mini";
+    const isReasoningModel = /^(o[134]|gpt-[56]|codex)/i.test(targetModel) || /codex|sol|reason/i.test(targetModel);
+
+    // 1. Try standard /chat/completions unless user explicitly pointed to /responses
+    if (!baseUrl.endsWith("/responses")) {
+      const chatEndpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
+      const bodyPayload: Record<string, unknown> = {
+        model: targetModel,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
         ],
-      }),
-    });
-    if (!res.ok) throw new Error(`OpenAI-compat HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    return data.choices?.[0]?.message?.content ?? null;
+      };
+      if (!isReasoningModel) bodyPayload.temperature = 0.2;
+
+      const res = await fetch(chatEndpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: AbortSignal.timeout(60_000),
+        body: JSON.stringify(bodyPayload),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const text = data.choices?.[0]?.message?.content;
+        if (text) return text;
+      } else {
+        const errBody = (await res.text()).slice(0, 260);
+        // Auto-fallback to OpenAI Responses API (/v1/responses) for Codex / GPT-5 / GPT-6 proxies
+        if (![400, 404, 405, 422, 501].includes(res.status)) {
+          throw new Error(`OpenAI-compat HTTP ${res.status}: ${errBody}`);
+        }
+        const responsesEndpoint = baseUrl.replace(/\/chat\/completions$/, "") + "/responses";
+        const respRes = await fetch(responsesEndpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          signal: AbortSignal.timeout(60_000),
+          body: JSON.stringify({
+            model: targetModel,
+            instructions: systemPrompt,
+            input: userPrompt,
+          }),
+        });
+        if (!respRes.ok) {
+          throw new Error(
+            `OpenAI-compat HTTP ${res.status} (${errBody}) & /responses HTTP ${respRes.status}: ${(await respRes.text()).slice(0, 200)}`
+          );
+        }
+        const respData = (await respRes.json()) as {
+          output_text?: string;
+          output?: Array<{ content?: Array<{ text?: string }> }>;
+        };
+        const respText =
+          respData.output_text ||
+          respData.output
+            ?.flatMap((o) => o.content ?? [])
+            .map((c) => c.text ?? "")
+            .join("\n");
+        if (respText) return respText;
+      }
+    } else {
+      const respRes = await fetch(baseUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: AbortSignal.timeout(60_000),
+        body: JSON.stringify({
+          model: targetModel,
+          instructions: systemPrompt,
+          input: userPrompt,
+        }),
+      });
+      if (!respRes.ok) {
+        throw new Error(`Responses API HTTP ${respRes.status}: ${(await respRes.text()).slice(0, 260)}`);
+      }
+      const respData = (await respRes.json()) as {
+        output_text?: string;
+        output?: Array<{ content?: Array<{ text?: string }> }>;
+      };
+      return (
+        respData.output_text ||
+        respData.output
+          ?.flatMap((o) => o.content ?? [])
+          .map((c) => c.text ?? "")
+          .join("\n") ||
+        null
+      );
+    }
   }
 
   if (provider === "anthropic") {
