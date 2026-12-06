@@ -23,6 +23,16 @@ interface PaletteItem {
   onSelect: () => void;
 }
 
+function isValidHttpUrl(raw: string): boolean {
+  if (!raw || /\s/.test(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function CommandPalette({
   pages,
   onOpenPage,
@@ -46,17 +56,31 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const lastNavWasKeyboardRef = useRef(false);
 
   useEffect(() => {
+    const prevFocus = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
-  }, []);
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => {
+      window.removeEventListener("keydown", onGlobalKey);
+      prevFocus?.focus?.();
+    };
+  }, [onClose]);
 
   const items = useMemo<PaletteItem[]>(() => {
     const q = query.trim();
     const lower = q.toLowerCase();
     const list: PaletteItem[] = [];
 
-    if (/^https?:\/\//i.test(q)) {
+    if (isValidHttpUrl(q)) {
       list.push({
         id: "compile-url",
         section: "url",
@@ -103,6 +127,16 @@ export function CommandPalette({
         icon: Network,
         onSelect: () => {
           onNavigateTab("graph");
+          onClose();
+        },
+      },
+      {
+        id: "act-wiki",
+        section: "actions",
+        label: t("navWiki"),
+        icon: BookOpen,
+        onSelect: () => {
+          onNavigateTab("wiki");
           onClose();
         },
       },
@@ -171,15 +205,32 @@ export function CommandPalette({
     setActiveIndex(0);
   }, [query]);
 
+  useEffect(() => {
+    setActiveIndex((i) => (items.length === 0 ? 0 : Math.min(i, items.length - 1)));
+  }, [items.length]);
+
+  useEffect(() => {
+    if (lastNavWasKeyboardRef.current) {
+      itemRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+      lastNavWasKeyboardRef.current = false;
+    }
+  }, [activeIndex]);
+
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // Do not intercept Enter/Escape while Chinese/CJK IME composition is active
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
+      if (items.length === 0) return;
+      lastNavWasKeyboardRef.current = true;
       setActiveIndex((i) => Math.min(items.length - 1, i + 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
+      if (items.length === 0) return;
+      lastNavWasKeyboardRef.current = true;
       setActiveIndex((i) => Math.max(0, i - 1));
     } else if (e.key === "Enter" && items[activeIndex]) {
       e.preventDefault();
@@ -189,6 +240,9 @@ export function CommandPalette({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("cmdkTrigger")}
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[12vh] backdrop-blur-sm"
     >
@@ -222,7 +276,12 @@ export function CommandPalette({
               return (
                 <button
                   key={item.id}
-                  onMouseEnter={() => setActiveIndex(idx)}
+                  ref={(el) => {
+                    itemRefs.current[idx] = el;
+                  }}
+                  onMouseMove={() => {
+                    if (activeIndex !== idx) setActiveIndex(idx);
+                  }}
                   onClick={item.onSelect}
                   className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs transition ${
                     isSelected ? "bg-indigo-500/20 text-white" : "text-zinc-300 hover:bg-white/[0.04]"

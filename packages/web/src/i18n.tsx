@@ -195,6 +195,13 @@ const EN = {
   mcpLoadError: "Failed to load MCP configuration.",
   clipboardFailed: "Clipboard copy unavailable — select and copy manually.",
   staleConflictHint: "This page changed after the proposal was staged. Re-compile or force overwrite.",
+  remoteUpdateBanner: "This page was updated on disk while you were editing.",
+  reloadLatest: "Reload latest",
+  keepMyDraft: "Keep my draft",
+  unsavedLeaveConfirm: "You have unsaved Markdown edits. Discard them and navigate away?",
+  toggleCitationsPanel: "Citations & Links",
+  graphEmptyTitle: "This vault has no compiled wiki entries yet",
+  graphEmptyDesc: "Switch to Compile & Ask or drop a PDF / Markdown file to build your knowledge graph.",
 } as const;
 
 export type I18nKey = keyof typeof EN;
@@ -391,6 +398,13 @@ const ZH: Record<I18nKey, string> = {
   mcpLoadError: "加载 MCP 配置失败。",
   clipboardFailed: "当前环境不支持一键复制，请手动选中复制。",
   staleConflictHint: "该页面在提案生成后已被修改，建议重新编译或点击强制覆盖。",
+  remoteUpdateBanner: "你在编辑期间，该页面在磁盘上已被后台编译更新。",
+  reloadLatest: "加载最新版本",
+  keepMyDraft: "保留当前草稿",
+  unsavedLeaveConfirm: "当前有未保存的 Markdown 修改，确认放弃并离开吗？",
+  toggleCitationsPanel: "引用与双链",
+  graphEmptyTitle: "当前知识库尚无已编译词条",
+  graphEmptyDesc: "前往「编译与问答」或直接拖入 PDF / Markdown 文件，即可生成交互式知识图谱。",
 };
 
 const DICTIONARIES: Record<Locale, Record<I18nKey, string>> = { en: EN, zh: ZH };

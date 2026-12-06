@@ -630,6 +630,7 @@ export function App() {
             )
           ) : activeTab === "graph" ? (
             <GraphView
+              key={vaultId}
               graph={state.graph}
               onSelectPage={(slug) => void openPage(slug)}
               onOpenInbox={() => setActiveTab("inbox")}

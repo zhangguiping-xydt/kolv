@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import mermaid from "mermaid";
 import { Check, Code2, Copy, Download, Eye, ZoomIn, ZoomOut } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -10,6 +10,21 @@ function ensureMermaidInit() {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
+    suppressErrorRendering: true,
+    htmlLabels: false,
+    // Lock down directive overrides so untrusted compiled Markdown cannot inject themeCSS/fontFamily/htmlLabels
+    secure: [
+      "secure",
+      "securityLevel",
+      "startOnLoad",
+      "maxTextSize",
+      "maxEdges",
+      "suppressErrorRendering",
+      "themeCSS",
+      "fontFamily",
+      "altFontFamily",
+      "htmlLabels",
+    ],
     theme: "base",
     fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif',
     themeVariables: {
@@ -40,6 +55,19 @@ function ensureMermaidInit() {
   mermaidInitialized = true;
 }
 
+/**
+ * Strips any external `url(http...)` / `@import` directives inside SVG `<style>` tags
+ * so compiled Mermaid diagrams can never trigger outbound requests or CSS exfiltration.
+ */
+function sanitizeMermaidSvg(rawSvg: string): string {
+  return rawSvg.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (full, css: string) => {
+    const safeCss = css
+      .replace(/@import\b[^;]*;?/gi, "")
+      .replace(/url\(\s*['"]?\s*(?:https?:|\/\/|data:)[^)]*\)/gi, "none");
+    return full.replace(css, safeCss);
+  });
+}
+
 export function MermaidDiagram({ code }: { code: string }) {
   const { t } = useI18n();
   const reactId = useId().replace(/:/g, "");
@@ -48,42 +76,68 @@ export function MermaidDiagram({ code }: { code: string }) {
   const [showSource, setShowSource] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
     ensureMermaidInit();
     setError(null);
+    setSvg("");
 
     const renderId = `kolv_mermaid_${reactId}_${Math.random().toString(36).slice(2, 7)}`;
+    const cleanupOrphan = () => {
+      document.getElementById(`d${renderId}`)?.remove();
+    };
+
     mermaid
       .render(renderId, code.trim())
       .then(({ svg: rendered }) => {
-        if (active) setSvg(rendered);
+        if (active) setSvg(sanitizeMermaidSvg(rendered));
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : String(err));
+        cleanupOrphan();
+        if (active) {
+          setSvg("");
+          setError(err instanceof Error ? err.message : String(err));
+        }
       });
 
     return () => {
       active = false;
+      cleanupOrphan();
     };
   }, [code, reactId]);
 
-  const handleCopy = () => {
-    void navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) return;
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // clipboard denied or unavailable
+    }
   };
 
   const handleDownload = () => {
-    if (!svg) return;
+    if (!svg || error) return;
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = "kolv-architecture.svg";
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    // Defer revoke so Safari/Firefox can start the async download before the blob URL disappears
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -129,13 +183,13 @@ export function MermaidDiagram({ code }: { code: string }) {
             {showSource ? t("diagram") : t("code")}
           </button>
           <button
-            onClick={handleCopy}
+            onClick={() => void handleCopy()}
             className="flex items-center gap-1 rounded-md px-2 py-0.5 text-zinc-300 hover:bg-white/8 hover:text-white"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
             {copied ? t("copied") : t("copy")}
           </button>
-          {svg && (
+          {svg && !error && (
             <button
               onClick={handleDownload}
               title={t("downloadSvg")}
@@ -161,8 +215,8 @@ export function MermaidDiagram({ code }: { code: string }) {
         <div className="overflow-auto p-5">
           {svg ? (
             <div
-              className="mx-auto flex justify-center transition-transform duration-150 [&_svg]:max-w-full [&_svg]:h-auto"
-              style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
+              className="mx-auto flex justify-center transition-all duration-150 [&_svg]:h-auto [&_svg]:w-full"
+              style={{ width: `${Math.round(zoom * 100)}%`, minWidth: zoom > 1 ? `${Math.round(zoom * 100)}%` : undefined }}
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           ) : (

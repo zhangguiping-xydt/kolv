@@ -1,6 +1,19 @@
 import React from "react";
 import { MermaidDiagram } from "./MermaidDiagram";
 
+function normalizeWikiSlug(raw: string): string {
+  return raw
+    .split("#")[0]
+    .normalize("NFC")
+    .trim()
+    .toLowerCase()
+    .replace(/\.md$/i, "")
+    .replace(/[^\p{L}\p{N}\s_-]+/gu, "")
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
 export function MarkdownContent({
   markdown,
   onNavigate,
@@ -18,22 +31,39 @@ export function MarkdownContent({
 
   while (i < lines.length) {
     const line = lines[i];
-    if (!line.trim()) {
+    const trimmed = line.trim();
+    if (!trimmed) {
       i++;
       continue;
     }
 
-    // Fenced code blocks (including ```mermaid interactive diagrams)
-    const fenceMatch = line.trim().match(/^```([a-zA-Z0-9_-]*)\s*$/);
+    // Horizontal rule (---, ***, ___)
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push(<hr key={`hr-${i}`} className="my-5 border-white/10" />);
+      i++;
+      continue;
+    }
+
+    // Standard CommonMark fenced code blocks (``` or ~~~, any length >= 3, any info string like c++, ts title="...")
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})(.*)$/);
     if (fenceMatch) {
-      const lang = fenceMatch[1].toLowerCase();
+      const fenceChar = fenceMatch[1][0];
+      const fenceLen = fenceMatch[1].length;
+      const infoToken = fenceMatch[2].trim().split(/\s+/)[0] || "";
+      const lang = infoToken.toLowerCase();
       const codeLines: string[] = [];
       i++;
-      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+      while (i < lines.length) {
+        const closeTrimmed = lines[i].trim();
+        const closeRe = fenceChar === "`" ? /^(`{3,})$/ : /^(~{3,})$/;
+        const closeMatch = closeTrimmed.match(closeRe);
+        if (closeMatch && closeMatch[1].length >= fenceLen) {
+          i++; // consume closing fence
+          break;
+        }
         codeLines.push(lines[i]);
         i++;
       }
-      if (i < lines.length) i++; // consume closing ```
       const codeStr = codeLines.join("\n");
 
       if (lang === "mermaid") {
@@ -56,15 +86,17 @@ export function MarkdownContent({
       continue;
     }
 
-    // Callout / blockquote
+    // Callout / blockquote (preserves text on the directive line)
     if (line.startsWith(">")) {
       const quoteLines: string[] = [];
       while (i < lines.length && lines[i].startsWith(">")) {
         quoteLines.push(lines[i].replace(/^>\s?/, ""));
         i++;
       }
-      const isWarn = quoteLines[0]?.includes("[!WARNING]");
-      const clean = quoteLines.filter((l) => !/^\[!(NOTE|WARNING|TIP|IMPORTANT)\]/i.test(l.trim()));
+      const isWarn = /\[!WARNING\]/i.test(quoteLines[0] ?? "");
+      const clean = quoteLines
+        .map((l) => l.replace(/^\s*\[!(NOTE|WARNING|TIP|IMPORTANT)\]\s*/i, ""))
+        .filter((l) => l.trim().length > 0);
       blocks.push(
         <div
           key={`q-${i}`}
@@ -113,28 +145,27 @@ export function MarkdownContent({
       continue;
     }
 
-    // Structured citation list items: - [^1] Source | Location | "Quote"
-    if (/^[-*]\s+\[\^[^\]]+\]\s+[^|]+\|/.test(line.trim())) {
+    // Structured citation list items: - [^1] Source | Location | "Quote" (linear O(N) split)
+    if (/^[-*]\s+\[\^[^\]]+\]\s+/.test(trimmed) && trimmed.includes("|")) {
       const citRows: Array<{ id: string; source: string; location: string; quote: string }> = [];
       while (i < lines.length && /^[-*]\s+\[\^[^\]]+\]\s+/.test(lines[i].trim())) {
-        const m = lines[i]
-          .trim()
-          .match(/^[-*]\s+\[\^?([^\]]+)\]\s+([^|]+?)(?:\s*\|\s*([^|]+?))?(?:\s*\|\s*(.+))?$/);
-        if (m) {
+        const prefix = lines[i].trim().match(/^[-*]\s+\[\^?([^\]]+)\]\s+(.+)$/);
+        if (prefix) {
+          const parts = prefix[2].split("|").map((p) => p.trim());
           citRows.push({
-            id: m[1].trim(),
-            source: m[2].trim(),
-            location: (m[3] ?? "").trim(),
-            quote: (m[4] ?? "").trim().replace(/^["']|["']$/g, ""),
+            id: prefix[1].trim(),
+            source: parts[0] ?? "",
+            location: parts[1] ?? "",
+            quote: parts.slice(2).join(" | ").trim().replace(/^["']|["']$/g, ""),
           });
         }
         i++;
       }
       blocks.push(
         <div key={`cit-${i}`} className="my-3 space-y-2">
-          {citRows.map((c) => (
+          {citRows.map((c, idx) => (
             <div
-              key={c.id}
+              key={`${c.id}-${idx}`}
               onClick={() => onSelectCitation?.(c.id)}
               className="cursor-pointer rounded-xl border border-white/8 bg-white/[0.025] px-3.5 py-2.5 text-xs transition hover:border-indigo-500/40"
             >
@@ -161,17 +192,36 @@ export function MarkdownContent({
       continue;
     }
 
-    // Standard bullet / numbered lists
-    if (/^(\s*[-*]|\s*\d+\.)\s+/.test(line)) {
+    // Ordered lists (preserve numbering)
+    if (/^\s*\d+\.\s+/.test(line)) {
       const items: string[] = [];
-      while (i < lines.length && /^(\s*[-*]|\s*\d+\.)\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^(\s*[-*]|\s*\d+\.)\s+/, ""));
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, ""));
         i++;
       }
       blocks.push(
-        <ul key={`ul-${i}`} className={`my-2.5 space-y-2 pl-4 leading-relaxed text-zinc-300 ${compact ? "text-xs" : "text-sm"}`}>
+        <ol key={`ol-${i}`} className={`my-2.5 space-y-2 pl-5 list-decimal leading-relaxed text-zinc-300 ${compact ? "text-xs" : "text-sm"}`}>
           {items.map((item, idx) => (
-            <li key={idx} className="list-disc marker:text-indigo-400">
+            <li key={idx} className="marker:text-indigo-400">
+              {renderInline(item, onNavigate, onSelectCitation)}
+            </li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    // Unordered bullet lists
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*]\s+/, ""));
+        i++;
+      }
+      blocks.push(
+        <ul key={`ul-${i}`} className={`my-2.5 space-y-2 pl-4 list-disc leading-relaxed text-zinc-300 ${compact ? "text-xs" : "text-sm"}`}>
+          {items.map((item, idx) => (
+            <li key={idx} className="marker:text-indigo-400">
               {renderInline(item, onNavigate, onSelectCitation)}
             </li>
           ))}
@@ -194,27 +244,41 @@ export function MarkdownContent({
 function renderInline(
   text: string,
   onNavigate: (slug: string) => void,
-  onSelectCitation?: (id: string) => void
+  onSelectCitation?: (id: string) => void,
+  depth = 0
 ): React.ReactNode[] {
-  const tokenRegex = /(\[\[[^\]]+\]\]|\[\^[^\]]+\]|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  // Match embeds (![[...]]), wikilinks ([[...]]), citations ([^...]), inline code, bold (allowing nested *), italic
+  const tokenRegex = /(!\[\[[^\]\r\n]+\]\]|\[\[[^\]\r\n]+\]\]|\[\^[^\]\r\n]+\]|`[^`\r\n]+`|\*\*(?:[^*\r\n]|\*(?!\*))+\*\*|\*[^*\r\n]+\*)/g;
   const parts = text.split(tokenRegex);
 
   return parts.map((part, idx) => {
-    if (part.startsWith("[[") && part.endsWith("]]")) {
+    if (!part) return null;
+    // Obsidian embeds ![[file]] rendered as subtle pill rather than broken page button
+    if (part.startsWith("![[") && part.endsWith("]]")) {
+      return (
+        <span key={idx} className="mx-0.5 rounded bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-zinc-400">
+          {part.slice(3, -2)}
+        </span>
+      );
+    }
+    if (part.startsWith("[[") && part.endsWith("]]") && part.length > 4) {
       const inner = part.slice(2, -2);
-      const [rawTarget, alias] = inner.split("|");
-      const slug = rawTarget.trim().toLowerCase().replace(/\s+/g, "-");
+      const pipeIdx = inner.indexOf("|");
+      const rawTarget = pipeIdx === -1 ? inner : inner.slice(0, pipeIdx);
+      const alias = pipeIdx === -1 ? "" : inner.slice(pipeIdx + 1).trim();
+      const slug = normalizeWikiSlug(rawTarget);
+      if (!slug) return <span key={idx}>{part}</span>;
       return (
         <button
           key={idx}
           onClick={() => onNavigate(slug)}
           className="mx-0.5 inline-flex items-center rounded-md border border-indigo-500/30 bg-indigo-500/12 px-1.5 py-0.5 font-mono text-[11px] leading-none text-indigo-300 transition hover:bg-indigo-500/25"
         >
-          {alias || rawTarget}
+          {alias || rawTarget.trim()}
         </button>
       );
     }
-    if (part.startsWith("[^") && part.endsWith("]")) {
+    if (part.startsWith("[^") && part.endsWith("]") && part.length > 3) {
       const cid = part.slice(2, -1);
       return (
         <button
@@ -226,18 +290,18 @@ function renderInline(
         </button>
       );
     }
-    if (part.startsWith("`") && part.endsWith("`")) {
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return (
         <code key={idx} className="rounded bg-white/8 px-1.5 py-0.5 text-[11px] text-zinc-200">
           {part.slice(1, -1)}
         </code>
       );
     }
-    if (part.startsWith("**") && part.endsWith("**")) {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4 && depth < 3) {
       const inner = part.slice(2, -2);
       return (
         <strong key={idx} className="font-semibold text-white">
-          {renderInline(inner, onNavigate, onSelectCitation)}
+          {renderInline(inner, onNavigate, onSelectCitation, depth + 1)}
         </strong>
       );
     }
