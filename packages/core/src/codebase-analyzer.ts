@@ -1,6 +1,36 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+
+const MAX_READ_FILE_BYTES = 256 * 1024; // 256 KB head read cap per source/manifest/README file
+const MAX_WALK_DEPTH = 20;
+const MAX_WALK_ENTRIES = 25_000;
+
+function readFileHeadUtf8(fullPath: string, maxBytes = MAX_READ_FILE_BYTES): string {
+  const fd = fs.openSync(fullPath, "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) {
+      throw new Error(`Not a regular file: ${fullPath}`);
+    }
+    const toRead = Math.min(stat.size, maxBytes);
+    const buf = Buffer.allocUnsafe(toRead);
+    const bytesRead = fs.readSync(fd, buf, 0, toRead, 0);
+    return buf.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function countLinesFast(content: string): number {
+  if (!content) return 0;
+  let count = 1;
+  for (let i = 0; i < content.length; i++) {
+    if (content.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -116,7 +146,9 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
   const rawFiles: Array<{ fullPath: string; relPath: string; ext: string }> = [];
 
   const moduleCounts = new Map<string, number>();
+  let goModulePath = "";
   walkFilesStratified(resolved, (fullPath) => {
+    if (rawFiles.length >= MAX_TOTAL_FILES) return false;
     const relPath = path.relative(resolved, fullPath).replace(/\\/g, "/");
     const base = path.basename(fullPath);
     const ext = path.extname(fullPath).toLowerCase();
@@ -125,28 +157,42 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
       manifests.push(relPath);
       if (base === "package.json") {
         try {
-          const pkg = JSON.parse(fs.readFileSync(fullPath, "utf8")) as { name?: string };
           const modKey = deriveModuleKey(relPath);
-          if (pkg.name && modKey !== "root") {
-            packageNameToModule.set(pkg.name, modKey);
-            moduleToPackageName.set(modKey, pkg.name);
+          // Only bind a package.json to a module when it sits at the exact module root
+          if (modKey !== "root" && relPath === `${modKey}/package.json`) {
+            const pkg = JSON.parse(readFileHeadUtf8(fullPath, 64 * 1024)) as { name?: string };
+            if (pkg.name) {
+              packageNameToModule.set(pkg.name, modKey);
+              moduleToPackageName.set(modKey, pkg.name);
+            }
           }
         } catch {
           // ignore invalid json
         }
+      } else if (base === "go.mod" && relPath === "go.mod") {
+        try {
+          const goMod = readFileHeadUtf8(fullPath, 32 * 1024);
+          const m = goMod.match(/^module\s+(\S+)/m);
+          if (m) goModulePath = m[1].trim();
+        } catch {
+          // ignore
+        }
       }
     }
 
-    if (!CODE_EXTENSIONS.has(ext)) return;
+    if (!CODE_EXTENSIONS.has(ext)) return true;
     // Skip unit test files so large test suites do not crowd out production architecture
-    if (/\.(test|spec)\.[a-z]+$/i.test(base) || /_test\.(go|py|rs)$/i.test(base)) return;
+    if (/\.(test|spec)\.[a-z]+$/i.test(base) || /_test\.(go|py|rs)$/i.test(base)) return true;
 
     const modKey = deriveModuleKey(relPath);
     const curCount = moduleCounts.get(modKey) ?? 0;
-    if (curCount >= MAX_FILES_PER_MODULE || rawFiles.length >= MAX_TOTAL_FILES) return;
+    if (curCount >= MAX_FILES_PER_MODULE || rawFiles.length >= MAX_TOTAL_FILES) {
+      return rawFiles.length < MAX_TOTAL_FILES;
+    }
 
     moduleCounts.set(modKey, curCount + 1);
     rawFiles.push({ fullPath, relPath, ext });
+    return rawFiles.length < MAX_TOTAL_FILES;
   });
 
   const fileSet = new Set(rawFiles.map((f) => f.relPath));
@@ -154,21 +200,28 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
   let totalLines = 0;
 
   for (const rf of rawFiles) {
-    languages[rf.ext] = (languages[rf.ext] ?? 0) + 1;
     let content = "";
     try {
-      content = fs.readFileSync(rf.fullPath, "utf8");
+      content = readFileHeadUtf8(rf.fullPath, MAX_READ_FILE_BYTES);
     } catch {
       continue;
     }
-    const lineCount = content.split("\n").length;
+    languages[rf.ext] = (languages[rf.ext] ?? 0) + 1;
+    const lineCount = countLinesFast(content);
     totalLines += lineCount;
     const clipped = content.slice(0, 24_000);
 
     const exports = extractSymbols(clipped);
     const routes = extractApiRoutes(clipped);
     const rawImports = extractImports(clipped, rf.ext);
-    const resolvedImports = resolveImportTargets(rf.relPath, rawImports, fileSet, packageNameToModule);
+    const resolvedImports = resolveImportTargets(
+      rf.relPath,
+      rf.ext,
+      rawImports,
+      fileSet,
+      packageNameToModule,
+      goModulePath
+    );
 
     files.push({
       relPath: rf.relPath,
@@ -180,7 +233,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
       rawImports,
       resolvedImports,
       pageRank: 1,
-      excerpt: buildCompactExcerpt(content, 1800),
+      excerpt: buildCompactExcerpt(clipped, 1800),
     });
   }
 
@@ -203,7 +256,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
     for (const target of f.resolvedImports) {
       const targetMod = target.startsWith("mod:") ? target.slice(4) : deriveModuleKey(target);
       if (!targetMod || targetMod === f.moduleKey || !modMap.has(targetMod)) continue;
-      const edgeKey = `${f.moduleKey}->${targetMod}`;
+      const edgeKey = `${f.moduleKey}\0${targetMod}`;
       edgeCounts.set(edgeKey, (edgeCounts.get(edgeKey) ?? 0) + 1);
       const depSet = dependsOnMap.get(f.moduleKey) ?? new Set<string>();
       depSet.add(targetMod);
@@ -216,7 +269,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
 
   const moduleEdges = Array.from(edgeCounts.entries())
     .map(([k, weight]) => {
-      const [from, to] = k.split("->");
+      const [from, to] = k.split("\0");
       return { from, to, weight };
     })
     .sort((a, b) => b.weight - a.weight);
@@ -273,22 +326,32 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
     const out = execFileSync(
       "git",
       ["-C", resolved, "log", "-n", "15", "--pretty=format:%h %ad %s", "--date=short"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5_000,
+        maxBuffer: 1024 * 1024,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      }
     );
     recentCommits = out.split("\n").filter(Boolean);
   } catch {
-    // not a git repo
+    // not a git repo or timed out
   }
 
   let readmeExcerpt = "";
   let quickStartExcerpt = "";
   for (const candidate of ["README.md", "readme.md", "README.MD"]) {
     const p = path.join(resolved, candidate);
-    if (fs.existsSync(p)) {
-      const fullReadme = fs.readFileSync(p, "utf8");
-      readmeExcerpt = fullReadme.slice(0, 6000);
-      quickStartExcerpt = extractQuickStartFromReadme(fullReadme);
-      break;
+    try {
+      if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+        const fullReadme = readFileHeadUtf8(p, MAX_READ_FILE_BYTES);
+        readmeExcerpt = fullReadme.slice(0, 6000);
+        quickStartExcerpt = extractQuickStartFromReadme(fullReadme);
+        break;
+      }
+    } catch {
+      // unreadable or non-regular file
     }
   }
 
@@ -297,7 +360,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
   const rootPkgPath = path.join(resolved, "package.json");
   if (fs.existsSync(rootPkgPath)) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(rootPkgPath, "utf8")) as {
+      const pkg = JSON.parse(readFileHeadUtf8(rootPkgPath, 128 * 1024)) as {
         scripts?: Record<string, string>;
         bin?: string | Record<string, string>;
       };
@@ -370,7 +433,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
 function deriveModuleKey(relPath: string): string {
   const segs = relPath.split("/");
   if (segs.length === 1) return "root";
-  if (["packages", "apps", "services", "libs", "crates"].includes(segs[0]) && segs.length >= 2) {
+  if (["packages", "apps", "services", "libs", "crates", "extensions"].includes(segs[0]) && segs.length >= 2) {
     return `${segs[0]}/${segs[1]}`;
   }
   if (segs[0] === "src" && segs.length >= 3) {
@@ -405,24 +468,40 @@ function extractApiRoutes(content: string): string[] {
 function extractImports(content: string, ext: string): string[] {
   const imports = new Set<string>();
   if ([".ts", ".tsx", ".js", ".jsx", ".mjs"].includes(ext)) {
-    for (const m of content.matchAll(/(?:import|export)\s+[\s\S]*?\s+from\s+["']([^"']+)["']/g)) {
-      imports.add(m[1]);
+    // Line-anchored, clause-bounded regex prevents O(N^2) backtracking & cross-statement false positives
+    for (const m of content.matchAll(
+      /^[ \t]*(?:import|export)[ \t]+(?:type[ \t]+)?(?:[^;'"\r\n]{0,180}?\bfrom[ \t]+)?["']([^"'\r\n]+)["']/gm
+    )) {
+      if (m[1]) imports.add(m[1]);
     }
-    for (const m of content.matchAll(/(?:import|require)\(\s*["']([^"']+)["']\s*\)/g)) {
-      imports.add(m[1]);
+    // Multiline destructured imports: import {\n a, b \n} from "spec"
+    for (const m of content.matchAll(
+      /^[ \t]*(?:import|export)[ \t]+(?:type[ \t]+)?\{[^};'"`]{1,400}\}[ \t]*from[ \t]+["']([^"'\r\n]+)["']/gm
+    )) {
+      if (m[1]) imports.add(m[1]);
+    }
+    for (const m of content.matchAll(/(?:import|require)\(\s*["']([^"'\r\n]+)["']\s*\)/g)) {
+      if (m[1]) imports.add(m[1]);
     }
   } else if (ext === ".py") {
-    for (const m of content.matchAll(/^(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.]+))/gm)) {
+    for (const m of content.matchAll(/^[ \t]*(?:from[ \t]+([A-Za-z0-9_.]+)[ \t]+import|import[ \t]+([A-Za-z0-9_.]+))/gm)) {
       const target = m[1] || m[2];
       if (target) imports.add(target);
     }
   } else if (ext === ".rs") {
-    for (const m of content.matchAll(/use\s+crate::([A-Za-z0-9_:]+)/g)) {
+    for (const m of content.matchAll(/\buse\s+crate::([A-Za-z0-9_:]+)/g)) {
       imports.add(`crate::${m[1]}`);
     }
   } else if (ext === ".go") {
-    for (const m of content.matchAll(/^\s*"([^"]+)"/gm)) {
-      imports.add(m[1]);
+    // Single-line: import [alias] "pkg"
+    for (const m of content.matchAll(/^[ \t]*import[ \t]+(?:[A-Za-z0-9_.]+\s+)?"([^"\r\n]+)"/gm)) {
+      if (m[1]) imports.add(m[1]);
+    }
+    // Grouped: import ( ... )
+    for (const block of content.matchAll(/^[ \t]*import[ \t]*\(([\s\S]{0,4000}?)\)/gm)) {
+      for (const m of block[1].matchAll(/^[ \t]*(?:[A-Za-z0-9_.]+\s+)?"([^"\r\n]+)"/gm)) {
+        if (m[1]) imports.add(m[1]);
+      }
     }
   }
   return Array.from(imports);
@@ -430,35 +509,95 @@ function extractImports(content: string, ext: string): string[] {
 
 function resolveImportTargets(
   fromRelPath: string,
+  ext: string,
   rawImports: string[],
   fileSet: Set<string>,
-  packageNameToModule: Map<string, string>
+  packageNameToModule: Map<string, string>,
+  goModulePath: string
 ): string[] {
   const resolved = new Set<string>();
   const fromDir = path.posix.dirname(fromRelPath);
 
   for (const imp of rawImports) {
-    // Workspace package import (e.g. "@kolv/core")
-    if (packageNameToModule.has(imp)) {
-      resolved.add(`mod:${packageNameToModule.get(imp)}`);
+    // Workspace package exact or subpath import (e.g. "@kolv/core" or "@kolv/core/utils")
+    let matchedPkg = false;
+    for (const [pkgName, modKey] of packageNameToModule.entries()) {
+      if (imp === pkgName || imp.startsWith(`${pkgName}/`)) {
+        resolved.add(`mod:${modKey}`);
+        matchedPkg = true;
+        break;
+      }
+    }
+    if (matchedPkg) continue;
+
+    // JS / TS relative imports (including .mjs and root index)
+    if ([".ts", ".tsx", ".js", ".jsx", ".mjs"].includes(ext) && imp.startsWith(".")) {
+      const joined = path.posix.normalize(path.posix.join(fromDir, imp)).replace(/\.(js|mjs|cjs)$/, "");
+      const candidates =
+        joined === "." || joined === ""
+          ? ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs"]
+          : [
+              joined,
+              `${joined}.ts`,
+              `${joined}.tsx`,
+              `${joined}.js`,
+              `${joined}.jsx`,
+              `${joined}.mjs`,
+              `${joined}/index.ts`,
+              `${joined}/index.tsx`,
+              `${joined}/index.js`,
+              `${joined}/index.jsx`,
+              `${joined}/index.mjs`,
+            ];
+      const match = candidates.find((c) => fileSet.has(c));
+      if (match) resolved.add(match);
       continue;
     }
 
-    // Relative import (JS/TS)
-    if (imp.startsWith(".")) {
-      const joined = path.posix.normalize(path.posix.join(fromDir, imp)).replace(/\.(js|mjs|cjs)$/, "");
-      const candidates = [
-        joined,
-        `${joined}.ts`,
-        `${joined}.tsx`,
-        `${joined}.js`,
-        `${joined}.jsx`,
-        `${joined}/index.ts`,
-        `${joined}/index.tsx`,
-        `${joined}/index.js`,
-      ];
-      const match = candidates.find((c) => fileSet.has(c));
-      if (match) resolved.add(match);
+    // Python imports (relative .foo or package a.b)
+    if (ext === ".py") {
+      if (imp.startsWith(".")) {
+        const leadingDots = imp.match(/^\.+/)?.[0].length ?? 1;
+        const rest = imp.slice(leadingDots).replace(/\./g, "/");
+        let baseDir = fromDir === "." ? "" : fromDir;
+        for (let k = 1; k < leadingDots; k++) {
+          baseDir = path.posix.dirname(baseDir);
+          if (baseDir === ".") baseDir = "";
+        }
+        const joined = path.posix.normalize(baseDir ? `${baseDir}/${rest}` : rest).replace(/^\/+/, "");
+        const match = [`${joined}.py`, `${joined}/__init__.py`].find((c) => fileSet.has(c));
+        if (match) resolved.add(match);
+      } else {
+        const rel = imp.replace(/\./g, "/");
+        const match = [`${rel}.py`, `${rel}/__init__.py`, `src/${rel}.py`, `src/${rel}/__init__.py`].find((c) =>
+          fileSet.has(c)
+        );
+        if (match) resolved.add(match);
+      }
+      continue;
+    }
+
+    // Rust crate::foo::bar imports
+    if (ext === ".rs" && imp.startsWith("crate::")) {
+      const segs = imp.slice("crate::".length).split("::").filter(Boolean);
+      for (let len = segs.length; len >= 1; len--) {
+        const rel = segs.slice(0, len).join("/");
+        const match = [`src/${rel}.rs`, `src/${rel}/mod.rs`, `${rel}.rs`, `${rel}/mod.rs`].find((c) =>
+          fileSet.has(c)
+        );
+        if (match) {
+          resolved.add(match);
+          break;
+        }
+      }
+      continue;
+    }
+
+    // Go internal module imports (matched via go.mod module path)
+    if (ext === ".go" && goModulePath && imp.startsWith(`${goModulePath}/`)) {
+      const subDir = imp.slice(goModulePath.length + 1);
+      const targetMod = deriveModuleKey(`${subDir}/main.go`);
+      if (targetMod) resolved.add(`mod:${targetMod}`);
     }
   }
   return Array.from(resolved);
@@ -468,12 +607,22 @@ function computePageRank(files: AnalyzedFile[]): void {
   const n = files.length;
   if (n === 0) return;
   const idxMap = new Map(files.map((f, i) => [f.relPath, i]));
+  // Map module keys to their primary entrypoint file index so cross-package "mod:<key>" edges boost PageRank
+  const modEntryIdx = new Map<string, number>();
+  files.forEach((f, i) => {
+    const existing = modEntryIdx.get(f.moduleKey);
+    const isEntry = /(index|main|lib|mod|server|app|cli|vault)\.[a-z]+$/i.test(f.relPath);
+    if (existing === undefined || isEntry) {
+      modEntryIdx.set(f.moduleKey, i);
+    }
+  });
+
   const incoming: number[][] = Array.from({ length: n }, () => []);
   const outDegree = new Int32Array(n);
 
   files.forEach((f, i) => {
     for (const target of f.resolvedImports) {
-      const j = idxMap.get(target);
+      const j = target.startsWith("mod:") ? modEntryIdx.get(target.slice(4)) : idxMap.get(target);
       if (j !== undefined && j !== i) {
         incoming[j].push(i);
         outDegree[i]++;
@@ -505,8 +654,26 @@ function computePageRank(files: AnalyzedFile[]): void {
   });
 }
 
-function safeMermaidId(raw: string): string {
-  return "n_" + raw.replace(/[^A-Za-z0-9]/g, "_");
+function safeMermaidId(prefix: string, raw: string): string {
+  const slug = raw.replace(/[^A-Za-z0-9]/g, "_").slice(0, 28) || "node";
+  const hash = createHash("sha256").update(raw).digest("hex").slice(0, 6);
+  return `${prefix}_${slug}_${hash}`;
+}
+
+function escapeMermaidLabel(raw: string): string {
+  return raw
+    .replace(/\r?\n/g, " ")
+    .replace(/"/g, "'")
+    .replace(/[`#;<>]/g, "")
+    .trim();
+}
+
+function escapeMermaidParticipant(raw: string): string {
+  return raw
+    .replace(/\r?\n/g, " ")
+    .replace(/(?:-->|->>|;|#|:|")/g, " ")
+    .replace(/\s+/g, " ")
+    .trim() || "Module";
 }
 
 function buildArchitectureMermaid(
@@ -516,15 +683,19 @@ function buildArchitectureMermaid(
 ): string {
   const topMods = modules.slice(0, 10);
   const modSet = new Set(topMods.map((m) => m.key));
-  const lines = ["flowchart TD", `  subgraph Repo["${repoName} Architecture"]`];
+  const lines = ["flowchart TD", `  subgraph Repo["${escapeMermaidLabel(repoName)} Architecture"]`];
 
-  for (const m of topMods) {
-    const id = safeMermaidId(m.key);
-    const fileLabel = m.fileCount === 1 ? "1 file" : `${m.fileCount} files`;
-    const label = m.packageName
-      ? `${m.key} (${m.packageName}) · ${fileLabel}`
-      : `${m.key} · ${fileLabel}`;
-    lines.push(`    ${id}["${label.replace(/"/g, "'")}"]`);
+  if (topMods.length === 0) {
+    lines.push('    Empty["No recognized source modules"]');
+  } else {
+    for (const m of topMods) {
+      const id = safeMermaidId("mod", m.key);
+      const fileLabel = m.fileCount === 1 ? "1 file" : `${m.fileCount} files`;
+      const label = m.packageName
+        ? `${m.key} (${m.packageName}) · ${fileLabel}`
+        : `${m.key} · ${fileLabel}`;
+      lines.push(`    ${id}["${escapeMermaidLabel(label)}"]`);
+    }
   }
   lines.push("  end");
 
@@ -532,11 +703,11 @@ function buildArchitectureMermaid(
   if (validEdges.length > 0) {
     for (const e of validEdges.slice(0, 18)) {
       const label = e.weight > 1 ? `|${e.weight} imports|` : "";
-      lines.push(`  ${safeMermaidId(e.from)} -->${label} ${safeMermaidId(e.to)}`);
+      lines.push(`  ${safeMermaidId("mod", e.from)} -->${label} ${safeMermaidId("mod", e.to)}`);
     }
   } else if (topMods.length >= 2) {
     for (let i = 1; i < Math.min(topMods.length, 6); i++) {
-      lines.push(`  ${safeMermaidId(topMods[0].key)} -.-> ${safeMermaidId(topMods[i].key)}`);
+      lines.push(`  ${safeMermaidId("mod", topMods[0].key)} -.-> ${safeMermaidId("mod", topMods[i].key)}`);
     }
   }
 
@@ -549,21 +720,24 @@ function buildExecutionSequenceMermaid(
 ): string {
   const top = modules.slice(0, 4);
   if (top.length < 2) {
-    return `flowchart LR\n  Input["Input Request"] --> Core["${top[0]?.key ?? "Core Module"}"] --> Output["Compiled Result"]`;
+    const coreLabel = escapeMermaidLabel(top[0]?.key ?? "Core Module");
+    return `flowchart LR\n  Input["Input Request"] --> Core["${coreLabel}"] --> Output["Compiled Result"]`;
   }
   const lines = ["sequenceDiagram"];
   for (const m of top) {
-    lines.push(`  participant ${safeMermaidId(m.key)} as ${m.packageName || m.key}`);
+    lines.push(`  participant ${safeMermaidId("mod", m.key)} as ${escapeMermaidParticipant(m.packageName || m.key)}`);
   }
   const modSet = new Set(top.map((m) => m.key));
   const relEdges = edges.filter((e) => modSet.has(e.from) && modSet.has(e.to));
   if (relEdges.length > 0) {
     for (const e of relEdges.slice(0, 6)) {
-      lines.push(`  ${safeMermaidId(e.from)}->>${safeMermaidId(e.to)}: invoke (${e.weight} static ref${e.weight > 1 ? "s" : ""})`);
+      lines.push(
+        `  ${safeMermaidId("mod", e.from)}->>${safeMermaidId("mod", e.to)}: invoke (${e.weight} static ref${e.weight > 1 ? "s" : ""})`
+      );
     }
   } else {
     for (let i = 0; i < top.length - 1; i++) {
-      lines.push(`  ${safeMermaidId(top[i].key)}->>${safeMermaidId(top[i + 1].key)}: delegate workflow`);
+      lines.push(`  ${safeMermaidId("mod", top[i].key)}->>${safeMermaidId("mod", top[i + 1].key)}: delegate workflow`);
     }
   }
   return lines.join("\n");
@@ -576,18 +750,18 @@ function buildModuleMermaid(
   dependedBy: string[]
 ): string {
   const lines = ["flowchart LR"];
-  const centerId = safeMermaidId(modKey);
-  lines.push(`  ${centerId}["Module: ${modKey}"]`);
+  const centerId = safeMermaidId("mod", modKey);
+  lines.push(`  ${centerId}["Module: ${escapeMermaidLabel(modKey)}"]`);
 
   for (const caller of dependedBy.slice(0, 4)) {
-    lines.push(`  ${safeMermaidId("in_" + caller)}["${caller}"] --> ${centerId}`);
+    lines.push(`  ${safeMermaidId("in", caller)}["${escapeMermaidLabel(caller)}"] --> ${centerId}`);
   }
   for (const dep of dependsOn.slice(0, 4)) {
-    lines.push(`  ${centerId} --> ${safeMermaidId("out_" + dep)}["${dep}"]`);
+    lines.push(`  ${centerId} --> ${safeMermaidId("out", dep)}["${escapeMermaidLabel(dep)}"]`);
   }
   for (const f of topFiles.slice(0, 4)) {
     const base = path.posix.basename(f.relPath);
-    lines.push(`  ${centerId} -.-> ${safeMermaidId("f_" + f.relPath)}["${base} (${f.lines}L)"]`);
+    lines.push(`  ${centerId} -.-> ${safeMermaidId("file", f.relPath)}["${escapeMermaidLabel(base)} (${f.lines}L)"]`);
   }
   return lines.join("\n");
 }
@@ -644,20 +818,20 @@ function extractQuickStartFromReadme(readme: string): string {
     return sections.join("\n\n").slice(0, 2800).trim();
   }
 
-  // Fallback: capture first 2 fenced shell/bash code blocks
-  const codeBlocks = Array.from(readme.matchAll(/```(?:bash|sh|zsh|shell|console)?\n([\s\S]*?)```/gi))
+  // Fallback: capture first 2 fenced shell/bash code blocks (CRLF-safe)
+  const codeBlocks = Array.from(readme.matchAll(/```(?:bash|sh|zsh|shell|console)?\r?\n([\s\S]*?)```/gi))
     .slice(0, 2)
     .map((m) => "```bash\n" + m[1].trim() + "\n```");
   return codeBlocks.join("\n\n").slice(0, 1800);
 }
 
 function buildCompactExcerpt(content: string, maxChars: number): string {
-  const lines = content.split("\n");
+  const lines = content.split(/\r?\n/);
   // Keep imports + top declarations/comments up to maxChars
   return lines.slice(0, 75).join("\n").slice(0, maxChars);
 }
 
-function walkFilesStratified(dir: string, visitor: (filePath: string) => void): void {
+function walkFilesStratified(dir: string, visitor: (filePath: string) => boolean | void): void {
   let topEntries: fs.Dirent[];
   try {
     topEntries = fs.readdirSync(dir, { withFileTypes: true });
@@ -673,33 +847,47 @@ function walkFilesStratified(dir: string, visitor: (filePath: string) => void): 
     return a.name.localeCompare(b.name);
   });
 
+  const counter = { visited: 0 };
   for (const entry of sortedTop) {
+    if (counter.visited >= MAX_WALK_ENTRIES) break;
     if (entry.name.startsWith(".") && entry.name !== ".github") continue;
     if (IGNORED_DIRS.has(entry.name)) continue;
+    if (entry.isSymbolicLink()) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      walkFiles(full, visitor);
+      if (!walkFiles(full, visitor, 1, counter)) break;
     } else if (entry.isFile()) {
-      visitor(full);
+      counter.visited++;
+      if (visitor(full) === false) break;
     }
   }
 }
 
-function walkFiles(dir: string, visitor: (filePath: string) => void): void {
+function walkFiles(
+  dir: string,
+  visitor: (filePath: string) => boolean | void,
+  depth: number,
+  counter: { visited: number }
+): boolean {
+  if (depth > MAX_WALK_DEPTH || counter.visited >= MAX_WALK_ENTRIES) return true;
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
-    return;
+    return true;
   }
   for (const entry of entries) {
+    if (counter.visited >= MAX_WALK_ENTRIES) return false;
     if (entry.name.startsWith(".") && entry.name !== ".github") continue;
     if (IGNORED_DIRS.has(entry.name)) continue;
+    if (entry.isSymbolicLink()) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      walkFiles(full, visitor);
+      if (!walkFiles(full, visitor, depth + 1, counter)) return false;
     } else if (entry.isFile()) {
-      visitor(full);
+      counter.visited++;
+      if (visitor(full) === false) return false;
     }
   }
+  return true;
 }

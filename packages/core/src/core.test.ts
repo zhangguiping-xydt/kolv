@@ -333,3 +333,59 @@ test("Round 2 search, FTS5 & embeddings regressions: unbiased hashing, limit saf
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Round 3 codebase analyzer & ingestor regressions: SSRF guard, linear HTML/entities, Data URI base64, README dir & Mermaid escaping", async () => {
+  const { assertSafeHttpUrl, decodeEntities, extractTextFromHtml, ingestInput, isBlockedIp } = await import("./ingestors.js");
+
+  // P0-1: SSRF guard
+  assert.equal(isBlockedIp("127.0.0.1"), true);
+  assert.equal(isBlockedIp("169.254.169.254"), true);
+  assert.equal(isBlockedIp("10.0.0.1"), true);
+  assert.equal(isBlockedIp("::1"), true);
+  assert.equal(isBlockedIp("::ffff:127.0.0.1"), true);
+  assert.equal(isBlockedIp("8.8.8.8"), false);
+  await assert.rejects(() => assertSafeHttpUrl("http://127.0.0.1:4789/api/state"), /Blocked/);
+  await assert.rejects(() => assertSafeHttpUrl("http://localhost:8080/"), /Blocked/);
+  await assert.rejects(() => assertSafeHttpUrl("http://169.254.169.254/latest/meta-data/"), /Blocked/);
+  await assert.rejects(() => assertSafeHttpUrl("file:///etc/passwd"), /Blocked/);
+  await assert.rejects(() => assertSafeHttpUrl("data:text/plain;base64,aGk="), /Blocked/);
+
+  // P0-6 & P1-7: Linear HTML stripping (no ReDoS) + single-pass entity decoding
+  const t0 = Date.now();
+  const evilHtml = "<script ".repeat(5000) + "<p>Safe<br>Line</p>";
+  extractTextFromHtml(evilHtml);
+  assert.ok(Date.now() - t0 < 200, "HTML stripping must be linear time");
+  assert.equal(decodeEntities("&amp;lt;script&amp;gt; &#8217; &#x27;"), "&lt;script&gt; \u2019 '");
+  const htmlParsed = extractTextFromHtml("<html><head><title>Real Title</title><script><title>Fake</title></script></head><body><p>Hello<br/>World</p></body></html>");
+  assert.equal(htmlParsed.title, "Real Title");
+  assert.ok(htmlParsed.text.includes("Hello\nWorld"));
+
+  // P1-5: file-base64 strips Data URI prefix and rejects NUL-containing binary payloads
+  const dataUriRes = await ingestInput({
+    kind: "file-base64",
+    filename: "hello.md",
+    value: "data:text/markdown;base64," + Buffer.from("# Hello Kolv").toString("base64"),
+  });
+  assert.equal(dataUriRes[0].text, "# Hello Kolv");
+  await assert.rejects(
+    () => ingestInput({ kind: "file-base64", filename: "fake.txt", value: Buffer.from([0x89, 0x50, 0x00, 0x47]).toString("base64") }),
+    /Unsupported binary/
+  );
+
+  // P0-5 & P1-2 & P1-3: README.md directory does not crash, Mermaid labels escaped, Python/mjs imports resolved
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-r3-repo-"));
+  try {
+    fs.mkdirSync(path.join(tmpRepo, "README.md")); // directory named README.md!
+    fs.mkdirSync(path.join(tmpRepo, "src", "core"), { recursive: true });
+    fs.mkdirSync(path.join(tmpRepo, "src", "app"), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, "src", "core", "util.mjs"), "export function helper() { return 1; }\n", "utf8");
+    fs.writeFileSync(path.join(tmpRepo, "src", "app", "main.mjs"), 'import { helper } from "../core/util.mjs";\nexport const x = helper();\n', "utf8");
+
+    const analysis = analyzeCodebaseDeep(tmpRepo, 'My "Weird"\nRepo');
+    assert.ok(analysis.moduleEdges.some((e) => e.from === "src/app" && e.to === "src/core"), ".mjs relative import must resolve");
+    assert.ok(!analysis.architectureMermaid.includes('"Weird"'), "Mermaid subgraph label must escape quotes");
+    assert.ok(!analysis.architectureMermaid.includes("\nRepo"), "Mermaid subgraph label must strip newlines");
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});
