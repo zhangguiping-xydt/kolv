@@ -423,11 +423,13 @@ async function main(): Promise<void> {
     console.log(`\n⚡ Kolv Attach — "${path.basename(projectDir)}"`);
     console.log(
       `   Engine:   ${chosenProvider}${chosenModel && chosenModel !== chosenProvider ? ` (${chosenModel})` : ""}${
-        !explicitProvider && envStatus.recommended.source === "env"
-          ? ` [auto-detected via ${envStatus.recommended.envVar}]`
-          : !explicitProvider && envStatus.recommended.source === "ollama"
-            ? " [auto-detected local Ollama]"
-            : " [zero-key local]"
+        explicitProvider
+          ? " [explicit --provider]"
+          : envStatus.recommended.source === "env"
+            ? ` [auto-detected via ${envStatus.recommended.envVar}]`
+            : envStatus.recommended.source === "ollama"
+              ? " [auto-detected local Ollama]"
+              : " [zero-key local]"
       }`
     );
 

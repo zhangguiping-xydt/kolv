@@ -33,11 +33,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck all packages
-        run: pnpm typecheck
-
       - name: Build all packages
         run: pnpm build
+
+      - name: Typecheck all packages
+        run: pnpm typecheck
 
       - name: Run automated test suites (core, mcp, cli)
         run: pnpm test
