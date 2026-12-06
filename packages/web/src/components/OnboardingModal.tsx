@@ -18,7 +18,7 @@ import {
   type DiscoveredSource,
   type RuntimeConfig,
 } from "../api";
-import { useI18n } from "../i18n";
+import { localizeSourceHint, useI18n } from "../i18n";
 
 interface CustomSourceItem {
   id: string;
@@ -41,7 +41,7 @@ export function OnboardingModal({
   onFinished: (result: { targetVaultId: string; count: number }) => Promise<void>;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [loading, setLoading] = useState(true);
   const [scanningUserFolders, setScanningUserFolders] = useState(false);
   const [scannedUserFolders, setScannedUserFolders] = useState(false);
@@ -194,7 +194,13 @@ export function OnboardingModal({
           const opened = await api.openVault(
             vaultDir,
             item.suggestedSchema,
-            item.suggestedSchema === "codebase" ? `${item.name} Wiki` : `${item.name} Brain`
+            locale === "zh"
+              ? item.suggestedSchema === "codebase"
+                ? `${item.name} 代码百科`
+                : `${item.name} 知识库`
+              : item.suggestedSchema === "codebase"
+                ? `${item.name} Wiki`
+                : `${item.name} Brain`
           );
           targetVaultId = opened.id;
         }
@@ -203,7 +209,7 @@ export function OnboardingModal({
         await api.compile(
           targetVaultId,
           [{ kind: inputKind, title: item.name, value: item.path }],
-          toRuntimePayload(runtime)
+          toRuntimePayload(runtime, locale)
         );
         lastVaultId = targetVaultId;
         compiledCount++;
@@ -405,7 +411,7 @@ export function OnboardingModal({
                           </span>
                         )}
                         <span className="ml-auto font-mono text-[10px] text-zinc-500">
-                          {item.sourceHint}
+                          {localizeSourceHint(item.sourceHint, locale)}
                         </span>
                       </div>
                       <div className="mt-1 truncate font-mono text-[11px] text-zinc-500">

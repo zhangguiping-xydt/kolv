@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, Check, Code2, Edit3, FileText, Link2, PanelRight, Quote, Save, X } from "lucide-react";
 import type { WikiPage } from "../api";
-import { useI18n } from "../i18n";
+import { localizeCategory, useI18n } from "../i18n";
 import { MarkdownContent } from "./MarkdownContent";
 
 export function WikiView({
@@ -13,7 +13,7 @@ export function WikiView({
   onNavigate: (slug: string) => void;
   onSave: (slug: string, rawMarkdown: string) => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -140,7 +140,7 @@ export function WikiView({
         <div className="flex items-center justify-between gap-2 border-b border-white/8 bg-zinc-950/60 px-6 py-3">
           <div className="flex min-w-0 items-center gap-2.5 text-xs text-zinc-400">
             <span className="shrink-0 rounded-md bg-indigo-500/15 px-2 py-0.5 font-medium text-indigo-300">
-              {page.category}
+              {localizeCategory(page.category, locale)}
             </span>
             <span className="truncate font-mono text-zinc-500">wiki/{page.slug}.md</span>
           </div>

@@ -527,3 +527,57 @@ export function useI18n(): I18nContextValue {
   if (!ctx) throw new Error("useI18n must be used within I18nProvider");
   return ctx;
 }
+
+const CATEGORY_ZH_MAP: Record<string, string> = {
+  Paradigms: "范式演进",
+  Architecture: "架构总览",
+  Critique: "痛点剖析",
+  Infrastructure: "基础设施",
+  Modules: "核心模块",
+  "Agent Infra": "Agent 协议",
+  "UX & Trust": "交互与信任",
+  Verification: "矛盾验证",
+  Principles: "设计原则",
+  ADR: "架构决策 (ADR)",
+  Gotchas: "踩坑记录",
+  Optimization: "性能优化",
+  Concepts: "核心概念",
+  Onboarding: "快速上手",
+  Retrieval: "混合检索",
+  Workflow: "工作流",
+  Ecosystem: "生态集成",
+  Philosophy: "设计哲学",
+  Notes: "笔记",
+};
+
+export function localizeCategory(cat: string, locale: Locale): string {
+  if (locale !== "zh") return cat;
+  return CATEGORY_ZH_MAP[cat] ?? cat;
+}
+
+export function localizeMatchMode(mode: string, locale: Locale): string {
+  if (locale !== "zh") return mode;
+  const map: Record<string, string> = {
+    hybrid: "混合检索",
+    lexical: "全文命中",
+    vector: "语义向量",
+    graph: "图谱关联",
+  };
+  return map[mode.toLowerCase()] ?? mode;
+}
+
+export function localizeSeverity(sev: string, locale: Locale): string {
+  if (locale !== "zh") return sev.toUpperCase();
+  return sev.toLowerCase() === "high" ? "高危冲突" : "中度冲突";
+}
+
+export function localizeSourceHint(hint: string, locale: Locale): string {
+  if (locale !== "zh") return hint;
+  const map: Record<string, string> = {
+    "Obsidian Vault": "Obsidian 知识库",
+    "Current Workspace": "当前工作区",
+    Codebase: "代码库",
+    "Docs / Notes": "文档 / 笔记",
+  };
+  return map[hint] ?? hint;
+}

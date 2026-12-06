@@ -188,10 +188,19 @@ export function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), tone === "error" ? 4200 : 2800);
   }, []);
 
+  const localeRef = useRef(locale);
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
+
   const refreshState = useCallback(
-    async (targetVaultId: string, options?: { refreshActivePage?: boolean }) => {
+    async (targetVaultId: string, options?: { refreshActivePage?: boolean; lang?: "zh" | "en" }) => {
       const seq = ++stateReqSeqRef.current;
-      const [vList, st] = await Promise.all([api.listVaults(), api.getState(targetVaultId)]);
+      const activeLang = options?.lang ?? localeRef.current;
+      const [vList, st] = await Promise.all([
+        api.listVaults(activeLang),
+        api.getState(targetVaultId, activeLang),
+      ]);
       // Guard against stale cross-vault or out-of-order responses
       if (seq !== stateReqSeqRef.current || (activeVaultIdRef.current && activeVaultIdRef.current !== targetVaultId)) {
         return null;
@@ -225,13 +234,14 @@ export function App() {
   const boot = useCallback(async () => {
     setBootError(null);
     const seq = ++stateReqSeqRef.current;
+    const activeLang = localeRef.current;
     try {
-      const res = await api.listVaults();
+      const res = await api.listVaults(activeLang);
       if (seq !== stateReqSeqRef.current) return;
       setVaults(res.vaults);
       setVaultId(res.defaultVaultId);
       activeVaultIdRef.current = res.defaultVaultId;
-      const st = await api.getState(res.defaultVaultId);
+      const st = await api.getState(res.defaultVaultId, activeLang);
       if (seq !== stateReqSeqRef.current) return;
       setState(st);
       if (st.pages[0]) {
@@ -253,6 +263,17 @@ export function App() {
   useEffect(() => {
     void boot();
   }, [boot]);
+
+  // Re-sync built-in demo vault language immediately when the user toggles 中文 / EN
+  const prevLocaleRef = useRef(locale);
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+    const targetVault = activeVaultIdRef.current;
+    if (targetVault) {
+      void refreshState(targetVault, { refreshActivePage: true, lang: locale });
+    }
+  }, [locale, refreshState]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -310,7 +331,7 @@ export function App() {
         const res = await api.compileStream(
           targetVault,
           [{ kind: "file-base64", value: base64, filename: file.name, title: file.name.replace(/\.[^.]+$/, "") }],
-          toRuntimePayload(runtime),
+          toRuntimePayload(runtime, locale),
           () => {},
           true
         );
@@ -342,7 +363,7 @@ export function App() {
       const res = await api.compileStream(
         targetVault,
         [{ kind: "url", value: url }],
-        toRuntimePayload(runtime),
+        toRuntimePayload(runtime, locale),
         () => {},
         true
       );
@@ -627,7 +648,13 @@ export function App() {
         {/* Sleek Top Status Bar */}
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/8 bg-[#0c0c0f]/80 px-5 backdrop-blur-md">
           <div className="flex min-w-0 items-center gap-2.5 text-xs">
-            <span className="truncate font-semibold text-zinc-100">{state?.config.vaultName ?? t("loading")}</span>
+            <span className="truncate font-semibold text-zinc-100">
+              {vaultId === "demo-research"
+                ? t("demoResearchLabel")
+                : vaultId === "demo-codebase"
+                  ? t("demoCodebaseLabel")
+                  : state?.config.vaultName ?? t("loading")}
+            </span>
             {state && (
               <span className="shrink-0 whitespace-nowrap rounded-md border border-white/8 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
                 {t("schemaPrefix")}:{" "}

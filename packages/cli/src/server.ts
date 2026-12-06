@@ -12,8 +12,10 @@ import {
   discoverLocalSources,
   resolveEffectiveRepoRoot,
   seedDemoVault,
+  syncDemoVaultLanguage,
   testLLMConnection,
   type CompileInput,
+  type DemoVaultLang,
   type KolvConfig,
   type LLMProvider,
   type LLMRuntimeOptions,
@@ -555,6 +557,19 @@ async function handleApi(
 
   // List vaults
   if (req.method === "GET" && pathname === "/api/vaults") {
+    const langParam = reqUrl.searchParams.get("lang");
+    const requestedLang: DemoVaultLang | null = langParam === "zh" || langParam === "en" ? langParam : null;
+    if (requestedLang) {
+      for (const entry of registry.values()) {
+        if (entry.kind === "demo-research") {
+          syncDemoVaultLanguage(entry.vault, "ai-research", requestedLang);
+          entry.label = requestedLang === "zh" ? "AI 系统研究知识库（演示）" : "AI Systems Research (Demo)";
+        } else if (entry.kind === "demo-codebase") {
+          syncDemoVaultLanguage(entry.vault, "codebase-wiki", requestedLang);
+          entry.label = requestedLang === "zh" ? "Kolv 代码库活百科（演示）" : "Kolv Codebase Wiki (Demo)";
+        }
+      }
+    }
     const vaults = Array.from(registry.values()).map((entry) => {
       const graph = entry.vault.getGraph();
       const cfg = entry.vault.getConfig();
@@ -631,6 +646,17 @@ async function handleApi(
 
   // Overview + Graph + Pages + Proposals
   if (req.method === "GET" && pathname === "/api/state") {
+    const langParam = reqUrl.searchParams.get("lang");
+    const requestedLang: DemoVaultLang | null = langParam === "zh" || langParam === "en" ? langParam : null;
+    if (requestedLang) {
+      if (active.kind === "demo-research") {
+        syncDemoVaultLanguage(vault, "ai-research", requestedLang);
+        active.label = requestedLang === "zh" ? "AI 系统研究知识库（演示）" : "AI Systems Research (Demo)";
+      } else if (active.kind === "demo-codebase") {
+        syncDemoVaultLanguage(vault, "codebase-wiki", requestedLang);
+        active.label = requestedLang === "zh" ? "Kolv 代码库活百科（演示）" : "Kolv Codebase Wiki (Demo)";
+      }
+    }
     vault.refreshIfStale();
     sendJson(res, 200, {
       vaultId: active.id,

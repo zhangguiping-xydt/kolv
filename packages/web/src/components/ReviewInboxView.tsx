@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, CheckCheck, CheckCircle2, GitCommit, GitPullRequest, Sparkles, X } from "lucide-react";
 import { ApiError, type ReviewProposal } from "../api";
-import { useI18n } from "../i18n";
+import { localizeSeverity, useI18n } from "../i18n";
 
 export function ReviewInboxView({
   proposals,
@@ -16,7 +16,7 @@ export function ReviewInboxView({
   onAcceptAll: (onlySafe: boolean) => Promise<void>;
   onOpenPage: (slug: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [filter, setFilter] = useState<"pending" | "all">("pending");
   const pendingProposals = proposals.filter((p) => p.status === "pending");
   const filtered = filter === "pending" ? pendingProposals : proposals;
@@ -283,7 +283,7 @@ export function ReviewInboxView({
                       <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
                       <span>{t("contradictionBanner")}</span>
                       <span className="rounded bg-rose-500/25 px-1.5 py-0.5 font-mono text-[10px] uppercase text-rose-200">
-                        {c.severity}
+                        {localizeSeverity(c.severity, locale)}
                       </span>
                     </div>
                     <span className="whitespace-nowrap font-mono text-[11px] text-rose-300/75">{c.sourceRef}</span>

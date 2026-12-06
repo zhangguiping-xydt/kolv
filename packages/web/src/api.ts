@@ -268,15 +268,21 @@ export const api = {
       "/api/pick-folder",
       { method: "POST", body: JSON.stringify({}) }
     ),
-  listVaults: (signal?: AbortSignal) =>
-    req<{ defaultVaultId: string; vaults: VaultListItem[] }>("/api/vaults", { signal }),
+  listVaults: (lang?: "zh" | "en", signal?: AbortSignal) =>
+    req<{ defaultVaultId: string; vaults: VaultListItem[] }>(
+      lang ? `/api/vaults?lang=${encodeURIComponent(lang)}` : "/api/vaults",
+      { signal }
+    ),
   openVault: (dir: string, schema: "personal" | "codebase" = "personal", vaultName?: string) =>
     req<{ id: string; label: string; dir: string }>("/api/vaults/open", {
       method: "POST",
       body: JSON.stringify({ dir, schema, ...(vaultName ? { vaultName } : {}) }),
     }),
-  getState: (vaultId: string, signal?: AbortSignal) =>
-    req<VaultState>(`/api/state?vault=${encodeURIComponent(vaultId)}`, { signal }),
+  getState: (vaultId: string, lang?: "zh" | "en", signal?: AbortSignal) =>
+    req<VaultState>(
+      `/api/state?vault=${encodeURIComponent(vaultId)}${lang ? `&lang=${encodeURIComponent(lang)}` : ""}`,
+      { signal }
+    ),
   getPage: (vaultId: string, slug: string, signal?: AbortSignal) =>
     req<{ page: WikiPage }>(
       `/api/pages/${encodeURIComponent(slug)}?vault=${encodeURIComponent(vaultId)}`,

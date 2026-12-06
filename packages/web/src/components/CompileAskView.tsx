@@ -16,7 +16,7 @@ import {
   Video,
 } from "lucide-react";
 import { api, toRuntimePayload, type AskResponse, type RuntimeConfig } from "../api";
-import { useI18n, type I18nKey } from "../i18n";
+import { localizeMatchMode, useI18n, type I18nKey } from "../i18n";
 import { MarkdownContent } from "./MarkdownContent";
 
 type InputMode = "file" | "text" | "url" | "codebase";
@@ -54,7 +54,7 @@ export function CompileAskView({
   onOpenInbox: () => void;
   onOpenSettings?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [inputKind, setInputKind] = useState<InputMode>("file");
   const [title, setTitle] = useState("");
   const [noteText, setNoteText] = useState("");
@@ -136,7 +136,7 @@ export function CompileAskView({
     reader.readAsDataURL(file);
   };
 
-  const buildRuntimePayload = () => toRuntimePayload(runtime);
+  const buildRuntimePayload = () => toRuntimePayload(runtime, locale);
 
   const runCompile = async (
     override?: Array<{ kind: "path" | "url" | "text" | "codebase" | "file-base64"; value: string; title?: string; filename?: string }>
@@ -470,7 +470,9 @@ export function CompileAskView({
                 </span>
               )}
             </span>
-            <span className="font-mono text-[10px] text-zinc-500">engine: {runtime.provider}</span>
+            <span className="font-mono text-[10px] text-zinc-500">
+              {locale === "zh" ? "引擎" : "engine"}: {runtime.provider}
+            </span>
           </div>
 
           {(compiling || progress > 0) && (
@@ -633,7 +635,7 @@ export function CompileAskView({
                         <span>[[{p.slug}]]</span>
                         {p.matchMode && (
                           <span className="rounded bg-black/40 px-1 py-0.5 text-[9px] uppercase text-emerald-300">
-                            {p.matchMode}
+                            {localizeMatchMode(p.matchMode, locale)}
                           </span>
                         )}
                       </button>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowUpRight, GitPullRequest, MousePointerClick, Sparkles } from "lucide-react";
 import type { GraphNode, KnowledgeGraph } from "../api";
-import { useI18n } from "../i18n";
+import { localizeCategory, useI18n } from "../i18n";
 
 interface SimNode extends GraphNode {
   x: number;
@@ -13,18 +13,34 @@ interface SimNode extends GraphNode {
 
 const CATEGORY_COLORS: Record<string, string> = {
   Paradigms: "#818cf8",
+  范式演进: "#818cf8",
   Architecture: "#818cf8",
+  架构总览: "#818cf8",
   Critique: "#fb7185",
+  痛点剖析: "#fb7185",
   Infrastructure: "#34d399",
+  基础设施: "#34d399",
   Modules: "#38bdf8",
+  核心模块: "#38bdf8",
   "Agent Infra": "#c084fc",
+  "Agent 协议": "#c084fc",
   "UX & Trust": "#fbbf24",
+  交互与信任: "#fbbf24",
   Verification: "#f97316",
+  矛盾验证: "#f97316",
   Principles: "#2dd4bf",
+  设计原则: "#2dd4bf",
   ADR: "#f59e0b",
+  "架构决策 (ADR)": "#f59e0b",
   Gotchas: "#fb7185",
+  踩坑记录: "#fb7185",
   Optimization: "#a78bfa",
+  性能优化: "#a78bfa",
   Concepts: "#60a5fa",
+  核心概念: "#60a5fa",
+  Onboarding: "#34d399",
+  快速上手: "#34d399",
+  知识词条: "#60a5fa",
 };
 
 function colorFor(cat: string): string {
@@ -136,7 +152,7 @@ export function GraphView({
   });
   const hoverRef = useRef<SimNode | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   // Derive selected node live from current graph so Inspector never shows stale/deleted/wrong-vault metadata
   const selected = selectedId ? graph.nodes.find((n) => n.id === selectedId) ?? null : null;
@@ -549,7 +565,7 @@ export function GraphView({
             className="flex items-center gap-1.5 rounded-lg border border-white/8 bg-zinc-950/85 px-2.5 py-1 text-[11px] text-zinc-400 backdrop-blur-sm"
           >
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: colorFor(cat) }} />
-            {cat}
+            {localizeCategory(cat, locale)}
           </div>
         ))}
       </div>
@@ -571,7 +587,7 @@ export function GraphView({
                 className="inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-medium"
                 style={{ backgroundColor: `${colorFor(selected.category)}22`, color: colorFor(selected.category) }}
               >
-                {selected.category}
+                {localizeCategory(selected.category, locale)}
               </span>
               <h3 className="mt-2 text-sm font-semibold text-zinc-100">{selected.title}</h3>
             </div>

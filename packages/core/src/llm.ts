@@ -711,14 +711,17 @@ async function compileCodebaseDeep(
     moduleSlugMap.set(m.key, disambiguateSlug(baseModSlug, usedSlugs));
   }
 
+  const isZh = runtime?.language === "zh";
+
   // PASS 1: Global Architecture Overview + Mermaid Dependency Graph
   emit({
     stage: "synthesize",
-    message: `Pass 1/3: Synthesizing global architecture & Mermaid topology for "${analysis.repoName}" (${analysis.totalFiles} files, ${analysis.moduleEdges.length} cross-module edges)...`,
+    message: isZh
+      ? `阶段 1/3：构建「${analysis.repoName}」全局架构与 Mermaid 依赖拓扑（${analysis.totalFiles} 文件，${analysis.moduleEdges.length} 条跨模块边）...`
+      : `Pass 1/3: Synthesizing global architecture & Mermaid topology for "${analysis.repoName}" (${analysis.totalFiles} files, ${analysis.moduleEdges.length} cross-module edges)...`,
     progress: 35,
   });
 
-  const isZh = runtime?.language === "zh";
   let llmArchCommentary = "";
   let llmFailedReason: string | null = null;
   let resolvedSettings: ResolvedProviderSettings | undefined;
@@ -742,7 +745,9 @@ async function compileCodebaseDeep(
         llmArchCommentary = llmReply.trim();
         emit({
           stage: "synthesize",
-          message: `✓ LLM (${resolvedSettings.provider}:${resolvedSettings.model}) authored global architecture commentary.`,
+          message: isZh
+            ? `✓ 大模型 (${resolvedSettings.provider}:${resolvedSettings.model}) 已生成全局架构解读。`
+            : `✓ LLM (${resolvedSettings.provider}:${resolvedSettings.model}) authored global architecture commentary.`,
           progress: 42,
         });
       }
@@ -753,7 +758,9 @@ async function compileCodebaseDeep(
       );
       emit({
         stage: "synthesize",
-        message: `⚠ LLM call failed (${llmFailedReason}) — continuing with static DeepWiki analysis.`,
+        message: isZh
+          ? `⚠ 大模型调用失败（${llmFailedReason}）— 自动切换为本地静态 DeepWiki 分析。`
+          : `⚠ LLM call failed (${llmFailedReason}) — continuing with static DeepWiki analysis.`,
         progress: 42,
       });
     }
@@ -883,7 +890,9 @@ async function compileCodebaseDeep(
     const stepProgress = 45 + Math.round(((i + 1) / Math.max(1, topModules.length)) * 38);
     emit({
       stage: "synthesize",
-      message: `Pass 2/3: Deep-compiling module "${mod.key}" (${i + 1}/${topModules.length}, ${mod.fileCount} files, PR=${mod.pageRank})...`,
+      message: isZh
+        ? `阶段 2/3：深度编译核心模块「${mod.key}」（${i + 1}/${topModules.length}，${mod.fileCount} 文件，PR=${mod.pageRank}）...`
+        : `Pass 2/3: Deep-compiling module "${mod.key}" (${i + 1}/${topModules.length}, ${mod.fileCount} files, PR=${mod.pageRank})...`,
       progress: stepProgress,
     });
 
@@ -912,7 +921,9 @@ async function compileCodebaseDeep(
   // PASS 3: PageRank "Start Here" Reading Guide & Git Commit Evolution
   emit({
     stage: "contradiction",
-    message: `Pass 3/3: Generating PageRank reading guide & checking stale-doc architectural drift...`,
+    message: isZh
+      ? `阶段 3/3：生成 PageRank 阅读与启动指南并检测架构漂移...`
+      : `Pass 3/3: Generating PageRank reading guide & checking stale-doc architectural drift...`,
     progress: 90,
   });
 
@@ -995,7 +1006,9 @@ async function compileCodebaseDeep(
     category: onboardingMeta.category,
     tags: onboardingMeta.tags,
     summary: onboardingMeta.summary,
-    reason: `Pass 3/3: Synthesized PageRank "Start Here" reading path and Git evolution timeline for ${analysis.repoName}`,
+    reason: isZh
+      ? `阶段 3/3：为 ${analysis.repoName} 生成 PageRank 阅读路径与 Git 演进记录`
+      : `Pass 3/3: Synthesized PageRank "Start Here" reading path and Git evolution timeline for ${analysis.repoName}`,
     action: existingOnboarding ? "update" : "create",
     newContent: serializeMarkdown(onboardingMeta, onboardingBody),
     contradictions: [],
@@ -1003,8 +1016,10 @@ async function compileCodebaseDeep(
       {
         id: "1",
         source: analysis.repoName,
-        location: "Static Import PageRank",
-        excerpt: `Computed across ${analysis.totalFiles} files and ${analysis.moduleEdges.length} inter-module dependency edges.`,
+        location: isZh ? "静态依赖 PageRank 分析" : "Static Import PageRank",
+        excerpt: isZh
+          ? `基于 ${analysis.totalFiles} 个源码文件与 ${analysis.moduleEdges.length} 条跨模块依赖边计算得出。`
+          : `Computed across ${analysis.totalFiles} files and ${analysis.moduleEdges.length} inter-module dependency edges.`,
       },
     ],
     sources: [analysis.rootPath],
@@ -1073,13 +1088,20 @@ async function compileSingleModuleDeep(
       contradictions.push({
         id: `drift-${slug}-1`,
         severity: "medium",
-        existingClaim: `Existing wiki references symbols ${removed.slice(0, 3).map((s) => `\`${s}\``).join(", ")} in module ${mod.key}.`,
-        newClaim:
-          mod.exports.length > 0
+        existingClaim: isZh
+          ? `现有文档在模块 ${mod.key} 中引用了符号 ${removed.slice(0, 3).map((s) => `\`${s}\``).join("、")}。`
+          : `Existing wiki references symbols ${removed.slice(0, 3).map((s) => `\`${s}\``).join(", ")} in module ${mod.key}.`,
+        newClaim: isZh
+          ? mod.exports.length > 0
+            ? `最新源码扫描导出 ${mod.exports.slice(0, 5).map((s) => `\`${s}\``).join("、")}（已未检测到 ${removed.slice(0, 3).join("、")}）。`
+            : `最新源码扫描未在模块 ${mod.key} 中检测到公开导出（${removed.slice(0, 3).join("、")} 已移除）。`
+          : mod.exports.length > 0
             ? `Latest codebase scan exports ${mod.exports.slice(0, 5).map((s) => `\`${s}\``).join(", ")} (${removed.slice(0, 3).join(", ")} no longer detected).`
             : `Latest codebase scan detected no public exports in module ${mod.key} (${removed.slice(0, 3).join(", ")} removed).`,
         sourceRef: `${mod.entrypoints[0] || mod.key}`,
-        explanation: `Architectural drift detected in ${mod.key}: previously documented symbols appear renamed or removed in current source tree.`,
+        explanation: isZh
+          ? `检测到模块 ${mod.key} 存在架构漂移：此前文档记录的部分导出符号已在最新源码中重命名或移除。`
+          : `Architectural drift detected in ${mod.key}: previously documented symbols appear renamed or removed in current source tree.`,
       });
     }
   }
@@ -1189,7 +1211,9 @@ async function compileSingleModuleDeep(
       category: meta.category,
       tags: meta.tags,
       summary: meta.summary,
-      reason: `Pass 2/3: Deep-compiled module ${mod.key} with Mermaid dependency map, exports, and PageRank file analysis`,
+      reason: isZh
+        ? `阶段 2/3：深度编译模块 ${mod.key}（含 Mermaid 依赖拓扑、导出接口与 PageRank 核心文件分析）`
+        : `Pass 2/3: Deep-compiled module ${mod.key} with Mermaid dependency map, exports, and PageRank file analysis`,
       action: existing ? "update" : "create",
       newContent: serializeMarkdown(meta, body),
       contradictions,

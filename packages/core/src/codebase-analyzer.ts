@@ -170,7 +170,12 @@ export function resolveEffectiveRepoRoot(inputDir: string): string {
  * Deep static codebase analyzer: builds file & module import graphs, runs PageRank to rank
  * architectural hubs, extracts key source excerpts, and synthesizes valid Mermaid diagrams.
  */
-export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): DeepCodebaseAnalysis {
+export function analyzeCodebaseDeep(
+  repoDir: string,
+  explicitTitle?: string,
+  lang: "en" | "zh" = "en"
+): DeepCodebaseAnalysis {
+  const isZh = lang === "zh";
   const initialDir = path.resolve(repoDir);
   if (!fs.existsSync(initialDir) || !fs.statSync(initialDir).isDirectory()) {
     throw new Error(`Codebase directory not found: ${initialDir}`);
@@ -340,7 +345,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
         dependsOn,
         dependedBy,
         topFiles: sortedFiles.slice(0, 5),
-        mermaidDiagram: buildModuleMermaid(key, sortedFiles.slice(0, 6), dependsOn, dependedBy),
+        mermaidDiagram: buildModuleMermaid(key, sortedFiles.slice(0, 6), dependsOn, dependedBy, isZh),
       };
     })
     .sort((a, b) => b.pageRank - a.pageRank)
@@ -354,8 +359,13 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
       relPath: f.relPath,
       moduleKey: f.moduleKey,
       pageRank: Number(f.pageRank.toFixed(3)),
-      reason:
-        f.routes.length > 0
+      reason: isZh
+        ? f.routes.length > 0
+          ? `暴露 ${f.routes.length} 个 API 路由与 ${f.exports.length} 个导出符号`
+          : f.exports.length > 0
+            ? `核心枢纽文件，导出 ${f.exports.slice(0, 3).join("、")}`
+            : `高中心度模块入口（共 ${f.lines} 行）`
+        : f.routes.length > 0
           ? `Exposes ${f.routes.length} API route(s) & ${f.exports.length} symbol(s)`
           : f.exports.length > 0
             ? `Core hub exporting ${f.exports.slice(0, 3).join(", ")}`
@@ -434,8 +444,8 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
     }
   }
 
-  const architectureMermaid = buildArchitectureMermaid(repoName, modules, moduleEdges);
-  const executionMermaid = buildExecutionSequenceMermaid(modules, moduleEdges);
+  const architectureMermaid = buildArchitectureMermaid(repoName, modules, moduleEdges, isZh);
+  const executionMermaid = buildExecutionSequenceMermaid(modules, moduleEdges, isZh);
 
   const renderedSnapshot = [
     `# Deep Codebase Analysis: ${repoName}`,
@@ -813,18 +823,22 @@ function escapeMermaidParticipant(raw: string): string {
 function buildArchitectureMermaid(
   repoName: string,
   modules: AnalyzedModule[],
-  edges: Array<{ from: string; to: string; weight: number }>
+  edges: Array<{ from: string; to: string; weight: number }>,
+  isZh = false
 ): string {
   const topMods = modules.slice(0, 10);
   const modSet = new Set(topMods.map((m) => m.key));
-  const lines = ["flowchart TD", `  subgraph Repo["${escapeMermaidLabel(repoName)} Architecture"]`];
+  const lines = [
+    "flowchart TD",
+    `  subgraph Repo["${escapeMermaidLabel(repoName)} ${isZh ? "架构拓扑" : "Architecture"}"]`,
+  ];
 
   if (topMods.length === 0) {
-    lines.push('    Empty["No recognized source modules"]');
+    lines.push(isZh ? '    Empty["未识别到源码模块"]' : '    Empty["No recognized source modules"]');
   } else {
     for (const m of topMods) {
       const id = safeMermaidId("mod", m.key);
-      const fileLabel = m.fileCount === 1 ? "1 file" : `${m.fileCount} files`;
+      const fileLabel = isZh ? `${m.fileCount} 个文件` : m.fileCount === 1 ? "1 file" : `${m.fileCount} files`;
       const label = m.packageName
         ? `${m.key} (${m.packageName}) · ${fileLabel}`
         : `${m.key} · ${fileLabel}`;
@@ -836,7 +850,7 @@ function buildArchitectureMermaid(
   const validEdges = edges.filter((e) => modSet.has(e.from) && modSet.has(e.to));
   if (validEdges.length > 0) {
     for (const e of validEdges.slice(0, 18)) {
-      const label = e.weight > 1 ? `|${e.weight} imports|` : "";
+      const label = e.weight > 1 ? (isZh ? `|${e.weight} 次引用|` : `|${e.weight} imports|`) : "";
       lines.push(`  ${safeMermaidId("mod", e.from)} -->${label} ${safeMermaidId("mod", e.to)}`);
     }
   } else if (topMods.length >= 2) {
@@ -850,12 +864,15 @@ function buildArchitectureMermaid(
 
 function buildExecutionSequenceMermaid(
   modules: AnalyzedModule[],
-  edges: Array<{ from: string; to: string; weight: number }>
+  edges: Array<{ from: string; to: string; weight: number }>,
+  isZh = false
 ): string {
   const top = modules.slice(0, 4);
   if (top.length < 2) {
-    const coreLabel = escapeMermaidLabel(top[0]?.key ?? "Core Module");
-    return `flowchart LR\n  Input["Input Request"] --> Core["${coreLabel}"] --> Output["Compiled Result"]`;
+    const coreLabel = escapeMermaidLabel(top[0]?.key ?? (isZh ? "核心模块" : "Core Module"));
+    return isZh
+      ? `flowchart LR\n  Input["输入请求"] --> Core["${coreLabel}"] --> Output["处理结果"]`
+      : `flowchart LR\n  Input["Input Request"] --> Core["${coreLabel}"] --> Output["Compiled Result"]`;
   }
   const lines = ["sequenceDiagram"];
   for (const m of top) {
@@ -866,12 +883,18 @@ function buildExecutionSequenceMermaid(
   if (relEdges.length > 0) {
     for (const e of relEdges.slice(0, 6)) {
       lines.push(
-        `  ${safeMermaidId("mod", e.from)}->>${safeMermaidId("mod", e.to)}: invoke (${e.weight} static ref${e.weight > 1 ? "s" : ""})`
+        isZh
+          ? `  ${safeMermaidId("mod", e.from)}->>${safeMermaidId("mod", e.to)}: 调用（${e.weight} 处静态引用）`
+          : `  ${safeMermaidId("mod", e.from)}->>${safeMermaidId("mod", e.to)}: invoke (${e.weight} static ref${e.weight > 1 ? "s" : ""})`
       );
     }
   } else {
     for (let i = 0; i < top.length - 1; i++) {
-      lines.push(`  ${safeMermaidId("mod", top[i].key)}->>${safeMermaidId("mod", top[i + 1].key)}: delegate workflow`);
+      lines.push(
+        isZh
+          ? `  ${safeMermaidId("mod", top[i].key)}->>${safeMermaidId("mod", top[i + 1].key)}: 协作流转`
+          : `  ${safeMermaidId("mod", top[i].key)}->>${safeMermaidId("mod", top[i + 1].key)}: delegate workflow`
+      );
     }
   }
   return lines.join("\n");
@@ -881,11 +904,12 @@ function buildModuleMermaid(
   modKey: string,
   topFiles: AnalyzedFile[],
   dependsOn: string[],
-  dependedBy: string[]
+  dependedBy: string[],
+  isZh = false
 ): string {
   const lines = ["flowchart LR"];
   const centerId = safeMermaidId("mod", modKey);
-  lines.push(`  ${centerId}["Module: ${escapeMermaidLabel(modKey)}"]`);
+  lines.push(`  ${centerId}["${isZh ? "模块" : "Module"}: ${escapeMermaidLabel(modKey)}"]`);
 
   for (const caller of dependedBy.slice(0, 4)) {
     lines.push(`  ${safeMermaidId("in", caller)}["${escapeMermaidLabel(caller)}"] --> ${centerId}`);
@@ -895,7 +919,8 @@ function buildModuleMermaid(
   }
   for (const f of topFiles.slice(0, 4)) {
     const base = path.posix.basename(f.relPath);
-    lines.push(`  ${centerId} -.-> ${safeMermaidId("file", f.relPath)}["${escapeMermaidLabel(base)} (${f.lines}L)"]`);
+    const unit = isZh ? `${f.lines}行` : `${f.lines}L`;
+    lines.push(`  ${centerId} -.-> ${safeMermaidId("file", f.relPath)}["${escapeMermaidLabel(base)} (${unit})"]`);
   }
   return lines.join("\n");
 }

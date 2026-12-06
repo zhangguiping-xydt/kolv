@@ -166,7 +166,7 @@ export function SettingsModal({
   onSaved?: () => void;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [localDir, setLocalDir] = useState("");
   const [pickingFolder, setPickingFolder] = useState(false);
   const [schema, setSchema] = useState<"personal" | "codebase">("personal");
@@ -290,7 +290,7 @@ export function SettingsModal({
                   }
                   className="rounded-md border border-emerald-400/40 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-100 hover:bg-emerald-500/30"
                 >
-                  Use {envStatus.recommended.provider}
+                  {locale === "zh" ? `启用 ${envStatus.recommended.provider}` : `Use ${envStatus.recommended.provider}`}
                 </button>
               )}
             </div>

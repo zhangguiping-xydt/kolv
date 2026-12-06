@@ -358,15 +358,20 @@ export class KolvVault {
   ): Promise<CompileResult> {
     this.refreshIfStale();
     const emit = options?.onEvent ?? (() => {});
+    const isZh = options?.runtime?.language === "zh";
     const autoMergeClean = options?.autoMergeClean ?? false;
     const config = this.getConfig();
     let existingPages = this.listPages();
 
-    emit({ stage: "scan", message: `Scanning ${inputs.length} input source(s)...`, progress: 10 });
+    emit({
+      stage: "scan",
+      message: isZh ? `正在扫描 ${inputs.length} 个输入源...` : `Scanning ${inputs.length} input source(s)...`,
+      progress: 10,
+    });
 
     const allSources = [];
     for (const input of inputs) {
-      const ingested = await ingestInput(input);
+      const ingested = await ingestInput(input, { language: isZh ? "zh" : "en" });
       allSources.push(...ingested);
     }
 
@@ -383,19 +388,24 @@ export class KolvVault {
 
       emit({
         stage: "hash",
-        message: `Checking incremental content hash for "${source.name}"...`,
+        message: isZh
+          ? `校验增量内容哈希：「${source.name}」...`
+          : `Checking incremental content hash for "${source.name}"...`,
         progress: baseProgress,
       });
 
+      const effectiveHash = isZh ? `${source.contentHash}:zh` : source.contentHash;
       const prevHash = this.getDB().getSourceHash(source.origin);
-      if (!options?.force && prevHash === source.contentHash) {
+      if (!options?.force && prevHash === effectiveHash) {
         skippedSources++;
         continue;
       }
 
       emit({
         stage: "extract",
-        message: `Extracting concepts, symbols & citations from "${source.name}"...`,
+        message: isZh
+          ? `正在从「${source.name}」抽取核心概念、符号与原文引用...`
+          : `Extracting concepts, symbols & citations from "${source.name}"...`,
         progress: Math.min(92, baseProgress + 10),
       });
 
@@ -409,7 +419,9 @@ export class KolvVault {
 
       emit({
         stage: "stage",
-        message: `Staging ${candidates.length} compiled proposal(s) & checking contradiction gates...`,
+        message: isZh
+          ? `正在暂存 ${candidates.length} 篇编译词条并执行矛盾冲突门禁检查...`
+          : `Staging ${candidates.length} compiled proposal(s) & checking contradiction gates...`,
         progress: Math.max(94, Math.min(98, baseProgress + 20)),
       });
 
@@ -465,7 +477,7 @@ export class KolvVault {
 
       sourceProposalIds.set(`${idx}:${source.origin}`, {
         origin: source.origin,
-        contentHash: source.contentHash,
+        contentHash: effectiveHash,
         ids: trackedIds,
         mergedAny,
       });
@@ -481,8 +493,12 @@ export class KolvVault {
     }
 
     const doneMsg = autoMergeClean
-      ? `Compilation complete: ${autoMerged.length} clean page(s) auto-merged, ${heldForReview.length} contradiction(s) held for review (${skippedSources} unchanged skipped).`
-      : `Compilation complete: ${proposals.length} proposal(s) staged in Review Inbox (${skippedSources} unchanged skipped).`;
+      ? isZh
+        ? `编译完成：自动合入 ${autoMerged.length} 篇无冲突百科，拦截 ${heldForReview.length} 处矛盾待审（跳过 ${skippedSources} 个未变更源）。`
+        : `Compilation complete: ${autoMerged.length} clean page(s) auto-merged, ${heldForReview.length} contradiction(s) held for review (${skippedSources} unchanged skipped).`
+      : isZh
+        ? `编译完成：已暂存 ${proposals.length} 条提案至 Diff 审核箱（跳过 ${skippedSources} 个未变更源）。`
+        : `Compilation complete: ${proposals.length} proposal(s) staged in Review Inbox (${skippedSources} unchanged skipped).`;
 
     emit({
       stage: "done",

@@ -168,7 +168,11 @@ function readFilePrefixUtf8(filePath: string, maxBytes: number): string {
   }
 }
 
-export async function ingestInput(input: CompileInput): Promise<IngestedSource[]> {
+export async function ingestInput(
+  input: CompileInput,
+  options?: { language?: "en" | "zh" }
+): Promise<IngestedSource[]> {
+  const lang = options?.language ?? "en";
   if (input.kind === "text") {
     const text = input.value.trim();
     const name = input.title?.trim() || "Quick Note";
@@ -228,7 +232,7 @@ export async function ingestInput(input: CompileInput): Promise<IngestedSource[]
   }
 
   if (input.kind === "codebase") {
-    return [ingestCodebase(input.value, input.title)];
+    return [ingestCodebase(input.value, input.title, lang)];
   }
 
   // kind === "path"
@@ -245,7 +249,7 @@ export async function ingestInput(input: CompileInput): Promise<IngestedSource[]
   const effectiveDir = resolveEffectiveRepoRoot(resolved);
   const codebaseMarkers = [".git", "package.json", "Cargo.toml", "go.mod", "pyproject.toml", "pom.xml"];
   if (codebaseMarkers.some((m) => fs.existsSync(path.join(effectiveDir, m)))) {
-    return [ingestCodebase(effectiveDir, input.title)];
+    return [ingestCodebase(effectiveDir, input.title, lang)];
   }
 
   const filePaths: string[] = [];
@@ -985,8 +989,12 @@ async function ingestGenericUrl(url: string, explicitTitle?: string): Promise<In
 
 export type CodebaseSummary = DeepCodebaseAnalysis;
 
-export function ingestCodebase(repoDir: string, explicitTitle?: string): IngestedSource {
-  const analysis = analyzeCodebaseDeep(repoDir, explicitTitle);
+export function ingestCodebase(
+  repoDir: string,
+  explicitTitle?: string,
+  lang: "en" | "zh" = "en"
+): IngestedSource {
+  const analysis = analyzeCodebaseDeep(repoDir, explicitTitle, lang);
   return {
     id: `repo-${sha256(analysis.rootPath)}`,
     kind: "codebase",
