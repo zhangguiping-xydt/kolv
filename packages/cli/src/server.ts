@@ -247,6 +247,12 @@ function sanitizeRuntimeOptions(raw: unknown): LLMRuntimeOptions | undefined {
     if (typeof raw.apiKey !== "string") throw new HttpError(400, "runtime.apiKey must be a string");
     if (raw.apiKey.trim()) out.apiKey = raw.apiKey.trim().slice(0, 512);
   }
+  if (raw.language !== undefined) {
+    if (raw.language !== "zh" && raw.language !== "en") {
+      throw new HttpError(400, `Invalid runtime.language: ${String(raw.language)}`);
+    }
+    out.language = raw.language;
+  }
   if (raw.baseUrl !== undefined) {
     if (typeof raw.baseUrl !== "string") throw new HttpError(400, "runtime.baseUrl must be a string");
     const trimmed = raw.baseUrl.trim();

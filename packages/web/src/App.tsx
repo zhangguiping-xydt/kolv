@@ -630,7 +630,12 @@ export function App() {
             <span className="truncate font-semibold text-zinc-100">{state?.config.vaultName ?? t("loading")}</span>
             {state && (
               <span className="shrink-0 whitespace-nowrap rounded-md border border-white/8 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
-                {t("schemaPrefix")}: {state.config.schema}
+                {t("schemaPrefix")}:{" "}
+                {state.config.schema === "codebase"
+                  ? t("schemaCodebase")
+                  : state.config.schema === "personal"
+                    ? t("schemaPersonal")
+                    : state.config.schema}
               </span>
             )}
           </div>

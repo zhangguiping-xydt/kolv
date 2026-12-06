@@ -31,6 +31,7 @@ export interface LLMRuntimeOptions {
   provider?: LLMProvider;
   model?: string;
   baseUrl?: string;
+  language?: "zh" | "en";
   embedding?: EmbeddingRuntime;
 }
 
@@ -577,10 +578,14 @@ export async function compileSourceToCandidates(
 
   const existingTitles = existingPages.map((p) => `[[${p.slug}]] (${p.title} - ${p.summary})`).join("\n");
 
+  const isZh = runtime?.language === "zh";
   const systemPrompt = [
     "You are Kolv, a Local-First AI Knowledge Compiler.",
     `Vault schema: ${config.schema}.`,
     "Your job is to compile a raw source into 1 to 3 clean, interlinked, Obsidian-compatible Markdown wiki entries.",
+    ...(isZh
+      ? ["Language requirement: Write all titles, headings, summaries, explanations, and Markdown prose in Simplified Chinese (简体中文). Keep code symbols, file paths, CLI commands, and [[slug]] identifiers intact."]
+      : []),
     "Rules:",
     "1. Use [[slug]] wikilinks to connect to existing pages whenever relevant.",
     "2. Include a Mermaid diagram (```mermaid ... ```) whenever visualizing architecture, data flow, or concept hierarchy adds clarity.",
@@ -675,7 +680,7 @@ export async function compileSourceToCandidates(
     });
   }
 
-  return compileLocallyHeuristic(source, existingPages, config);
+  return compileLocallyHeuristic(source, existingPages, config, isZh);
 }
 
 /**
@@ -713,6 +718,7 @@ async function compileCodebaseDeep(
     progress: 35,
   });
 
+  const isZh = runtime?.language === "zh";
   let llmArchCommentary = "";
   let llmFailedReason: string | null = null;
   let resolvedSettings: ResolvedProviderSettings | undefined;
@@ -726,7 +732,9 @@ async function compileCodebaseDeep(
     try {
       const llmReply = await callLLM(
         config,
-        "You are a Principal Software Architect writing a concise, deeply insightful architectural overview (2 short paragraphs) for a DeepWiki-style codebase encyclopedia. Use plain Markdown without an H1 title.",
+        isZh
+          ? "你是一位资深架构师，正在为 DeepWiki 风格的代码库活百科撰写简明深刻的全局架构总览（2 个精炼段落）。请全程使用简体中文（保留代码符号、路径与命令原样），不要输出 H1 标题。"
+          : "You are a Principal Software Architect writing a concise, deeply insightful architectural overview (2 short paragraphs) for a DeepWiki-style codebase encyclopedia. Use plain Markdown without an H1 title.",
         `${analysis.renderedSnapshot}\n\nREADME:\n${safeTruncate(analysis.readmeExcerpt, 3000)}`,
         runtime
       );
@@ -759,7 +767,9 @@ async function compileCodebaseDeep(
       id: "1",
       source: analysis.repoName,
       location: analysis.manifests[0] || analysis.rootPath,
-      excerpt: `${analysis.totalFiles} source files (${analysis.totalLines.toLocaleString()} LOC) across ${analysis.modules.length} modules with ${analysis.moduleEdges.length} static dependency edges.`,
+      excerpt: isZh
+        ? `共扫描 ${analysis.totalFiles} 个源码文件（${analysis.totalLines.toLocaleString()} 行代码），覆盖 ${analysis.modules.length} 个模块与 ${analysis.moduleEdges.length} 条静态依赖边。`
+        : `${analysis.totalFiles} source files (${analysis.totalLines.toLocaleString()} LOC) across ${analysis.modules.length} modules with ${analysis.moduleEdges.length} static dependency edges.`,
     },
     ...(analysis.readingPath[0]
       ? [
@@ -774,44 +784,58 @@ async function compileCodebaseDeep(
   ];
 
   const metricsLine = `<!-- kolv-metrics: files=${analysis.totalFiles} modules=${analysis.modules.length} -->`;
-  const archStatsLine = `Repository snapshot: **${analysis.totalFiles} source files** (**${analysis.totalLines.toLocaleString()} LOC**) across **${analysis.modules.length} modules** and **${analysis.moduleEdges.length} static cross-module edges**. [^1]`;
+  const archStatsLine = isZh
+    ? `代码库快照：共索引 **${analysis.totalFiles} 个源码文件**（**${analysis.totalLines.toLocaleString()} 行代码**），包含 **${analysis.modules.length} 个核心模块**与 **${analysis.moduleEdges.length} 条跨模块静态依赖边**。[^1]`
+    : `Repository snapshot: **${analysis.totalFiles} source files** (**${analysis.totalLines.toLocaleString()} LOC**) across **${analysis.modules.length} modules** and **${analysis.moduleEdges.length} static cross-module edges**. [^1]`;
   const overviewSection = analysis.overviewExcerpt
-    ? ["## Overview (项目简介)", "", analysis.overviewExcerpt, ""]
+    ? [isZh ? "## 项目简介" : "## Overview (项目简介)", "", analysis.overviewExcerpt, ""]
     : [];
 
   const archBody = [
-    `# ${analysis.repoName} — Living Architecture`,
+    isZh ? `# ${analysis.repoName} — 架构总览` : `# ${analysis.repoName} — Living Architecture`,
     "",
     metricsLine,
     ...overviewSection,
     ...(llmArchCommentary ? [llmArchCommentary, "", archStatsLine] : [archStatsLine]),
     "",
-    "## System Dependency Topology",
+    isZh ? "## 系统依赖拓扑图" : "## System Dependency Topology",
     "",
     "```mermaid",
     analysis.architectureMermaid,
     "```",
     "",
-    "## Execution & Module Interaction Flow",
+    isZh ? "## 模块调用与执行流" : "## Execution & Module Interaction Flow",
     "",
     "```mermaid",
     analysis.executionMermaid,
     "```",
     "",
-    "## Core Modules (Ranked by PageRank Centrality)",
+    isZh ? "## 核心模块（按 PageRank 中心度排序）" : "## Core Modules (Ranked by PageRank Centrality)",
     "",
     ...(topModules.length > 0
       ? topModules.map((m) => {
           const mSlug = moduleSlugMap.get(m.key)!;
-          const deps = m.dependsOn.length ? ` · depends on ${m.dependsOn.map((d) => `\`${d}\``).join(", ")}` : "";
-          const exp = m.exports.length ? ` · exports \`${m.exports.slice(0, 4).join("`, `")}\`` : "";
-          return `- [[${mSlug}|${m.key}]] (${m.fileCount} files, ${m.totalLines} LOC, PR ${m.pageRank})${exp}${deps}`;
+          const deps = m.dependsOn.length
+            ? isZh
+              ? ` · 依赖 ${m.dependsOn.map((d) => `\`${d}\``).join("、")}`
+              : ` · depends on ${m.dependsOn.map((d) => `\`${d}\``).join(", ")}`
+            : "";
+          const exp = m.exports.length
+            ? isZh
+              ? ` · 导出 \`${m.exports.slice(0, 4).join("`, `")}\``
+              : ` · exports \`${m.exports.slice(0, 4).join("`, `")}\``
+            : "";
+          return isZh
+            ? `- [[${mSlug}|${m.key}]]（${m.fileCount} 文件，${m.totalLines} 行，PR ${m.pageRank}）${exp}${deps}`
+            : `- [[${mSlug}|${m.key}]] (${m.fileCount} files, ${m.totalLines} LOC, PR ${m.pageRank})${exp}${deps}`;
         })
-      : ["- No recognized source modules detected in this directory."]),
+      : [isZh ? "- 当前目录下未识别到标准源码模块。" : "- No recognized source modules detected in this directory."]),
     "",
-    `See also [[${onboardingSlug}|Recommended Reading Path & Engineering History]] for top-centrality entrypoints.${analysis.readingPath.length > 0 ? " [^2]" : ""}`,
+    isZh
+      ? `另请参阅 [[${onboardingSlug}|快速上手、启动命令与核心文件阅读顺序]]。${analysis.readingPath.length > 0 ? " [^2]" : ""}`
+      : `See also [[${onboardingSlug}|Recommended Reading Path & Engineering History]] for top-centrality entrypoints.${analysis.readingPath.length > 0 ? " [^2]" : ""}`,
     "",
-    "## Sources & Citations",
+    isZh ? "## 原文溯源引用" : "## Sources & Citations",
     "",
     ...archCitations.map((c) => `- [^${c.id}] ${sanitizePipe(c.source)} | ${sanitizePipe(c.location)} | "${sanitizePipe(c.excerpt).replace(/"/g, "'")}"`),
   ].join("\n");
@@ -821,12 +845,16 @@ async function compileCodebaseDeep(
     : "";
   const archMeta = {
     slug: archSlug,
-    title: `${analysis.repoName} Architecture`,
-    category: "Architecture",
+    title: isZh ? `${analysis.repoName} 架构总览` : `${analysis.repoName} Architecture`,
+    category: isZh ? "架构总览" : "Architecture",
     tags: ["codebase", "architecture", "mermaid", slugify(analysis.repoName)],
     summary: firstOverviewSentence
-      ? `${firstOverviewSentence} (${analysis.totalFiles} files, ${analysis.modules.length} modules).`
-      : `DeepWiki architecture map for ${analysis.repoName} (${analysis.totalFiles} files, ${analysis.modules.length} modules, PageRank-ranked).`,
+      ? isZh
+        ? `${firstOverviewSentence}（${analysis.totalFiles} 文件，${analysis.modules.length} 模块）。`
+        : `${firstOverviewSentence} (${analysis.totalFiles} files, ${analysis.modules.length} modules).`
+      : isZh
+        ? `${analysis.repoName} DeepWiki 架构全景图（${analysis.totalFiles} 个文件，${analysis.modules.length} 个模块，按 PageRank 排序）。`
+        : `DeepWiki architecture map for ${analysis.repoName} (${analysis.totalFiles} files, ${analysis.modules.length} modules, PageRank-ranked).`,
     updatedAt: now,
     sources: Array.from(new Set([...(existingArch?.sources ?? []), analysis.rootPath])),
   };
@@ -890,14 +918,14 @@ async function compileCodebaseDeep(
 
   const existingOnboarding = existingPages.find((p) => p.slug === onboardingSlug);
   const quickStartBlock = [
-    "## Quick Start & Startup Commands (安装与启动)",
+    isZh ? "## 快速开始与启动命令" : "## Quick Start & Startup Commands (安装与启动)",
     "",
     ...(analysis.binCommands.length
-      ? [`- **CLI Binaries**: ${analysis.binCommands.map((b) => `\`${b}\``).join(", ")}`]
+      ? [`- **${isZh ? "CLI 入口命令" : "CLI Binaries"}**: ${analysis.binCommands.map((b) => `\`${b}\``).join(", ")}`]
       : []),
     ...(analysis.runScripts.length
       ? [
-          "- **Package Scripts**:",
+          `- **${isZh ? "常用脚本命令" : "Package Scripts"}**:`,
           ...analysis.runScripts.slice(0, 10).map((s) => `  - \`${s.name}\`: \`${s.command}\``),
         ]
       : []),
@@ -905,44 +933,58 @@ async function compileCodebaseDeep(
   ];
 
   const onboardingBody = [
-    `# ${analysis.repoName} — Start Here, Quick Start & Reading Guide`,
+    isZh ? `# ${analysis.repoName} — 快速上手与阅读指南` : `# ${analysis.repoName} — Start Here, Quick Start & Reading Guide`,
     "",
-    `Recommended engineering onboarding, installation/startup guide, and reading path for [[${archSlug}|${analysis.repoName} Architecture]], ordered by static import **PageRank centrality**. [^1]`,
+    isZh
+      ? `[[${archSlug}|${analysis.repoName} 架构总览]] 的推荐工程入门路径、安装启动指南与核心文件阅读顺序（按静态依赖 **PageRank 中心度** 排序）。[^1]`
+      : `Recommended engineering onboarding, installation/startup guide, and reading path for [[${archSlug}|${analysis.repoName} Architecture]], ordered by static import **PageRank centrality**. [^1]`,
     "",
     ...quickStartBlock,
     "",
-    "## High-Centrality Files (Read in Order)",
+    isZh ? "## 高中心度核心文件（建议按序阅读）" : "## High-Centrality Files (Read in Order)",
     "",
     ...(analysis.readingPath.length > 0
       ? analysis.readingPath.map((item, idx) => {
           const mSlug = moduleSlugMap.get(item.moduleKey);
-          const modRef = mSlug ? ` in [[${mSlug}|${item.moduleKey}]]` : ` in \`${item.moduleKey}\``;
+          const modRef = mSlug
+            ? isZh
+              ? `（所属模块 [[${mSlug}|${item.moduleKey}]]）`
+              : ` in [[${mSlug}|${item.moduleKey}]]`
+            : isZh
+              ? `（所属模块 \`${item.moduleKey}\`）`
+              : ` in \`${item.moduleKey}\``;
           return `${idx + 1}. \`${item.relPath}\` (**PR ${item.pageRank}**)${modRef} — ${item.reason}`;
         })
-      : ["- No source entrypoints ranked yet."]),
+      : [isZh ? "- 暂未排序出核心入口文件。" : "- No source entrypoints ranked yet."]),
     "",
-    "## Tech Stack & Build Manifests",
+    isZh ? "## 技术栈与构建清单" : "## Tech Stack & Build Manifests",
     "",
-    `- **Languages**: ${Object.entries(analysis.languages).map(([ext, cnt]) => `\`${ext}\` (${cnt})`).join(", ") || "Mixed"}`,
-    `- **Manifests**: ${analysis.manifests.map((m) => `\`${m}\``).join(", ") || "None"}`,
+    `- **${isZh ? "编程语言" : "Languages"}**: ${Object.entries(analysis.languages).map(([ext, cnt]) => `\`${ext}\` (${cnt})`).join(", ") || (isZh ? "混合" : "Mixed")}`,
+    `- **${isZh ? "构建清单" : "Manifests"}**: ${analysis.manifests.map((m) => `\`${m}\``).join(", ") || (isZh ? "无" : "None")}`,
     "",
-    "## Recent Git Evolution",
+    isZh ? "## 近期 Git 演进记录" : "## Recent Git Evolution",
     "",
     ...(analysis.recentCommits.length
       ? analysis.recentCommits.slice(0, 10).map((c) => `- \`${c}\``)
-      : ["- No Git commit history detected."]),
+      : [isZh ? "- 未检测到 Git 提交记录。" : "- No Git commit history detected."]),
     "",
-    "## Sources & Citations",
+    isZh ? "## 原文溯源引用" : "## Sources & Citations",
     "",
-    `- [^1] ${sanitizePipe(analysis.repoName)} | Static Import PageRank | "Computed across ${analysis.totalFiles} files and ${analysis.moduleEdges.length} inter-module dependency edges."`,
+    `- [^1] ${sanitizePipe(analysis.repoName)} | ${isZh ? "静态依赖 PageRank 分析" : "Static Import PageRank"} | "${
+      isZh
+        ? `基于 ${analysis.totalFiles} 个源码文件与 ${analysis.moduleEdges.length} 条跨模块依赖边计算得出。`
+        : `Computed across ${analysis.totalFiles} files and ${analysis.moduleEdges.length} inter-module dependency edges.`
+    }"`,
   ].join("\n");
 
   const onboardingMeta = {
     slug: onboardingSlug,
-    title: `${analysis.repoName} Reading Guide`,
-    category: "Onboarding",
+    title: isZh ? `${analysis.repoName} 阅读与启动指南` : `${analysis.repoName} Reading Guide`,
+    category: isZh ? "快速上手" : "Onboarding",
     tags: ["reading-guide", "quickstart", "startup", "cli", "pagerank", "codebase", slugify(analysis.repoName)],
-    summary: `PageRank-ordered reading guide and Git commit timeline for ${analysis.repoName}.`,
+    summary: isZh
+      ? `${analysis.repoName} 安装启动命令、核心文件 PageRank 阅读路径与近期 Git 演进记录。`
+      : `PageRank-ordered reading guide and Git commit timeline for ${analysis.repoName}.`,
     updatedAt: now,
     sources: Array.from(new Set([...(existingOnboarding?.sources ?? []), analysis.rootPath])),
   };
@@ -983,6 +1025,7 @@ async function compileSingleModuleDeep(
   now: string
 ): Promise<{ candidate: CompiledCandidate; llmError?: string }> {
   const existing = existingPages.find((p) => p.slug === slug);
+  const isZh = runtime?.language === "zh";
 
   let llmNarrative = "";
   let llmError: string | undefined;
@@ -997,7 +1040,9 @@ async function compileSingleModuleDeep(
         .join("\n\n");
       const reply = await callLLM(
         config,
-        "You are a staff engineer documenting a codebase module for a living wiki. Write 2 concise, deeply concrete paragraphs explaining this module's exact responsibility, data flow, and key design invariants based strictly on the provided source excerpts. No H1 header.",
+        isZh
+          ? "你是一位资深工程师，正在为代码库活百科编写模块深度文档。请严格基于提供的源码摘录，用简体中文写 2 段简明具体的说明，阐明该模块的核心职责、数据流与关键设计约束（保留代码符号与路径原样，不要输出 H1 标题）。"
+          : "You are a staff engineer documenting a codebase module for a living wiki. Write 2 concise, deeply concrete paragraphs explaining this module's exact responsibility, data flow, and key design invariants based strictly on the provided source excerpts. No H1 header.",
         `Repository: ${analysis.repoName}\nModule: ${mod.key} (${mod.packageName ?? ""})\nExports: ${mod.exports.join(", ")}\nRoutes: ${mod.routes.join(", ")}\nDepends on: ${mod.dependsOn.join(", ")}\nUsed by: ${mod.dependedBy.join(", ")}\n\n${fileContext}`,
         runtime
       );
@@ -1012,7 +1057,7 @@ async function compileSingleModuleDeep(
   const contradictions: Contradiction[] = [];
   if (existing) {
     const exportSectionMatch = existing.body.match(
-      /##\s+Exported Public Interface\s*\n([\s\S]*?)(?=\n##\s+|$)/i
+      /##\s+(?:Exported Public Interface|公开导出接口)\s*\n([\s\S]*?)(?=\n##\s+|$)/i
     );
     const scanText = exportSectionMatch ? exportSectionMatch[1] : "";
     const oldBackticks = Array.from(scanText.matchAll(/^-\s+`([A-Za-z_][A-Za-z0-9_]{2,})`/gm)).map((m) => m[1]);
@@ -1042,10 +1087,14 @@ async function compileSingleModuleDeep(
   const citations: Citation[] = mod.topFiles.slice(0, 2).map((f, idx) => ({
     id: String(idx + 1),
     source: f.relPath,
-    location: `lines 1-${Math.min(75, f.lines)} (PR ${f.pageRank})`,
+    location: isZh ? `第 1-${Math.min(75, f.lines)} 行 (PR ${f.pageRank})` : `lines 1-${Math.min(75, f.lines)} (PR ${f.pageRank})`,
     excerpt: f.exports.length
-      ? `Exports ${f.exports.slice(0, 5).join(", ")} (${f.lines} LOC)`
-      : `Core module file (${f.lines} LOC)`,
+      ? isZh
+        ? `导出符号 ${f.exports.slice(0, 5).join("、")}（共 ${f.lines} 行）`
+        : `Exports ${f.exports.slice(0, 5).join(", ")} (${f.lines} LOC)`
+      : isZh
+        ? `核心模块文件（共 ${f.lines} 行）`
+        : `Core module file (${f.lines} LOC)`,
   }));
 
   const depLinks = mod.dependsOn.map((d) => {
@@ -1058,42 +1107,62 @@ async function compileSingleModuleDeep(
   });
 
   const body = [
-    `# Module: ${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}`,
+    isZh
+      ? `# 模块：${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}`
+      : `# Module: ${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}`,
     "",
     llmNarrative ||
-      `Core subsystem of [[${archSlug}|${analysis.repoName} Architecture]] spanning **${mod.fileCount} files** (**${mod.totalLines.toLocaleString()} LOC**, PageRank centrality **${mod.pageRank}**).${citations.length > 0 ? " [^1]" : ""}`,
+      (isZh
+        ? `[[${archSlug}|${analysis.repoName} 架构总览]] 的核心子系统，涵盖 **${mod.fileCount} 个源码文件**（**${mod.totalLines.toLocaleString()} 行代码**，PageRank 中心度 **${mod.pageRank}**）。${citations.length > 0 ? "[^1]" : ""}`
+        : `Core subsystem of [[${archSlug}|${analysis.repoName} Architecture]] spanning **${mod.fileCount} files** (**${mod.totalLines.toLocaleString()} LOC**, PageRank centrality **${mod.pageRank}**).${citations.length > 0 ? " [^1]" : ""}`),
     "",
-    "## Module Dependency Map",
+    isZh ? "## 模块依赖拓扑" : "## Module Dependency Map",
     "",
     "```mermaid",
     mod.mermaidDiagram,
     "```",
     "",
-    "## Architectural Boundaries",
+    isZh ? "## 架构边界" : "## Architectural Boundaries",
     "",
-    `- **Entrypoints**: ${mod.entrypoints.map((e) => `\`${e}\``).join(", ") || "n/a"}`,
-    `- **Depends On**: ${depLinks.length ? depLinks.join(", ") : "Leaf module (no internal workspace dependencies)"}`,
-    `- **Depended By**: ${callerLinks.length ? callerLinks.join(", ") : "Top-level surface / entrypoint"}`,
-    ...(mod.routes.length ? [`- **HTTP / API Routes**: ${mod.routes.map((r) => `\`${r}\``).join(", ")}`] : []),
+    `- **${isZh ? "入口文件" : "Entrypoints"}**: ${mod.entrypoints.map((e) => `\`${e}\``).join(", ") || (isZh ? "无" : "n/a")}`,
+    `- **${isZh ? "依赖模块" : "Depends On"}**: ${
+      depLinks.length
+        ? depLinks.join(isZh ? "、" : ", ")
+        : isZh
+          ? "叶子模块（无内部工作区依赖）"
+          : "Leaf module (no internal workspace dependencies)"
+    }`,
+    `- **${isZh ? "被依赖方" : "Depended By"}**: ${
+      callerLinks.length
+        ? callerLinks.join(isZh ? "、" : ", ")
+        : isZh
+          ? "顶层入口模块"
+          : "Top-level surface / entrypoint"
+    }`,
+    ...(mod.routes.length
+      ? [`- **${isZh ? "HTTP / API 路由" : "HTTP / API Routes"}**: ${mod.routes.map((r) => `\`${r}\``).join(", ")}`]
+      : []),
     "",
-    "## Exported Public Interface",
+    isZh ? "## 公开导出接口" : "## Exported Public Interface",
     "",
     ...(mod.exports.length
       ? mod.exports.slice(0, 14).map((s) => `- \`${s}\``)
-      : ["- Internal implementation files"]),
+      : [isZh ? "- 内部实现文件（无显式公开导出）" : "- Internal implementation files"]),
     "",
-    "## Key Files (PageRank Ordered)",
+    isZh ? "## 核心文件（按 PageRank 排序）" : "## Key Files (PageRank Ordered)",
     "",
     ...(mod.topFiles.length > 0
       ? mod.topFiles.map(
           (f, idx) =>
-            `- \`${f.relPath}\` (${f.lines} LOC, PR ${f.pageRank})${f.exports.length ? ` — exports \`${f.exports.slice(0, 4).join("`, `")}\`` : ""}${idx === 0 ? " [^1]" : idx === 1 ? " [^2]" : ""}`
+            isZh
+              ? `- \`${f.relPath}\`（${f.lines} 行，PR ${f.pageRank}）${f.exports.length ? ` — 导出 \`${f.exports.slice(0, 4).join("`, `")}\`` : ""}${idx === 0 ? " [^1]" : idx === 1 ? " [^2]" : ""}`
+              : `- \`${f.relPath}\` (${f.lines} LOC, PR ${f.pageRank})${f.exports.length ? ` — exports \`${f.exports.slice(0, 4).join("`, `")}\`` : ""}${idx === 0 ? " [^1]" : idx === 1 ? " [^2]" : ""}`
         )
-      : ["- No source files indexed."]),
+      : [isZh ? "- 暂未索引到源码文件。" : "- No source files indexed."]),
     ...(citations.length > 0
       ? [
           "",
-          "## Sources & Citations",
+          isZh ? "## 原文溯源引用" : "## Sources & Citations",
           "",
           ...citations.map((c) => `- [^${c.id}] ${sanitizePipe(c.source)} | ${sanitizePipe(c.location)} | "${sanitizePipe(c.excerpt).replace(/"/g, "'")}"`),
         ]
@@ -1102,10 +1171,12 @@ async function compileSingleModuleDeep(
 
   const meta = {
     slug,
-    title: `Module: ${mod.key}`,
-    category: "Modules",
+    title: isZh ? `模块：${mod.key}` : `Module: ${mod.key}`,
+    category: isZh ? "核心模块" : "Modules",
     tags: ["module", "mermaid", slugify(analysis.repoName), slugify(mod.key)],
-    summary: `${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}: ${mod.fileCount} files, ${mod.totalLines} LOC, exports ${mod.exports.slice(0, 3).join(", ") || "internals"}.`,
+    summary: isZh
+      ? `${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}：${mod.fileCount} 个文件，${mod.totalLines} 行代码，导出 ${mod.exports.slice(0, 3).join("、") || "内部实现"}。`
+      : `${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}: ${mod.fileCount} files, ${mod.totalLines} LOC, exports ${mod.exports.slice(0, 3).join(", ") || "internals"}.`,
     updatedAt: now,
     sources: Array.from(new Set([...(existing?.sources ?? []), analysis.rootPath, ...mod.entrypoints])),
   };
@@ -1174,7 +1245,8 @@ function stripFencedCodeForScan(md: string): string {
 function compileLocallyHeuristic(
   source: IngestedSource,
   existingPages: WikiPage[],
-  config: KolvConfig
+  config: KolvConfig,
+  isZh = false
 ): CompiledCandidate[] {
   const now = new Date().toISOString();
 
@@ -1226,26 +1298,34 @@ function compileLocallyHeuristic(
 
   const relatedSection =
     matchedPages.length > 0
-      ? `\n## Related Knowledge\n\n${matchedPages.map((p) => `- [[${p.slug}|${p.title}]] — ${p.summary}`).join("\n")}\n`
+      ? `\n${isZh ? "## 关联知识词条" : "## Related Knowledge"}\n\n${matchedPages.map((p) => `- [[${p.slug}|${p.title}]] — ${p.summary}`).join("\n")}\n`
       : "";
 
   const contradictionNotice =
     contradictions.length > 0
-      ? `\n> [!WARNING]\n> **Potential Contradiction Detected**: ${contradictions[0].explanation}\n`
+      ? `\n> [!WARNING]\n> **${isZh ? "检测到潜在矛盾冲突" : "Potential Contradiction Detected"}**: ${contradictions[0].explanation}\n`
       : "";
 
   const body = [
     `# ${cleanTitle}`,
     "",
-    bullets[0] ? `${bullets[0]} [^1]` : `Compiled summary from ${source.name}. [^1]`,
+    bullets[0]
+      ? `${bullets[0]} [^1]`
+      : isZh
+        ? `从「${source.name}」自动编译生成的摘要。[^1]`
+        : `Compiled summary from ${source.name}. [^1]`,
     contradictionNotice,
-    "## Key Takeaways",
+    isZh ? "## 核心要点" : "## Key Takeaways",
     "",
     ...(bullets.length > 1
       ? bullets.slice(1).map((b, i) => `- ${b.replace(/^[-*#]+\s*/, "")} ${i === 0 ? "[^1]" : ""}`.trim())
-      : [`- Ingested from \`${source.origin}\` using Kolv local compiler. [^1]`]),
+      : [
+          isZh
+            ? `- 已通过 Kolv 本地编译器从 \`${source.origin}\` 抽取整理。[^1]`
+            : `- Ingested from \`${source.origin}\` using Kolv local compiler. [^1]`,
+        ]),
     relatedSection,
-    "## Sources & Citations",
+    isZh ? "## 原文溯源引用" : "## Sources & Citations",
     "",
     `- [^1] ${citations[0].source} | ${citations[0].location} | "${excerpt.replace(/"/g, "'")}"`,
   ]
@@ -1256,7 +1336,7 @@ function compileLocallyHeuristic(
   const meta = {
     slug: existing?.slug ?? slug,
     title: existing?.title ?? cleanTitle,
-    category: existing?.category ?? (config.schema === "codebase" ? "Architecture" : "Concepts"),
+    category: existing?.category ?? (config.schema === "codebase" ? (isZh ? "架构总览" : "Architecture") : (isZh ? "知识词条" : "Concepts")),
     tags: Array.from(new Set([...(existing?.tags ?? []), ...tags])).slice(0, 6),
     summary: excerpt.slice(0, 140),
     updatedAt: now,
@@ -1465,9 +1545,12 @@ export async function answerQuestionFromPages(
   runtime?: LLMRuntimeOptions,
   meta?: { matchModes?: Map<string, string>; embeddingModel?: string }
 ): Promise<AskResult> {
+  const isZh = runtime?.language === "zh" || (!runtime?.language && /[\u4e00-\u9fff]/.test(question));
   if (pages.length === 0) {
     return {
-      answer: "No matching knowledge entries were found in this vault yet. Try compiling a document, URL, or codebase first.",
+      answer: isZh
+        ? "当前知识库中暂未匹配到相关词条，请先导入或编译文档、链接或代码库。"
+        : "No matching knowledge entries were found in this vault yet. Try compiling a document, URL, or codebase first.",
       citations: [],
       referencedPages: [],
       providerUsed: "local-heuristic",
@@ -1485,6 +1568,7 @@ export async function answerQuestionFromPages(
     "Answer strictly using the compiled wiki pages provided below.",
     "Cite sources inline using [[slug]] and bullet key takeaways clearly.",
     "If there is uncertainty or a known contradiction in the vault, call it out explicitly.",
+    ...(isZh ? ["Reply in Simplified Chinese (简体中文), keeping code symbols, commands, file paths, and [[slug]] links intact."] : []),
   ].join("\n");
 
   const refPages = pages.map((p) => ({
@@ -1615,11 +1699,15 @@ export async function answerQuestionFromPages(
   }
 
   const answer = [
-    `Based on **${pages.length}** compiled entries in your vault:`,
+    isZh
+      ? `基于知识库中 **${pages.length}** 篇已编译词条：`
+      : `Based on **${pages.length}** compiled entries in your vault:`,
     "",
     ...highlights,
     "",
-    `> *Tip: Configure OpenAI, Anthropic, Gemini, or local Ollama in Settings for neural embeddings & multi-hop LLM synthesis.*`,
+    isZh
+      ? `> *提示：可在右上角「系统设置」中配置 OpenAI、Anthropic、Gemini 或本地 Ollama，启用神经向量与大模型多跳综合推理。*`
+      : `> *Tip: Configure OpenAI, Anthropic, Gemini, or local Ollama in Settings for neural embeddings & multi-hop LLM synthesis.*`,
   ].join("\n");
 
   return {

@@ -400,7 +400,8 @@ export function OnboardingModal({
                         </span>
                         {item.approxFiles !== undefined && (
                           <span className="font-mono text-[10px] text-zinc-500">
-                            {item.approxFiles >= 500 ? "500+" : item.approxFiles} files
+                            {item.approxFiles >= 500 ? "500+" : item.approxFiles}{" "}
+                            {t("onboardingAddFolderBtn") === "添加" ? "个文件" : "files"}
                           </span>
                         )}
                         <span className="ml-auto font-mono text-[10px] text-zinc-500">

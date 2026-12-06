@@ -162,17 +162,23 @@ export class ApiError extends Error {
   }
 }
 
-export function toRuntimePayload(runtime: RuntimeConfig) {
+export function toRuntimePayload(runtime: RuntimeConfig, language?: "zh" | "en") {
   const sameProvider = runtime.embeddingProvider === runtime.provider;
   const allowEmbedCreds =
     runtime.embeddingProvider !== "local-hybrid" &&
     (sameProvider || runtime.provider === "local-heuristic");
+  const activeLanguage: "zh" | "en" =
+    language ??
+    (typeof document !== "undefined" && document.documentElement.lang.toLowerCase().startsWith("zh")
+      ? "zh"
+      : "en");
 
   return {
     provider: runtime.provider,
     model: runtime.model.trim() || undefined,
     apiKey: runtime.apiKey.trim() || undefined,
     baseUrl: runtime.baseUrl.trim() || undefined,
+    language: activeLanguage,
     embedding: {
       provider: runtime.embeddingProvider,
       model: runtime.embeddingModel.trim() || undefined,
