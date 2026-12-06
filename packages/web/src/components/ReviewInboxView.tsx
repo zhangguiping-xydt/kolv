@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, CheckCheck, CheckCircle2, GitCommit, GitPullRequest, ShieldCheck, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCheck, CheckCircle2, GitCommit, GitPullRequest, Sparkles, X } from "lucide-react";
 import type { ReviewProposal } from "../api";
 import { useI18n } from "../i18n";
 
@@ -19,7 +19,6 @@ export function ReviewInboxView({
   const { t } = useI18n();
   const [filter, setFilter] = useState<"pending" | "all">("pending");
   const pendingProposals = proposals.filter((p) => p.status === "pending");
-  const safePendingCount = pendingProposals.filter((p) => p.contradictions.length === 0).length;
   const filtered = filter === "pending" ? pendingProposals : proposals;
   const [selectedId, setSelectedId] = useState<string | null>(filtered[0]?.id ?? null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -76,40 +75,21 @@ export function ReviewInboxView({
           </div>
 
           {pendingProposals.length > 0 && (
-            <div className="flex gap-1.5">
-              {safePendingCount > 0 && safePendingCount < pendingProposals.length && (
-                <button
-                  disabled={batchBusy}
-                  onClick={async () => {
-                    setBatchBusy(true);
-                    try {
-                      await onAcceptAll(true);
-                    } finally {
-                      setBatchBusy(false);
-                    }
-                  }}
-                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {t("acceptAllSafe")} ({safePendingCount})
-                </button>
-              )}
-              <button
-                disabled={batchBusy}
-                onClick={async () => {
-                  setBatchBusy(true);
-                  try {
-                    await onAcceptAll(false);
-                  } finally {
-                    setBatchBusy(false);
-                  }
-                }}
-                className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-500/90 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
-              >
-                <CheckCheck className="h-3.5 w-3.5" />
-                {t("acceptAllBtn")} ({pendingProposals.length})
-              </button>
-            </div>
+            <button
+              disabled={batchBusy}
+              onClick={async () => {
+                setBatchBusy(true);
+                try {
+                  await onAcceptAll(false);
+                } finally {
+                  setBatchBusy(false);
+                }
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500/90 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+            >
+              <CheckCheck className="h-3.5 w-3.5" />
+              {t("acceptAllBtn")} ({pendingProposals.length})
+            </button>
           )}
         </div>
 
