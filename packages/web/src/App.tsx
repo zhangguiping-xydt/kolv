@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
@@ -23,6 +23,9 @@ import { McpModal, SettingsModal } from "./components/Modals";
 import { CommandPalette } from "./components/CommandPalette";
 
 type TabId = "graph" | "wiki" | "inbox" | "compile";
+type ToastTone = "success" | "error" | "info";
+
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 const DEFAULT_RUNTIME: RuntimeConfig = {
   provider: "local-heuristic",
@@ -30,14 +33,34 @@ const DEFAULT_RUNTIME: RuntimeConfig = {
   apiKey: "",
   baseUrl: "",
   embeddingProvider: "local-hybrid",
-  embeddingModel: "nomic-embed-text",
+  embeddingModel: "local-hybrid-384d",
 };
+
+const VALID_EMBED_PROVIDERS = new Set(["local-hybrid", "openai", "gemini", "ollama"]);
 
 function loadSavedRuntime(): RuntimeConfig {
   try {
     const raw = window.localStorage.getItem("kolv_runtime_v1");
     if (raw) {
-      return { ...DEFAULT_RUNTIME, ...(JSON.parse(raw) as Partial<RuntimeConfig>) };
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const obj = parsed as Record<string, unknown>;
+        return {
+          provider: typeof obj.provider === "string" && obj.provider ? obj.provider : DEFAULT_RUNTIME.provider,
+          model: typeof obj.model === "string" ? obj.model : DEFAULT_RUNTIME.model,
+          // Never restore plaintext API key from localStorage (session-memory only)
+          apiKey: "",
+          baseUrl: typeof obj.baseUrl === "string" ? obj.baseUrl : DEFAULT_RUNTIME.baseUrl,
+          embeddingProvider:
+            typeof obj.embeddingProvider === "string" && VALID_EMBED_PROVIDERS.has(obj.embeddingProvider)
+              ? (obj.embeddingProvider as RuntimeConfig["embeddingProvider"])
+              : DEFAULT_RUNTIME.embeddingProvider,
+          embeddingModel:
+            typeof obj.embeddingModel === "string" && obj.embeddingModel
+              ? obj.embeddingModel
+              : DEFAULT_RUNTIME.embeddingModel,
+        };
+      }
     }
   } catch {
     // ignore storage errors
@@ -50,6 +73,7 @@ export function App() {
   const [vaults, setVaults] = useState<VaultListItem[]>([]);
   const [vaultId, setVaultId] = useState<string>("");
   const [state, setState] = useState<VaultState | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>("graph");
   const [activePage, setActivePage] = useState<WikiPage | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -57,47 +81,118 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showCmdK, setShowCmdK] = useState(false);
   const [globalDragging, setGlobalDragging] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; tone: ToastTone } | null>(null);
   const [runtime, setRuntimeState] = useState<RuntimeConfig>(loadSavedRuntime);
+
+  const activeVaultIdRef = useRef<string>("");
+  const activePageSlugRef = useRef<string | null>(null);
+  const stateReqSeqRef = useRef(0);
+  const pageReqSeqRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    activeVaultIdRef.current = vaultId;
+  }, [vaultId]);
+
+  useEffect(() => {
+    activePageSlugRef.current = activePage?.slug ?? null;
+  }, [activePage]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const setRuntime = (next: RuntimeConfig) => {
     setRuntimeState(next);
     try {
-      window.localStorage.setItem("kolv_runtime_v1", JSON.stringify(next));
+      // Strip apiKey before persisting so secrets remain session-memory only
+      const { apiKey: _sessionOnly, ...persistable } = next;
+      window.localStorage.setItem("kolv_runtime_v1", JSON.stringify(persistable));
     } catch {
-      // ignore
+      // ignore storage errors
     }
   };
 
-  const notify = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2600);
-  };
+  const notify = useCallback((text: string, tone: ToastTone = "success") => {
+    setToast({ text, tone });
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), tone === "error" ? 4200 : 2800);
+  }, []);
 
-  const refreshState = useCallback(async (targetVaultId: string) => {
-    const [vList, st] = await Promise.all([api.listVaults(), api.getState(targetVaultId)]);
-    setVaults(vList.vaults);
-    setState(st);
-    return st;
+  const refreshState = useCallback(
+    async (targetVaultId: string, options?: { refreshActivePage?: boolean }) => {
+      const seq = ++stateReqSeqRef.current;
+      const [vList, st] = await Promise.all([api.listVaults(), api.getState(targetVaultId)]);
+      // Guard against stale cross-vault or out-of-order responses
+      if (seq !== stateReqSeqRef.current || (activeVaultIdRef.current && activeVaultIdRef.current !== targetVaultId)) {
+        return null;
+      }
+      setVaults(vList.vaults);
+      setState(st);
+
+      if (options?.refreshActivePage) {
+        const curSlug = activePageSlugRef.current;
+        if (curSlug) {
+          if (st.pages.some((p) => p.slug === curSlug)) {
+            const pSeq = ++pageReqSeqRef.current;
+            try {
+              const { page } = await api.getPage(targetVaultId, curSlug);
+              if (pSeq === pageReqSeqRef.current && activeVaultIdRef.current === targetVaultId) {
+                setActivePage(page);
+              }
+            } catch {
+              // ignore if deleted concurrently
+            }
+          } else {
+            setActivePage(null);
+          }
+        }
+      }
+      return st;
+    },
+    []
+  );
+
+  const boot = useCallback(async () => {
+    setBootError(null);
+    const seq = ++stateReqSeqRef.current;
+    try {
+      const res = await api.listVaults();
+      if (seq !== stateReqSeqRef.current) return;
+      setVaults(res.vaults);
+      setVaultId(res.defaultVaultId);
+      activeVaultIdRef.current = res.defaultVaultId;
+      const st = await api.getState(res.defaultVaultId);
+      if (seq !== stateReqSeqRef.current) return;
+      setState(st);
+      if (st.pages[0]) {
+        const pSeq = ++pageReqSeqRef.current;
+        const { page } = await api.getPage(res.defaultVaultId, st.pages[0].slug);
+        if (pSeq === pageReqSeqRef.current && activeVaultIdRef.current === res.defaultVaultId) {
+          setActivePage(page);
+        }
+      } else {
+        setActivePage(null);
+      }
+    } catch (err) {
+      if (seq === stateReqSeqRef.current) {
+        setBootError(err instanceof Error ? err.message : String(err));
+      }
+    }
   }, []);
 
   useEffect(() => {
-    void api.listVaults().then(async (res) => {
-      setVaults(res.vaults);
-      setVaultId(res.defaultVaultId);
-      const st = await api.getState(res.defaultVaultId);
-      setState(st);
-      if (st.pages[0]) {
-        const { page } = await api.getPage(res.defaultVaultId, st.pages[0].slug);
-        setActivePage(page);
-      }
-    });
-  }, []);
+    void boot();
+  }, [boot]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setShowMcp(false);
+        setShowSettings(false);
         setShowCmdK((v) => !v);
       }
     };
@@ -105,108 +200,174 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const openPage = useCallback(
+    async (slug: string, explicitVaultId?: string) => {
+      const targetVault = explicitVaultId ?? activeVaultIdRef.current;
+      if (!targetVault) return;
+      const seq = ++pageReqSeqRef.current;
+      try {
+        const { page } = await api.getPage(targetVault, slug);
+        if (seq !== pageReqSeqRef.current || activeVaultIdRef.current !== targetVault) return;
+        setActivePage(page);
+        setActiveTab("wiki");
+      } catch {
+        if (seq === pageReqSeqRef.current && activeVaultIdRef.current === targetVault) {
+          notify(t("toastNotCompiled", { slug }), "error");
+        }
+      }
+    },
+    [notify, t]
+  );
+
   const handleGlobalFileDrop = async (file: File) => {
-    if (!vaultId) return;
-    notify(t("toastCompiling"));
+    const targetVault = activeVaultIdRef.current;
+    if (!targetVault) return;
+    if (file.size === 0) {
+      notify(t("fileEmpty", { name: file.name }), "error");
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      notify(t("fileTooLarge", { name: file.name }), "error");
+      return;
+    }
+    notify(t("toastCompiling"), "info");
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = String(reader.result || "");
       const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+      if (!base64) {
+        notify(t("fileEmpty", { name: file.name }), "error");
+        return;
+      }
       try {
         const res = await api.compileStream(
-          vaultId,
+          targetVault,
           [{ kind: "file-base64", value: base64, filename: file.name, title: file.name.replace(/\.[^.]+$/, "") }],
-          runtime.provider !== "local-heuristic" ? toRuntimePayload(runtime) : undefined,
+          toRuntimePayload(runtime),
           () => {},
           true
         );
-        await refreshState(vaultId);
+        if (activeVaultIdRef.current !== targetVault) return;
+        await refreshState(targetVault, { refreshActivePage: true });
         const merged = res.result.autoMerged ?? [];
         const held = res.result.heldForReview?.length ?? 0;
-        notify(t("toastAutoMerged", { merged: merged.length, held }));
+        notify(t("toastAutoMerged", { merged: merged.length, held }), "success");
         if (held > 0) setActiveTab("inbox");
-        else if (merged[0]) void openPage(merged[0].slug);
+        else if (merged[0]) void openPage(merged[0].slug, targetVault);
       } catch (err) {
-        notify(err instanceof Error ? err.message : String(err));
+        notify(err instanceof Error ? err.message : String(err), "error");
       }
+    };
+    reader.onerror = () => {
+      notify(t("fileReadError", { name: file.name }), "error");
+    };
+    reader.onabort = () => {
+      notify(t("fileReadError", { name: file.name }), "error");
     };
     reader.readAsDataURL(file);
   };
 
   const handleQuickCompileUrl = async (url: string) => {
-    if (!vaultId) return;
-    notify(t("toastCompiling"));
+    const targetVault = activeVaultIdRef.current;
+    if (!targetVault) return;
+    notify(t("toastCompiling"), "info");
     try {
       const res = await api.compileStream(
-        vaultId,
+        targetVault,
         [{ kind: "url", value: url }],
-        runtime.provider !== "local-heuristic" ? toRuntimePayload(runtime) : undefined,
+        toRuntimePayload(runtime),
         () => {},
         true
       );
-      await refreshState(vaultId);
+      if (activeVaultIdRef.current !== targetVault) return;
+      await refreshState(targetVault, { refreshActivePage: true });
       const merged = res.result.autoMerged ?? [];
       const held = res.result.heldForReview?.length ?? 0;
-      notify(t("toastAutoMerged", { merged: merged.length, held }));
+      notify(t("toastAutoMerged", { merged: merged.length, held }), "success");
       if (held > 0) setActiveTab("inbox");
-      else if (merged[0]) void openPage(merged[0].slug);
+      else if (merged[0]) void openPage(merged[0].slug, targetVault);
     } catch (err) {
-      notify(err instanceof Error ? err.message : String(err));
+      notify(err instanceof Error ? err.message : String(err), "error");
     }
   };
 
   const switchVault = async (id: string) => {
+    const prevVaultId = activeVaultIdRef.current;
     setVaultId(id);
-    const st = await refreshState(id);
-    if (st.pages[0]) {
-      const { page } = await api.getPage(id, st.pages[0].slug);
-      setActivePage(page);
-    } else {
-      setActivePage(null);
-    }
-  };
-
-  const openPage = async (slug: string) => {
-    if (!vaultId) return;
+    activeVaultIdRef.current = id;
     try {
-      const { page } = await api.getPage(vaultId, slug);
-      setActivePage(page);
-      setActiveTab("wiki");
-    } catch {
-      notify(t("toastNotCompiled", { slug }));
+      const st = await refreshState(id);
+      if (!st || activeVaultIdRef.current !== id) return;
+      if (st.pages[0]) {
+        const pSeq = ++pageReqSeqRef.current;
+        const { page } = await api.getPage(id, st.pages[0].slug);
+        if (pSeq === pageReqSeqRef.current && activeVaultIdRef.current === id) {
+          setActivePage(page);
+        }
+      } else {
+        setActivePage(null);
+      }
+    } catch (err) {
+      if (activeVaultIdRef.current === id) {
+        setVaultId(prevVaultId);
+        activeVaultIdRef.current = prevVaultId;
+      }
+      notify(err instanceof Error ? err.message : String(err), "error");
     }
   };
 
   const handleSavePage = async (slug: string, rawMarkdown: string) => {
-    const res = await api.savePage(vaultId, slug, rawMarkdown);
-    setActivePage(res.page);
-    await refreshState(vaultId);
-    notify(t("toastSaved", { slug }));
+    const targetVault = activeVaultIdRef.current;
+    if (!targetVault) return;
+    try {
+      const res = await api.savePage(targetVault, slug, rawMarkdown);
+      if (activeVaultIdRef.current === targetVault) {
+        setActivePage(res.page);
+      }
+      await refreshState(targetVault);
+      notify(t("toastSaved", { slug }), "success");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), "error");
+      throw err;
+    }
   };
 
-  const handleAcceptProposal = async (id: string) => {
-    const res = await api.acceptProposal(vaultId, id);
-    await refreshState(vaultId);
-    setActivePage(res.page);
-    notify(t("toastAccepted", { slug: res.page.slug }));
+  const handleAcceptProposal = async (id: string, options?: { force?: boolean }) => {
+    const targetVault = activeVaultIdRef.current;
+    if (!targetVault) return;
+    const res = await api.acceptProposal(targetVault, id, options);
+    await refreshState(targetVault);
+    if (activeVaultIdRef.current === targetVault) {
+      setActivePage(res.page);
+    }
+    notify(t("toastAccepted", { slug: res.page.slug }), "success");
   };
 
   const handleRejectProposal = async (id: string) => {
-    await api.rejectProposal(vaultId, id);
-    await refreshState(vaultId);
-    notify(t("toastRejected"));
+    const targetVault = activeVaultIdRef.current;
+    if (!targetVault) return;
+    await api.rejectProposal(targetVault, id);
+    await refreshState(targetVault);
+    notify(t("toastRejected"), "info");
   };
 
   const handleAcceptAllProposals = async (onlySafe: boolean) => {
-    const res = await api.acceptAllProposals(vaultId, onlySafe);
-    await refreshState(vaultId);
-    notify(t("toastAcceptedBatch", { n: res.acceptedCount }));
+    const targetVault = activeVaultIdRef.current;
+    if (!targetVault) return;
+    const res = await api.acceptAllProposals(targetVault, onlySafe);
+    await refreshState(targetVault, { refreshActivePage: true });
+    const failedCount = res.failed?.length ?? 0;
+    if (failedCount > 0) {
+      notify(t("toastAcceptedPartial", { n: res.acceptedCount, failed: failedCount }), "error");
+    } else {
+      notify(t("toastAcceptedBatch", { n: res.acceptedCount }), "success");
+    }
   };
 
   const handleOpenLocalVault = async (dir: string, schema: "personal" | "codebase") => {
     const res = await api.openVault(dir, schema);
     await switchVault(res.id);
-    notify(t("toastOpened", { label: res.label }));
+    notify(t("toastOpened", { label: res.label }), "success");
   };
 
   const formatVaultLabel = (v: VaultListItem) => {
@@ -231,6 +392,7 @@ export function App() {
   return (
     <div
       onDragOver={(e) => {
+        if (activeTab === "compile") return;
         if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
           setGlobalDragging(true);
@@ -240,6 +402,7 @@ export function App() {
         if (e.currentTarget === e.target) setGlobalDragging(false);
       }}
       onDrop={(e) => {
+        if (activeTab === "compile") return;
         if (e.dataTransfer.files?.length) {
           e.preventDefault();
           setGlobalDragging(false);
@@ -365,8 +528,11 @@ export function App() {
         {/* Footer Controls: MCP + System Settings */}
         <div className="border-t border-white/8 p-2.5 space-y-1.5">
           <button
-            onClick={() => setShowMcp(true)}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/12 py-1.5 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/20"
+            disabled={!vaultId}
+            onClick={() => {
+              if (vaultId) setShowMcp(true);
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/12 py-1.5 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/20 disabled:opacity-40"
           >
             <Plug className="h-3.5 w-3.5" />
             {t("mcpConnect")}
@@ -409,7 +575,11 @@ export function App() {
 
             {/* Cmd+K Global Command Palette Trigger */}
             <button
-              onClick={() => setShowCmdK(true)}
+              onClick={() => {
+                setShowMcp(false);
+                setShowSettings(false);
+                setShowCmdK(true);
+              }}
               className="flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg border border-white/10 bg-zinc-950/90 px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-indigo-500/45 hover:text-zinc-200"
             >
               <Search className="h-3 w-3 text-indigo-400" />
@@ -443,7 +613,21 @@ export function App() {
         {/* Active View Body */}
         <main className="relative flex-1 overflow-hidden">
           {!state ? (
-            <div className="flex h-full items-center justify-center text-xs text-zinc-500">{t("booting")}</div>
+            bootError ? (
+              <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                <AlertTriangle className="h-8 w-8 text-rose-400" />
+                <div className="text-sm font-semibold text-zinc-200">{t("bootError")}</div>
+                <div className="max-w-md font-mono text-xs text-rose-300/90">{bootError}</div>
+                <button
+                  onClick={() => void boot()}
+                  className="rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-4 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/25"
+                >
+                  {t("retryBtn")}
+                </button>
+              </div>
+            ) : (
+              <div className="flex h-full items-center justify-center text-xs text-zinc-500">{t("booting")}</div>
+            )
           ) : activeTab === "graph" ? (
             <GraphView
               graph={state.graph}
@@ -458,6 +642,7 @@ export function App() {
             />
           ) : activeTab === "inbox" ? (
             <ReviewInboxView
+              key={vaultId}
               proposals={state.proposals}
               onAccept={handleAcceptProposal}
               onReject={handleRejectProposal}
@@ -466,14 +651,16 @@ export function App() {
             />
           ) : (
             <CompileAskView
+              key={vaultId}
               vaultId={vaultId}
               runtime={runtime}
-              onCompiled={async ({ mergedCount, heldCount }) => {
-                await refreshState(vaultId);
+              onCompiled={async ({ mergedCount, heldCount, targetVaultId }) => {
+                await refreshState(targetVaultId, { refreshActivePage: true });
                 notify(
                   mergedCount > 0
                     ? t("toastAutoMerged", { merged: mergedCount, held: heldCount })
-                    : t("toastCompiled")
+                    : t("toastCompiled"),
+                  "success"
                 );
               }}
               onOpenPage={(slug) => void openPage(slug)}
@@ -482,8 +669,17 @@ export function App() {
           )}
 
           {toast && (
-            <div className="pointer-events-none absolute right-5 bottom-5 rounded-xl border border-emerald-500/35 bg-zinc-950/95 px-4 py-2.5 text-xs font-medium text-emerald-300 shadow-2xl backdrop-blur-md">
-              ✓ {toast}
+            <div
+              className={`pointer-events-none absolute right-5 bottom-5 rounded-xl border bg-zinc-950/95 px-4 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-md ${
+                toast.tone === "error"
+                  ? "border-rose-500/40 text-rose-300"
+                  : toast.tone === "info"
+                    ? "border-indigo-500/35 text-indigo-300"
+                    : "border-emerald-500/35 text-emerald-300"
+              }`}
+            >
+              {toast.tone === "error" ? "✕ " : toast.tone === "info" ? "ℹ " : "✓ "}
+              {toast.text}
             </div>
           )}
         </main>
@@ -495,7 +691,9 @@ export function App() {
           onOpenPage={(slug) => void openPage(slug)}
           onNavigateTab={(tab) => setActiveTab(tab)}
           onCompileUrl={(url) => void handleQuickCompileUrl(url)}
-          onOpenMcp={() => setShowMcp(true)}
+          onOpenMcp={() => {
+            if (vaultId) setShowMcp(true);
+          }}
           onOpenSettings={() => setShowSettings(true)}
           onToggleLocale={toggleLocale}
           onClose={() => setShowCmdK(false)}
@@ -504,10 +702,12 @@ export function App() {
 
       {globalDragging && (
         <div
-          onDragLeave={() => setGlobalDragging(false)}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setGlobalDragging(false);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-indigo-950/75 p-6 backdrop-blur-md"
         >
-          <div className="flex flex-col items-center rounded-3xl border-2 border-dashed border-indigo-400 bg-zinc-950/90 px-12 py-10 text-center shadow-2xl">
+          <div className="pointer-events-none flex flex-col items-center rounded-3xl border-2 border-dashed border-indigo-400 bg-zinc-950/90 px-12 py-10 text-center shadow-2xl">
             <FileUp className="mb-3 h-12 w-12 text-indigo-400" />
             <div className="text-lg font-bold text-white">{t("dropOverlayTitle")}</div>
             <p className="mt-2 max-w-md text-xs text-zinc-300">{t("dropOverlaySub")}</p>

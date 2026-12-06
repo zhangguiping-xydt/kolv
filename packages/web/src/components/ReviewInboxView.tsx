@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, CheckCheck, CheckCircle2, GitCommit, GitPullRequest, Sparkles, X } from "lucide-react";
-import type { ReviewProposal } from "../api";
+import { ApiError, type ReviewProposal } from "../api";
 import { useI18n } from "../i18n";
 
 export function ReviewInboxView({
@@ -11,7 +11,7 @@ export function ReviewInboxView({
   onOpenPage,
 }: {
   proposals: ReviewProposal[];
-  onAccept: (id: string) => Promise<void>;
+  onAccept: (id: string, options?: { force?: boolean }) => Promise<void>;
   onReject: (id: string) => Promise<void>;
   onAcceptAll: (onlySafe: boolean) => Promise<void>;
   onOpenPage: (slug: string) => void;
@@ -23,20 +23,28 @@ export function ReviewInboxView({
   const [selectedId, setSelectedId] = useState<string | null>(filtered[0]?.id ?? null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [actionError, setActionError] = useState<{ proposalId: string; message: string; isStale: boolean } | null>(null);
 
   useEffect(() => {
     if (!selectedId || !filtered.some((p) => p.id === selectedId)) {
       setSelectedId(filtered[0]?.id ?? null);
     }
-  }, [proposals, filter]);
+  }, [proposals, filter, selectedId, filtered]);
 
   const active = filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null;
+  const isMutating = batchBusy || busyId !== null;
 
-  const handleAction = async (id: string, kind: "accept" | "reject") => {
+  const handleAction = async (id: string, kind: "accept" | "reject", force = false) => {
+    if (isMutating) return;
     setBusyId(id);
+    setActionError(null);
     try {
-      if (kind === "accept") await onAccept(id);
+      if (kind === "accept") await onAccept(id, force ? { force: true } : undefined);
       else await onReject(id);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isStale = (err instanceof ApiError && err.status === 409 && /stale/i.test(msg)) || /stale proposal/i.test(msg);
+      setActionError({ proposalId: id, message: msg, isStale });
     } finally {
       setBusyId(null);
     }
@@ -76,11 +84,19 @@ export function ReviewInboxView({
 
           {pendingProposals.length > 0 && (
             <button
-              disabled={batchBusy}
+              disabled={isMutating}
               onClick={async () => {
+                if (isMutating) return;
                 setBatchBusy(true);
+                setActionError(null);
                 try {
                   await onAcceptAll(false);
+                } catch (err) {
+                  setActionError({
+                    proposalId: active?.id ?? "",
+                    message: err instanceof Error ? err.message : String(err),
+                    isStale: false,
+                  });
                 } finally {
                   setBatchBusy(false);
                 }
@@ -106,7 +122,10 @@ export function ReviewInboxView({
               return (
                 <button
                   key={p.id}
-                  onClick={() => setSelectedId(p.id)}
+                  onClick={() => {
+                    setSelectedId(p.id);
+                    setActionError(null);
+                  }}
                   className={`w-full rounded-xl border p-3 text-left transition ${
                     isSelected
                       ? "border-indigo-500/50 bg-indigo-500/10"
@@ -186,16 +205,16 @@ export function ReviewInboxView({
               {active.status === "pending" ? (
                 <div className="flex shrink-0 items-center gap-2">
                   <button
-                    onClick={() => handleAction(active.id, "reject")}
-                    disabled={busyId === active.id}
+                    onClick={() => void handleAction(active.id, "reject")}
+                    disabled={isMutating}
                     className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
                     {t("reject")}
                   </button>
                   <button
-                    onClick={() => handleAction(active.id, "accept")}
-                    disabled={busyId === active.id}
+                    onClick={() => void handleAction(active.id, "accept")}
+                    disabled={isMutating}
                     className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:opacity-50"
                   >
                     <GitCommit className="h-3.5 w-3.5" />
@@ -204,14 +223,36 @@ export function ReviewInboxView({
                 </div>
               ) : (
                 <span className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-zinc-300 uppercase">
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  {active.status === "accepted" ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <X className="h-3.5 w-3.5 text-rose-400" />
+                  )}
                   {statusLabel(active.status)}
                 </span>
               )}
             </div>
 
-            {/* Body: AI Verdict + Contradiction Alerts + Unified Diff */}
+            {/* Body: Error Banner + AI Verdict + Contradiction Alerts + Unified Diff */}
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {actionError && (!actionError.proposalId || actionError.proposalId === active.id) && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/12 px-4 py-3 text-xs text-rose-200">
+                  <div className="space-y-0.5">
+                    <div className="font-semibold">{actionError.message}</div>
+                    {actionError.isStale && <div className="text-[11px] opacity-85">{t("staleConflictHint")}</div>}
+                  </div>
+                  {actionError.isStale && active.status === "pending" && (
+                    <button
+                      disabled={isMutating}
+                      onClick={() => void handleAction(active.id, "accept", true)}
+                      className="shrink-0 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+                    >
+                      {t("forceOverwrite")}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {active.status === "pending" && (
                 <div
                   className={`flex items-start gap-3 rounded-2xl border px-4 py-3 text-xs ${

@@ -115,6 +115,7 @@ const EN = {
   compileBtn: "Compile & Stage Diff Proposal",
   compilingBtn: "Streaming Compilation ({p}%)...",
   streamReady: "Ready. Real-time SSE pipeline stages diffs into Review Inbox — never silently mutates your notes.",
+  sseConnected: "Connected to Kolv SSE compiler stream...",
   inspectStaged: "Inspect {n} staged diff proposal(s) in Review Inbox",
 
   askTitle: "Ask Compiled Vault",
@@ -184,6 +185,16 @@ const EN = {
   smartAutoMergeOn: "Smart Auto-Merge: ON (halt only on conflicts)",
   smartAutoMergeOff: "Strict Review: stage all diffs",
   autoMergedCta: "{n} clean page(s) auto-merged into Wiki — Open latest",
+  forceOverwrite: "Force Overwrite",
+  bootError: "Failed to connect to Kolv local server",
+  retryBtn: "Retry",
+  fileEmpty: "File \"{name}\" is empty (0 bytes).",
+  fileTooLarge: "File \"{name}\" exceeds the 25 MB upload limit.",
+  fileReadError: "Failed to read \"{name}\" (folders and unreadable files are not supported).",
+  toastAcceptedPartial: "Accepted {n} proposal(s); {failed} failed (stale or conflicted).",
+  mcpLoadError: "Failed to load MCP configuration.",
+  clipboardFailed: "Clipboard copy unavailable — select and copy manually.",
+  staleConflictHint: "This page changed after the proposal was staged. Re-compile or force overwrite.",
 } as const;
 
 export type I18nKey = keyof typeof EN;
@@ -300,6 +311,7 @@ const ZH: Record<I18nKey, string> = {
   compileBtn: "编译并生成待审 Diff",
   compilingBtn: "正在流式编译 ({p}%)...",
   streamReady: "就绪。SSE 实时编译流会把变更暂存到 Diff 审核箱，绝不静默覆盖你的笔记。",
+  sseConnected: "已连接 Kolv SSE 实时编译流...",
   inspectStaged: "前往 Diff 审核箱查看 {n} 条待审变更",
 
   askTitle: "知识库溯源问答",
@@ -369,6 +381,16 @@ const ZH: Record<I18nKey, string> = {
   smartAutoMergeOn: "智能自动合入：开（仅冲突时拦截）",
   smartAutoMergeOff: "严格审核模式：全部进 Diff 箱",
   autoMergedCta: "已自动合入 {n} 篇无冲突百科 — 点击查看最新词条",
+  forceOverwrite: "强制覆盖提交",
+  bootError: "无法连接 Kolv 本地服务",
+  retryBtn: "重试",
+  fileEmpty: "文件“{name}”为空（0 字节）。",
+  fileTooLarge: "文件“{name}”超过 25 MB 上传上限。",
+  fileReadError: "无法读取“{name}”（不支持直接拖入文件夹或无权限文件）。",
+  toastAcceptedPartial: "已通过 {n} 项，另有 {failed} 项失败（页面已过期或冲突）。",
+  mcpLoadError: "加载 MCP 配置失败。",
+  clipboardFailed: "当前环境不支持一键复制，请手动选中复制。",
+  staleConflictHint: "该页面在提案生成后已被修改，建议重新编译或点击强制覆盖。",
 };
 
 const DICTIONARIES: Record<Locale, Record<I18nKey, string>> = { en: EN, zh: ZH };

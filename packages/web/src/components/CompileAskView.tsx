@@ -37,6 +37,8 @@ function detectUrlBadge(url: string): { key: I18nKey; color: string } | null {
   return null;
 }
 
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
 export function CompileAskView({
   vaultId,
   runtime,
@@ -46,7 +48,7 @@ export function CompileAskView({
 }: {
   vaultId: string;
   runtime: RuntimeConfig;
-  onCompiled: (summary: { mergedCount: number; heldCount: number }) => Promise<void>;
+  onCompiled: (summary: { mergedCount: number; heldCount: number; targetVaultId: string }) => Promise<void>;
   onOpenPage: (slug: string) => void;
   onOpenInbox: () => void;
 }) {
@@ -60,6 +62,10 @@ export function CompileAskView({
   const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
+  const fileReadSeqRef = useRef(0);
+  const autoTitleRef = useRef<string | null>(null);
+  const compileAbortRef = useRef<AbortController | null>(null);
+  const askAbortRef = useRef<AbortController | null>(null);
 
   const [compiling, setCompiling] = useState(false);
   const [autoMergeClean, setAutoMergeClean] = useState(true);
@@ -71,23 +77,58 @@ export function CompileAskView({
 
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
   const [answer, setAnswer] = useState<AskResponse | null>(null);
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [logs]);
 
+  useEffect(() => {
+    return () => {
+      compileAbortRef.current?.abort();
+      askAbortRef.current?.abort();
+    };
+  }, []);
+
   const loadFile = (file: File) => {
+    setCompileError(null);
+    if (file.size === 0) {
+      setCompileError(t("fileEmpty", { name: file.name }));
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setCompileError(t("fileTooLarge", { name: file.name }));
+      return;
+    }
+    const seq = ++fileReadSeqRef.current;
     const reader = new FileReader();
     reader.onload = () => {
+      if (seq !== fileReadSeqRef.current) return;
       const result = String(reader.result || "");
       const base64 = result.includes(",") ? result.split(",")[1] : result;
+      if (!base64) {
+        setCompileError(t("fileEmpty", { name: file.name }));
+        return;
+      }
       setUploadedFile({
         filename: file.name,
         base64,
         sizeKb: Math.max(1, Math.round(file.size / 1024)),
       });
-      if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ""));
+      const derivedTitle = file.name.replace(/\.[^.]+$/, "");
+      if (!title.trim() || title === autoTitleRef.current) {
+        setTitle(derivedTitle);
+        autoTitleRef.current = derivedTitle;
+      }
+    };
+    reader.onerror = () => {
+      if (seq !== fileReadSeqRef.current) return;
+      setCompileError(t("fileReadError", { name: file.name }));
+    };
+    reader.onabort = () => {
+      if (seq !== fileReadSeqRef.current) return;
+      setCompileError(t("fileReadError", { name: file.name }));
     };
     reader.readAsDataURL(file);
   };
@@ -121,34 +162,44 @@ export function CompileAskView({
       }
     }
 
+    compileAbortRef.current?.abort();
+    const controller = new AbortController();
+    compileAbortRef.current = controller;
+    const targetVaultId = vaultId;
+
     setCompiling(true);
     setCompileError(null);
     setStagedCount(null);
     setAutoMergedPages([]);
     setProgress(5);
-    setLogs([{ stage: "scan", message: "Connected to Kolv SSE compiler stream...", progress: 5 }]);
+    setLogs([{ stage: "scan", message: t("sseConnected"), progress: 5 }]);
 
     try {
       const res = await api.compileStream(
-        vaultId,
+        targetVaultId,
         inputs,
-        runtime.provider !== "local-heuristic" ? buildRuntimePayload() : undefined,
+        buildRuntimePayload(),
         (ev) => {
+          if (controller.signal.aborted) return;
           setProgress(ev.progress);
           setLogs((prev) => [...prev, ev]);
         },
-        autoMergeClean
+        autoMergeClean,
+        controller.signal
       );
+      if (controller.signal.aborted) return;
       setProgress(100);
       const held = res.result.heldForReview?.length ?? res.result.proposals.length;
       const merged = res.result.autoMerged ?? [];
       setStagedCount(held);
       setAutoMergedPages(merged.map((m) => ({ slug: m.slug, title: m.title })));
-      await onCompiled({ mergedCount: merged.length, heldCount: held });
+      await onCompiled({ mergedCount: merged.length, heldCount: held, targetVaultId });
     } catch (err) {
-      setCompileError(err instanceof Error ? err.message : String(err));
+      if (!controller.signal.aborted) {
+        setCompileError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setCompiling(false);
+      if (!controller.signal.aborted) setCompiling(false);
     }
   };
 
@@ -158,19 +209,28 @@ export function CompileAskView({
       "New production telemetry shows Local-First Data Sovereignty and Hybrid SQLite + Graph Indexing are never bottlenecked by disk IO under 50k Markdown files. Contrary to older cloud vector DB claims, flat dense embeddings are outdated and no longer outperform SQLite FTS5 + 1-hop wikilink traversal on technical code repositories.";
     setInputKind("text");
     setTitle(sampleTitle);
+    autoTitleRef.current = null;
     setNoteText(sampleText);
     void runCompile([{ kind: "text", title: sampleTitle, value: sampleText }]);
   };
 
   const handleAsk = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!question.trim()) return;
+    if (!question.trim() || !vaultId) return;
+    askAbortRef.current?.abort();
+    const controller = new AbortController();
+    askAbortRef.current = controller;
     setAsking(true);
+    setAskError(null);
     try {
-      const res = await api.ask(vaultId, question.trim(), buildRuntimePayload());
-      setAnswer(res);
+      const res = await api.ask(vaultId, question.trim(), buildRuntimePayload(), controller.signal);
+      if (!controller.signal.aborted) setAnswer(res);
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setAskError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setAsking(false);
+      if (!controller.signal.aborted) setAsking(false);
     }
   };
 
@@ -246,11 +306,16 @@ export function CompileAskView({
             <div
               onDragOver={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 setDragging(true);
               }}
-              onDragLeave={() => setDragging(false)}
+              onDragLeave={(e) => {
+                e.stopPropagation();
+                if (e.currentTarget === e.target) setDragging(false);
+              }}
               onDrop={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 setDragging(false);
                 const file = e.dataTransfer.files?.[0];
                 if (file) loadFile(file);
@@ -271,6 +336,7 @@ export function CompileAskView({
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
+                  e.target.value = "";
                   if (file) loadFile(file);
                 }}
               />
@@ -484,6 +550,11 @@ export function CompileAskView({
         </div>
 
         <div className="mt-5 flex-1 overflow-y-auto rounded-2xl border border-white/8 bg-zinc-950 p-5">
+          {askError && (
+            <div className="mb-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              {askError}
+            </div>
+          )}
           {!answer ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-zinc-600">
               <Sparkles className="mb-2 h-7 w-7 opacity-40" />

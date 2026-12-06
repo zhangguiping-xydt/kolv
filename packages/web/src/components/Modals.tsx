@@ -1,26 +1,77 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Plug, Settings2, Terminal, Wifi, X } from "lucide-react";
 import { api, toRuntimePayload, type RuntimeConfig } from "../api";
 import { useI18n } from "../i18n";
 
+const DEFAULT_LLM_MODEL_BY_PROVIDER: Record<string, string> = {
+  "local-heuristic": "",
+  openai: "gpt-4o-mini",
+  anthropic: "claude-3-5-sonnet-latest",
+  gemini: "gemini-2.5-flash",
+  ollama: "qwen2.5:7b",
+};
+
+function useEscapeClose(onClose: () => void) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+}
+
 export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () => void }) {
   const { t } = useI18n();
   const [data, setData] = useState<{ vaultDir: string; claudeCodeCmd: string; jsonConfig: string } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEscapeClose(onClose);
 
   useEffect(() => {
-    void api.getMcpConfig(vaultId).then(setData);
-  }, [vaultId]);
+    const controller = new AbortController();
+    setLoadError(null);
+    setData(null);
+    api
+      .getMcpConfig(vaultId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setData(res);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setLoadError(err instanceof Error ? err.message : t("mcpLoadError"));
+        }
+      });
+    return () => {
+      controller.abort();
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, [vaultId, t]);
 
-  const copy = (label: string, text: string) => {
-    void navigator.clipboard.writeText(text);
-    setCopied(label);
-    setTimeout(() => setCopied(null), 1600);
+  const copy = async (label: string, text: string) => {
+    setCopyError(null);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("unavailable");
+      await navigator.clipboard.writeText(text);
+      setCopied(label);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(null), 1600);
+    } catch {
+      setCopyError(t("clipboardFailed"));
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-2xl rounded-2xl border border-white/12 bg-zinc-950 p-6 shadow-2xl">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+    >
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/12 bg-zinc-950 p-6 shadow-2xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Plug className="h-4 w-4 text-indigo-400" />
@@ -32,6 +83,22 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
         </div>
         <p className="mt-1.5 text-xs text-zinc-400">{t("mcpModalDesc")}</p>
 
+        {loadError && (
+          <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            {loadError}
+          </div>
+        )}
+
+        {copyError && (
+          <div className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            {copyError}
+          </div>
+        )}
+
+        {!data && !loadError && (
+          <div className="mt-5 text-xs text-zinc-500">{t("loading")}</div>
+        )}
+
         {data && (
           <div className="mt-5 space-y-4">
             <div>
@@ -41,7 +108,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                   {t("claudeCodeCli")}
                 </span>
                 <button
-                  onClick={() => copy("cli", data.claudeCodeCmd)}
+                  onClick={() => void copy("cli", data.claudeCodeCmd)}
                   className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"
                 >
                   {copied === "cli" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
@@ -60,7 +127,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                   <code className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-indigo-300">mcp.json</code>
                 </span>
                 <button
-                  onClick={() => copy("json", data.jsonConfig)}
+                  onClick={() => void copy("json", data.jsonConfig)}
                   className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"
                 >
                   {copied === "json" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
@@ -101,8 +168,22 @@ export function SettingsModal({
   const [localDir, setLocalDir] = useState("");
   const [schema, setSchema] = useState<"personal" | "codebase">("personal");
   const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const testAbortRef = useRef<AbortController | null>(null);
+
+  useEscapeClose(onClose);
+
+  useEffect(() => {
+    setTestResult(null);
+  }, [runtime.provider, runtime.model, runtime.apiKey, runtime.baseUrl]);
+
+  useEffect(() => {
+    return () => {
+      testAbortRef.current?.abort();
+    };
+  }, []);
 
   const needsApiKey =
     (runtime.provider !== "local-heuristic" && runtime.provider !== "ollama") ||
@@ -112,38 +193,54 @@ export function SettingsModal({
   const needsBaseUrl =
     runtime.provider === "openai" ||
     runtime.provider === "anthropic" ||
+    runtime.provider === "gemini" ||
     runtime.provider === "ollama" ||
     runtime.embeddingProvider === "openai" ||
     runtime.embeddingProvider === "ollama";
 
   const handleTest = async () => {
     if (!vaultId) return;
+    testAbortRef.current?.abort();
+    const controller = new AbortController();
+    testAbortRef.current = controller;
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await api.testConnection(vaultId, toRuntimePayload(runtime));
-      setTestResult({ ok: res.ok, message: res.message });
+      const res = await api.testConnection(vaultId, toRuntimePayload(runtime), controller.signal);
+      if (!controller.signal.aborted) {
+        setTestResult({ ok: res.ok, message: res.message });
+      }
     } catch (err) {
-      setTestResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
+      if (!controller.signal.aborted) {
+        setTestResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
+      }
     } finally {
-      setTesting(false);
+      if (!controller.signal.aborted) setTesting(false);
     }
   };
 
   const handleOpen = async () => {
     if (!localDir.trim()) return;
     setOpening(true);
+    setOpenError(null);
     try {
       await onOpenLocalVault(localDir.trim(), schema);
       onClose();
+    } catch (err) {
+      setOpenError(err instanceof Error ? err.message : String(err));
     } finally {
       setOpening(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-white/12 bg-zinc-950 p-6 shadow-2xl">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+    >
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/12 bg-zinc-950 p-6 shadow-2xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Settings2 className="h-4 w-4 text-indigo-400" />
@@ -159,7 +256,15 @@ export function SettingsModal({
             <label className="mb-1.5 block font-medium text-zinc-300">{t("llmProviderLabel")}</label>
             <select
               value={runtime.provider}
-              onChange={(e) => onChange({ ...runtime, provider: e.target.value })}
+              onChange={(e) => {
+                const nextProvider = e.target.value;
+                onChange({
+                  ...runtime,
+                  provider: nextProvider,
+                  model: DEFAULT_LLM_MODEL_BY_PROVIDER[nextProvider] ?? "",
+                  baseUrl: "",
+                });
+              }}
               className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-zinc-100 focus:border-indigo-500/60 focus:outline-none"
             >
               <option value="local-heuristic">{t("optLocalCompiler")}</option>
@@ -179,7 +284,7 @@ export function SettingsModal({
                   value={runtime.model}
                   onChange={(e) => onChange({ ...runtime, model: e.target.value })}
                   disabled={runtime.provider === "local-heuristic"}
-                  placeholder="gpt-4o-mini / qwen2.5:7b"
+                  placeholder={DEFAULT_LLM_MODEL_BY_PROVIDER[runtime.provider] || "gpt-4o-mini"}
                   className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 disabled:opacity-45 focus:outline-none"
                 />
               </div>
@@ -214,7 +319,15 @@ export function SettingsModal({
                 type="text"
                 value={runtime.baseUrl}
                 onChange={(e) => onChange({ ...runtime, baseUrl: e.target.value })}
-                placeholder={runtime.provider === "ollama" ? "http://localhost:11434" : "https://api.openai.com/v1"}
+                placeholder={
+                  runtime.provider === "ollama"
+                    ? "http://localhost:11434"
+                    : runtime.provider === "anthropic"
+                      ? "https://api.anthropic.com"
+                      : runtime.provider === "gemini"
+                        ? "https://generativelanguage.googleapis.com"
+                        : "https://api.openai.com/v1"
+                }
                 className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
               />
             </div>
@@ -225,7 +338,7 @@ export function SettingsModal({
             <button
               type="button"
               onClick={() => void handleTest()}
-              disabled={testing}
+              disabled={testing || !vaultId}
               className="flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/12 px-3 py-1.5 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
             >
               <Wifi className="h-3.5 w-3.5" />
@@ -287,7 +400,10 @@ export function SettingsModal({
               <input
                 type="text"
                 value={localDir}
-                onChange={(e) => setLocalDir(e.target.value)}
+                onChange={(e) => {
+                  setLocalDir(e.target.value);
+                  setOpenError(null);
+                }}
                 placeholder="/Users/you/my-obsidian-vault"
                 className="flex-1 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
               />
@@ -300,8 +416,13 @@ export function SettingsModal({
                 <option value="codebase">{t("schemaCodebase")}</option>
               </select>
             </div>
+            {openError && (
+              <div className="mt-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+                {openError}
+              </div>
+            )}
             <button
-              onClick={handleOpen}
+              onClick={() => void handleOpen()}
               disabled={opening || !localDir.trim()}
               className="mt-2.5 w-full rounded-xl border border-indigo-500/40 bg-indigo-500/15 py-2 font-medium text-indigo-300 hover:bg-indigo-500/25 disabled:opacity-40"
             >
