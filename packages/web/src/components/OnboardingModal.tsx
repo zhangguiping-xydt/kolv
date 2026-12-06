@@ -45,6 +45,7 @@ export function OnboardingModal({
   const [loading, setLoading] = useState(true);
   const [scanningUserFolders, setScanningUserFolders] = useState(false);
   const [scannedUserFolders, setScannedUserFolders] = useState(false);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [items, setItems] = useState<CustomSourceItem[]>([]);
   // Opt-in privacy: ALWAYS empty by default — user explicitly checks what to compile
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -124,14 +125,12 @@ export function OnboardingModal({
     });
   };
 
-  const handleAddCustom = () => {
-    const trimmed = customPath.trim();
-    if (!trimmed) return;
-    const normalized = trimmed.replace(/[\\/]+$/, "") || trimmed;
+  const addFolderEntry = (folderPath: string, suggested: "personal" | "codebase") => {
+    const normalized = folderPath.trim().replace(/[\\/]+$/, "") || folderPath.trim();
+    if (!normalized) return;
     const existing = items.find((it) => it.path === normalized);
     if (existing) {
       setSelectedIds((prev) => new Set(prev).add(existing.id));
-      setCustomPath("");
       return;
     }
     const base = normalized.split(/[\\/]/).filter(Boolean).pop() || normalized;
@@ -141,13 +140,34 @@ export function OnboardingModal({
       kind: "custom",
       name: base,
       path: normalized,
-      suggestedSchema: customSchema,
-      sourceHint: customSchema === "codebase" ? "Codebase" : "Docs / Notes",
+      suggestedSchema: suggested,
+      sourceHint: suggested === "codebase" ? "Codebase" : "Docs / Notes",
     };
     setItems((prev) => [nextItem, ...prev]);
     setSelectedIds((prev) => new Set(prev).add(id));
-    setCustomPath("");
     setError(null);
+  };
+
+  const handleAddCustom = () => {
+    if (!customPath.trim()) return;
+    addFolderEntry(customPath, customSchema);
+    setCustomPath("");
+  };
+
+  const handleBrowseNativeFolder = async () => {
+    if (pickingFolder || running) return;
+    setPickingFolder(true);
+    setError(null);
+    try {
+      const res = await api.pickFolder();
+      if (res.path && !res.cancelled) {
+        addFolderEntry(res.path, res.suggestedSchema ?? customSchema);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPickingFolder(false);
+    }
   };
 
   const selectedItems = items.filter((it) => selectedIds.has(it.id));
@@ -236,8 +256,21 @@ export function OnboardingModal({
             <span>{t("onboardingPrivacyBanner")}</span>
           </div>
 
-          {/* Custom Folder Quick-Add */}
+          {/* Native OS Folder Picker + Custom Folder Quick-Add */}
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleBrowseNativeFolder()}
+              disabled={running || pickingFolder}
+              className="flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 font-medium text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-40"
+            >
+              {pickingFolder ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FolderPlus className="h-3.5 w-3.5" />
+              )}
+              {pickingFolder ? t("browsingFolderBtn") : t("browseFolderBtn")}
+            </button>
             <input
               type="text"
               value={customPath}
@@ -250,7 +283,7 @@ export function OnboardingModal({
               }}
               disabled={running}
               placeholder={t("onboardingCustomPlaceholder")}
-              className="min-w-[220px] flex-1 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
+              className="min-w-[180px] flex-1 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
             />
             <select
               value={customSchema}

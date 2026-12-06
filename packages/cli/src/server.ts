@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +10,7 @@ import {
   KolvVault,
   detectLocalEnvironmentProviders,
   discoverLocalSources,
+  resolveEffectiveRepoRoot,
   seedDemoVault,
   testLLMConnection,
   type CompileInput,
@@ -524,6 +526,27 @@ async function handleApi(
     return;
   }
 
+  // Native OS folder picker (macOS Finder / Windows Explorer / Linux zenity/kdialog)
+  if (req.method === "POST" && pathname === "/api/pick-folder") {
+    const picked = await pickNativeFolder();
+    if (!picked) {
+      sendJson(res, 200, { path: null, cancelled: true });
+      return;
+    }
+    const cleanPath = picked.length > 1 ? picked.replace(/[\\/]+$/, "") : picked;
+    const effective = resolveEffectiveRepoRoot(cleanPath);
+    const isCodebase = [".git", "package.json", "Cargo.toml", "go.mod", "pyproject.toml"].some((m) =>
+      fs.existsSync(path.join(effective, m))
+    );
+    sendJson(res, 200, {
+      path: cleanPath,
+      name: path.basename(cleanPath) || cleanPath,
+      suggestedSchema: isCodebase ? "codebase" : "personal",
+      cancelled: false,
+    });
+    return;
+  }
+
   // List vaults
   if (req.method === "GET" && pathname === "/api/vaults") {
     const vaults = Array.from(registry.values()).map((entry) => {
@@ -967,6 +990,51 @@ function readJsonObject(req: http.IncomingMessage, maxBytes: number): Promise<Re
 
     req.on("error", (err) => {
       finishReject(err instanceof Error ? err : new Error(String(err)));
+    });
+  });
+}
+
+function pickNativeFolder(): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const run = (cmd: string, args: string[], onMissing?: () => void) => {
+      execFile(cmd, args, { timeout: 120_000, encoding: "utf8" }, (err, stdout, stderr) => {
+        if (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code === "ENOENT" && onMissing) {
+            onMissing();
+            return;
+          }
+          const combined = `${err.message || ""} ${stderr || ""}`;
+          // User pressed Cancel in OS dialog (macOS -128, zenity exit 1, kdialog exit 1)
+          if (/-128|User canceled|cancelled/i.test(combined) || (err as { code?: number }).code === 1) {
+            resolve(null);
+            return;
+          }
+          reject(new HttpError(500, `Folder picker unavailable: ${err.message}`));
+          return;
+        }
+        const selected = stdout.trim();
+        resolve(selected || null);
+      });
+    };
+
+    if (process.platform === "darwin") {
+      run("osascript", ["-e", 'POSIX path of (choose folder with prompt "Select a local folder for Kolv")']);
+      return;
+    }
+    if (process.platform === "win32") {
+      const ps = [
+        "Add-Type -AssemblyName System.Windows.Forms;",
+        "$d = New-Object System.Windows.Forms.FolderBrowserDialog;",
+        "$d.Description = 'Select a local folder for Kolv';",
+        "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }",
+      ].join(" ");
+      run("powershell", ["-NoProfile", "-STA", "-Command", ps]);
+      return;
+    }
+    // Linux: try zenity, fallback to kdialog
+    run("zenity", ["--file-selection", "--directory", "--title=Select a local folder for Kolv"], () => {
+      run("kdialog", ["--getexistingdirectory", os.homedir()]);
     });
   });
 }

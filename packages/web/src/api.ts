@@ -257,6 +257,11 @@ export const api = {
       `/api/discover${includeUserFolders ? "?includeUserFolders=1" : ""}`,
       { signal }
     ),
+  pickFolder: () =>
+    req<{ path: string | null; name?: string; suggestedSchema?: "personal" | "codebase"; cancelled?: boolean }>(
+      "/api/pick-folder",
+      { method: "POST", body: JSON.stringify({}) }
+    ),
   listVaults: (signal?: AbortSignal) =>
     req<{ defaultVaultId: string; vaults: VaultListItem[] }>("/api/vaults", { signal }),
   openVault: (dir: string, schema: "personal" | "codebase" = "personal", vaultName?: string) =>

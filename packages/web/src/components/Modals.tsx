@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Plug, Settings2, Terminal, Wifi, X } from "lucide-react";
+import { Check, Copy, FolderOpen, Plug, Settings2, Terminal, Wifi, X } from "lucide-react";
 import { api, toRuntimePayload, type EnvironmentProviderStatus, type RuntimeConfig } from "../api";
 import { useI18n } from "../i18n";
 
@@ -168,6 +168,7 @@ export function SettingsModal({
 }) {
   const { t } = useI18n();
   const [localDir, setLocalDir] = useState("");
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [schema, setSchema] = useState<"personal" | "codebase">("personal");
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -447,8 +448,31 @@ export function SettingsModal({
                   setOpenError(null);
                 }}
                 placeholder="/Users/you/my-obsidian-vault"
-                className="flex-1 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
+                className="min-w-0 flex-1 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
               />
+              <button
+                type="button"
+                disabled={pickingFolder || opening}
+                onClick={async () => {
+                  setPickingFolder(true);
+                  setOpenError(null);
+                  try {
+                    const res = await api.pickFolder();
+                    if (res.path && !res.cancelled) {
+                      setLocalDir(res.path);
+                      if (res.suggestedSchema) setSchema(res.suggestedSchema);
+                    }
+                  } catch (err) {
+                    setOpenError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setPickingFolder(false);
+                  }
+                }}
+                className="flex shrink-0 items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] px-2.5 py-2 text-zinc-200 transition hover:border-indigo-500/45 hover:bg-indigo-500/15 hover:text-white disabled:opacity-40"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-indigo-400" />
+                {pickingFolder ? t("browsingFolderBtn") : t("browseFolderBtn")}
+              </button>
               <select
                 value={schema}
                 onChange={(e) => setSchema(e.target.value as "personal" | "codebase")}

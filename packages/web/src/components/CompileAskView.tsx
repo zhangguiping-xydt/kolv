@@ -60,6 +60,7 @@ export function CompileAskView({
   const [noteText, setNoteText] = useState("");
   const [urlInput, setUrlInput] = useState("");
   const [codebasePath, setCodebasePath] = useState("");
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<{ filename: string; base64: string; sizeKb: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -399,13 +400,38 @@ export function CompileAskView({
               )}
             </div>
           ) : (
-            <input
-              type="text"
-              value={codebasePath}
-              onChange={(e) => setCodebasePath(e.target.value)}
-              placeholder={t("repoPlaceholder")}
-              className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
-            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={codebasePath}
+                onChange={(e) => setCodebasePath(e.target.value)}
+                placeholder={t("repoPlaceholder")}
+                className="min-w-0 flex-1 rounded-xl border border-white/10 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={pickingFolder || compiling}
+                onClick={async () => {
+                  setPickingFolder(true);
+                  setCompileError(null);
+                  try {
+                    const res = await api.pickFolder();
+                    if (res.path && !res.cancelled) {
+                      setCodebasePath(res.path);
+                      if (!title.trim() && res.name) setTitle(res.name);
+                    }
+                  } catch (err) {
+                    setCompileError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setPickingFolder(false);
+                  }
+                }}
+                className="flex shrink-0 items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-indigo-500/45 hover:bg-indigo-500/15 hover:text-white disabled:opacity-40"
+              >
+                <FolderGit2 className="h-3.5 w-3.5 text-indigo-400" />
+                {pickingFolder ? t("browsingFolderBtn") : t("browseFolderBtn")}
+              </button>
+            </div>
           )}
 
           <div className="flex items-center justify-between gap-2">
