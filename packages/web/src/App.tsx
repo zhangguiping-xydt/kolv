@@ -5,6 +5,7 @@ import {
   Command,
   Cpu,
   FileUp,
+  FolderSearch,
   GitBranch,
   GitPullRequest,
   Languages,
@@ -20,6 +21,7 @@ import { WikiView } from "./components/WikiView";
 import { ReviewInboxView } from "./components/ReviewInboxView";
 import { CompileAskView } from "./components/CompileAskView";
 import { McpModal, SettingsModal } from "./components/Modals";
+import { OnboardingModal } from "./components/OnboardingModal";
 import { CommandPalette } from "./components/CommandPalette";
 
 type TabId = "graph" | "wiki" | "inbox" | "compile";
@@ -117,6 +119,7 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showMcp, setShowMcp] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [showCmdK, setShowCmdK] = useState(false);
   const [globalDragging, setGlobalDragging] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: ToastTone } | null>(null);
@@ -141,6 +144,27 @@ export function App() {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  // Show opt-in Onboarding Wizard once on first-ever visit (never auto-scans; user can skip immediately)
+  useEffect(() => {
+    if (!vaultId) return;
+    try {
+      if (!window.localStorage.getItem("kolv_onboarding_seen_v1")) {
+        setShowOnboarding(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [vaultId]);
+
+  const dismissOnboarding = () => {
+    setShowOnboarding(false);
+    try {
+      window.localStorage.setItem("kolv_onboarding_seen_v1", "1");
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const setRuntime = (next: RuntimeConfig) => {
     setRuntimeState(next);
@@ -568,8 +592,16 @@ export function App() {
           </div>
         </div>
 
-        {/* Footer Controls: MCP + System Settings */}
+        {/* Footer Controls: Import Local Sources + MCP + System Settings */}
         <div className="border-t border-white/8 p-2.5 space-y-1.5">
+          <button
+            disabled={!vaultId}
+            onClick={() => setShowOnboarding(true)}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-40"
+          >
+            <FolderSearch className="h-3.5 w-3.5" />
+            {t("importLocalSourcesBtn")}
+          </button>
           <button
             disabled={!vaultId}
             onClick={() => {
@@ -769,6 +801,19 @@ export function App() {
       )}
 
       {showMcp && vaultId && <McpModal vaultId={vaultId} onClose={() => setShowMcp(false)} />}
+      {showOnboarding && vaultId && (
+        <OnboardingModal
+          activeVaultId={vaultId}
+          runtime={runtime}
+          onFinished={async ({ targetVaultId, count }) => {
+            dismissOnboarding();
+            await switchVault(targetVaultId);
+            setActiveTab("graph");
+            notify(t("onboardingToastDone", { n: count }), "success");
+          }}
+          onClose={dismissOnboarding}
+        />
+      )}
       {showSettings && (
         <SettingsModal
           vaultId={vaultId}

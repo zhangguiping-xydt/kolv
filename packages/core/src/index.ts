@@ -3,6 +3,7 @@ export * from "./markdown.js";
 export * from "./diff.js";
 export * from "./embeddings.js";
 export * from "./codebase-analyzer.js";
+export * from "./discovery.js";
 export * from "./index-db.js";
 export * from "./ingestors.js";
 export * from "./llm.js";

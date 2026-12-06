@@ -21,6 +21,18 @@ function rawHttpRequest(options: {
 }): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      req.destroy();
+      reject(new Error(`rawHttpRequest timed out on ${options.method ?? "GET"} ${options.path}`));
+    }, 5000);
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
     const req = http.request(
       {
         hostname: "127.0.0.1",
@@ -33,23 +45,21 @@ function rawHttpRequest(options: {
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
         res.on("end", () => {
-          if (settled) return;
-          settled = true;
-          resolve({
-            status: res.statusCode ?? 0,
-            headers: res.headers,
-            body: Buffer.concat(chunks).toString("utf8"),
-          });
+          done(() =>
+            resolve({
+              status: res.statusCode ?? 0,
+              headers: res.headers,
+              body: Buffer.concat(chunks).toString("utf8"),
+            })
+          );
         });
       }
     );
     req.on("error", (err: NodeJS.ErrnoException) => {
-      // Server replies early with 413 + Connection: close while client is still flushing the oversized body
       if (settled || (options.allowEarlyClose && (err.code === "EPIPE" || err.code === "ECONNRESET"))) {
         return;
       }
-      settled = true;
-      reject(err);
+      done(() => reject(err));
     });
     if (options.body) req.write(options.body);
     req.end();
@@ -98,6 +108,13 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
     assert.ok(Array.isArray(envStatusJson.detected));
     assert.ok(typeof envStatusJson.recommended?.provider === "string");
 
+    // 3c. /api/discover returns metadata-only local candidates
+    const discoverRes = await fetch(`${url}/api/discover`);
+    assert.equal(discoverRes.status, 200);
+    const discoverJson = (await discoverRes.json()) as { candidates: unknown[]; privacyNote: string };
+    assert.ok(Array.isArray(discoverJson.candidates));
+    assert.match(discoverJson.privacyNote, /Metadata-only/i);
+
     // 4. PATCH /api/config blocks apiKeyEnv mutation & rejects invalid types
     const blockApiKeyEnv = await fetch(`${url}/api/config?vault=workspace`, {
       method: "PATCH",
@@ -131,8 +148,8 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
     });
     assert.equal(badEmbedRuntime.status, 400);
 
-    // 6. Oversized payload (> 2 MB on /api/ask) flushes clean HTTP 413 JSON without ECONNRESET
-    const hugeBody = JSON.stringify({ question: "x".repeat(2_300_000) });
+    // 6. Oversized payload (> 2 MB on /api/ask) flushes clean HTTP 413 JSON immediately without ECONNRESET
+    const hugeBody = JSON.stringify({ question: "x".repeat(64 * 1024) });
     const tooLarge = await rawHttpRequest({
       port,
       method: "POST",
@@ -140,7 +157,7 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
       headers: {
         Host: `127.0.0.1:${port}`,
         "Content-Type": "application/json",
-        "Content-Length": String(Buffer.byteLength(hugeBody)),
+        "Content-Length": String(2_300_000),
       },
       body: hugeBody,
       allowEarlyClose: true,

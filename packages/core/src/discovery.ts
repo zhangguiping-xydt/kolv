@@ -1,0 +1,280 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { resolveEffectiveRepoRoot } from "./codebase-analyzer.js";
+
+export interface DiscoveredSource {
+  id: string;
+  kind: "obsidian" | "git-repo";
+  name: string;
+  path: string;
+  approxFiles: number;
+  suggestedSchema: "personal" | "codebase";
+  sourceHint: string;
+  lastModifiedMs: number;
+}
+
+export interface LocalDiscoveryResult {
+  candidates: DiscoveredSource[];
+  scannedRoots: string[];
+  privacyNote: string;
+}
+
+const SKIP_DIRS = new Set([
+  ".git",
+  ".kolv",
+  ".wiki",
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".npm",
+  ".cache",
+  "node_modules",
+  "dist",
+  "build",
+  ".next",
+  "target",
+  "vendor",
+  "__pycache__",
+  ".venv",
+  "venv",
+  "worktrees",
+]);
+
+const CODE_OR_DOC_EXTS = new Set([
+  ".md",
+  ".mdx",
+  ".txt",
+  ".pdf",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".py",
+  ".go",
+  ".rs",
+  ".java",
+  ".kt",
+  ".swift",
+  ".c",
+  ".cpp",
+  ".h",
+]);
+
+/**
+ * Fast, bounded metadata-only file counter (NEVER reads any file content).
+ * Caps traversal at `maxCount` files and depth 4 so discovery finishes in milliseconds.
+ */
+function countRelevantFilesFast(dir: string, maxCount = 500, maxDepth = 4): number {
+  let count = 0;
+  const walk = (cur: string, depth: number) => {
+    if (depth > maxDepth || count >= maxCount) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (count >= maxCount) return;
+      if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name) || entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        walk(path.join(cur, entry.name), depth + 1);
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (CODE_OR_DOC_EXTS.has(ext)) count++;
+      }
+    }
+  };
+  walk(dir, 0);
+  return count;
+}
+
+function safeRealpath(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+function readObsidianRegisteredVaults(homeDir: string): Array<{ path: string; ts: number }> {
+  const candidates =
+    process.platform === "darwin"
+      ? [path.join(homeDir, "Library", "Application Support", "obsidian", "obsidian.json")]
+      : process.platform === "win32"
+        ? [path.join(process.env.APPDATA || path.join(homeDir, "AppData", "Roaming"), "obsidian", "obsidian.json")]
+        : [path.join(homeDir, ".config", "obsidian", "obsidian.json")];
+
+  for (const cfgPath of candidates) {
+    if (!fs.existsSync(cfgPath)) continue;
+    try {
+      const raw = fs.readFileSync(cfgPath, "utf8");
+      const parsed = JSON.parse(raw) as {
+        vaults?: Record<string, { path?: string; ts?: number }>;
+      };
+      if (!parsed?.vaults || typeof parsed.vaults !== "object") continue;
+      const out: Array<{ path: string; ts: number }> = [];
+      for (const entry of Object.values(parsed.vaults)) {
+        if (typeof entry?.path === "string" && entry.path.trim()) {
+          out.push({ path: entry.path.trim(), ts: Number(entry.ts) || 0 });
+        }
+      }
+      return out;
+    } catch {
+      // ignore malformed or unreadable Obsidian config
+    }
+  }
+  return [];
+}
+
+function isGitRepoDir(dir: string): boolean {
+  try {
+    return fs.existsSync(path.join(dir, ".git"));
+  } catch {
+    return false;
+  }
+}
+
+function dirMtimeMs(dir: string): number {
+  try {
+    const gitHead = path.join(dir, ".git", "HEAD");
+    if (fs.existsSync(gitHead)) return fs.statSync(gitHead).mtimeMs;
+    return fs.statSync(dir).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Safely discovers high-signal local knowledge sources (registered Obsidian vaults +
+ * active/common developer Git repositories) without reading ANY document contents or
+ * probing TCC-protected OS folders (Desktop/Documents/Downloads).
+ */
+export function discoverLocalSources(options?: {
+  cwd?: string;
+  homeDir?: string;
+  extraRoots?: string[];
+  maxGitRepos?: number;
+}): LocalDiscoveryResult {
+  const homeDir = path.resolve(options?.homeDir ?? os.homedir());
+  const maxGitRepos = Math.max(1, Math.min(20, options?.maxGitRepos ?? 8));
+  const seen = new Set<string>();
+  const candidates: DiscoveredSource[] = [];
+  const scannedRoots: string[] = [];
+
+  const addCandidate = (item: Omit<DiscoveredSource, "id">) => {
+    const canon = safeRealpath(item.path);
+    if (seen.has(canon)) return;
+    seen.add(canon);
+    const id = `src-${createHash("sha256").update(canon).digest("hex").slice(0, 10)}`;
+    candidates.push({ ...item, id, path: path.resolve(item.path) });
+  };
+
+  // 1. Registered Obsidian vaults (highest signal for personal Markdown knowledge)
+  const obsidianVaults = readObsidianRegisteredVaults(homeDir).sort((a, b) => b.ts - a.ts);
+  for (const ov of obsidianVaults.slice(0, 6)) {
+    try {
+      if (!fs.existsSync(ov.path) || !fs.statSync(ov.path).isDirectory()) continue;
+      const approxFiles = countRelevantFilesFast(ov.path, 500, 4);
+      if (approxFiles === 0) continue;
+      addCandidate({
+        kind: "obsidian",
+        name: path.basename(ov.path),
+        path: ov.path,
+        approxFiles,
+        suggestedSchema: "personal",
+        sourceHint: "Obsidian Vault",
+        lastModifiedMs: ov.ts || dirMtimeMs(ov.path),
+      });
+    } catch {
+      // skip inaccessible vault
+    }
+  }
+
+  // 2. Current working directory (if it's a Git repo or wraps a single Git repo)
+  if (options?.cwd) {
+    try {
+      const cwdResolved = path.resolve(options.cwd);
+      const effective = resolveEffectiveRepoRoot(cwdResolved);
+      if (fs.existsSync(effective) && fs.statSync(effective).isDirectory() && isGitRepoDir(effective)) {
+        const approxFiles = countRelevantFilesFast(effective, 500, 4);
+        if (approxFiles > 0) {
+          addCandidate({
+            kind: "git-repo",
+            name: path.basename(effective),
+            path: effective,
+            approxFiles,
+            suggestedSchema: "codebase",
+            sourceHint: "Current Workspace",
+            lastModifiedMs: dirMtimeMs(effective),
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3. Common non-TCC developer roots (1-level shallow scan for Git repos only)
+  const devRootNames = ["Projects", "projects", "Code", "code", "workspace", "Workspace", "dev", "src", "github", "repos"];
+  const rootsToScan = Array.from(
+    new Set([
+      ...devRootNames.map((n) => path.join(homeDir, n)),
+      ...(options?.extraRoots ?? []).map((r) => path.resolve(r)),
+    ])
+  );
+
+  const foundRepos: Array<{ dir: string; mtime: number; rootLabel: string }> = [];
+  for (const root of rootsToScan) {
+    try {
+      if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) continue;
+      scannedRoots.push(root);
+      const entries = fs.readdirSync(root, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) {
+          continue;
+        }
+        const child = path.join(root, entry.name);
+        if (isGitRepoDir(child)) {
+          foundRepos.push({
+            dir: child,
+            mtime: dirMtimeMs(child),
+            rootLabel: `~/${path.relative(homeDir, root)}`,
+          });
+        }
+      }
+    } catch {
+      // skip unreadable root
+    }
+  }
+
+  foundRepos.sort((a, b) => b.mtime - a.mtime);
+  let addedRepos = 0;
+  for (const repo of foundRepos) {
+    if (addedRepos >= maxGitRepos) break;
+    const canon = safeRealpath(repo.dir);
+    if (seen.has(canon)) continue;
+    const approxFiles = countRelevantFilesFast(repo.dir, 500, 4);
+    if (approxFiles === 0) continue;
+    addCandidate({
+      kind: "git-repo",
+      name: path.basename(repo.dir),
+      path: repo.dir,
+      approxFiles,
+      suggestedSchema: "codebase",
+      sourceHint: repo.rootLabel,
+      lastModifiedMs: repo.mtime,
+    });
+    addedRepos++;
+  }
+
+  return {
+    candidates,
+    scannedRoots,
+    privacyNote:
+      "Metadata-only local discovery. No file contents are read until you explicitly select a folder and click Compile.",
+  };
+}

@@ -618,4 +618,24 @@ test("Boutique engine features: comment-safe lexer, re-exports, wrapper unwrap, 
     if (prevKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = prevKey;
   }
+
+  // 4. Safe metadata-only local source discovery (discovers Git repo & skips hidden/non-git dirs)
+  const { discoverLocalSources } = await import("./discovery.js");
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-discover-home-"));
+  try {
+    const projectsDir = path.join(fakeHome, "Projects");
+    const repoA = path.join(projectsDir, "alpha-service");
+    const secretHidden = path.join(projectsDir, ".secret-repo");
+    fs.mkdirSync(path.join(repoA, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(secretHidden, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(repoA, "index.ts"), "export const ok = true;\n", "utf8");
+    fs.writeFileSync(path.join(secretHidden, "secret.ts"), "export const s = 1;\n", "utf8");
+
+    const disc = discoverLocalSources({ homeDir: fakeHome });
+    assert.ok(disc.candidates.some((c) => c.name === "alpha-service" && c.kind === "git-repo"));
+    assert.ok(!disc.candidates.some((c) => c.name === ".secret-repo"), "Hidden directories must be skipped");
+    assert.match(disc.privacyNote, /Metadata-only/i);
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
 });

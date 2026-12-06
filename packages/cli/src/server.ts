@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   KolvVault,
   detectLocalEnvironmentProviders,
+  discoverLocalSources,
   seedDemoVault,
   testLLMConnection,
   type CompileInput,
@@ -472,7 +473,9 @@ export function startKolvServer(options: ServerOptions = {}): Promise<{ url: str
           "X-Content-Type-Options": "nosniff",
         });
         res.end(JSON.stringify({ error: message }), () => {
-          req.destroy();
+          setTimeout(() => {
+            if (!req.destroyed) req.destroy();
+          }, 50).unref();
         });
       } else {
         sendJson(res, status, { error: message });
@@ -510,6 +513,13 @@ async function handleApi(
   if (req.method === "GET" && pathname === "/api/env-status") {
     const status = await detectLocalEnvironmentProviders();
     sendJson(res, 200, status);
+    return;
+  }
+
+  // Opt-in local source discovery (metadata-only: registered Obsidian vaults + common Git repos; never reads contents)
+  if (req.method === "GET" && pathname === "/api/discover") {
+    const result = discoverLocalSources({ cwd: process.cwd() });
+    sendJson(res, 200, result);
     return;
   }
 
@@ -891,6 +901,13 @@ function serveStatic(rootDir: string, method: string, pathname: string, res: htt
 }
 
 function readJsonObject(req: http.IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
+  const declaredLen = Number(req.headers["content-length"]);
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    req.pause();
+    return Promise.reject(
+      new HttpError(413, `Request body exceeds limit (${Math.round(maxBytes / (1024 * 1024))} MB)`)
+    );
+  }
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let totalBytes = 0;

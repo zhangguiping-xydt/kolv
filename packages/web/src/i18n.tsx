@@ -204,6 +204,26 @@ const EN = {
   toggleCitationsPanel: "Citations & Links",
   graphEmptyTitle: "This vault has no compiled wiki entries yet",
   graphEmptyDesc: "Switch to Compile & Ask or drop a PDF / Markdown file to build your knowledge graph.",
+  // Onboarding & Local Source Discovery
+  importLocalSourcesBtn: "Import Local Sources",
+  onboardingTitle: "Import Local Repositories & Notes (Opt-In)",
+  onboardingSubtitle: "Choose which folders to compile into your local Markdown knowledge brain. Nothing is scanned automatically.",
+  onboardingPrivacyBanner: "100% Local-First · Nothing selected by default · Only checked folders are read when you click Compile · Auto-skips .env, secrets & hidden files",
+  onboardingScanning: "Checking registered Obsidian vaults & local Git repositories...",
+  onboardingEmpty: "No Obsidian vaults or Git repositories found in common developer folders. Add any folder path below.",
+  onboardingBadgeObsidian: "Obsidian Vault",
+  onboardingBadgeRepo: "Git Repo",
+  onboardingBadgeFolder: "Custom Folder",
+  onboardingCustomPlaceholder: "/Users/you/projects/my-repo or /Users/you/notes",
+  onboardingAddFolderBtn: "Add",
+  onboardingModeLabel: "Target Vault Strategy",
+  onboardingModeSeparate: "Dedicated vault per source (Recommended — keeps code & notes separate)",
+  onboardingModeCurrent: "Compile into current active vault",
+  onboardingSkipBtn: "Skip, explore demos first",
+  onboardingCompileBtn: "Compile {n} Selected Source(s)",
+  onboardingCompilingBtn: "Compiling ({done}/{total})...",
+  onboardingSelectHint: "Check 1 or more folders above to begin, or skip to explore the built-in demo vaults.",
+  onboardingToastDone: "Compiled {n} local source(s) into Kolv",
 } as const;
 
 export type I18nKey = keyof typeof EN;
@@ -409,6 +429,26 @@ const ZH: Record<I18nKey, string> = {
   toggleCitationsPanel: "引用与双链",
   graphEmptyTitle: "当前知识库尚无已编译词条",
   graphEmptyDesc: "前往「编译与问答」或直接拖入 PDF / Markdown 文件，即可生成交互式知识图谱。",
+  // Onboarding & Local Source Discovery
+  importLocalSourcesBtn: "导入本地资料",
+  onboardingTitle: "导入本地代码库与笔记（自主勾选）",
+  onboardingSubtitle: "仅列出高信噪比候选目录供你挑选，绝不会静默扫描你的电脑。勾选后立即编译为专属图谱。",
+  onboardingPrivacyBanner: "100% 本地优先 · 默认全部不勾选 · 仅在点击「开始编译」后读取所选目录 · 自动跳过 .env、密钥与隐藏文件",
+  onboardingScanning: "正在轻量探测已注册的 Obsidian 知识库与常见 Git 代码库...",
+  onboardingEmpty: "未在常见开发目录或 Obsidian 配置中发现候选目录，你也可以在下方直接添加任意本地文件夹。",
+  onboardingBadgeObsidian: "Obsidian 知识库",
+  onboardingBadgeRepo: "Git 代码库",
+  onboardingBadgeFolder: "自定义目录",
+  onboardingCustomPlaceholder: "/Users/you/projects/my-repo 或 /Users/you/my-notes",
+  onboardingAddFolderBtn: "添加",
+  onboardingModeLabel: "入库方式",
+  onboardingModeSeparate: "为每个选中项创建独立知识库（推荐，避免代码与个人笔记混杂）",
+  onboardingModeCurrent: "合并编译进当前打开的知识库",
+  onboardingSkipBtn: "暂不导入，先逛演示库",
+  onboardingCompileBtn: "开始编译选中项 ({n})",
+  onboardingCompilingBtn: "正在编译 ({done}/{total})...",
+  onboardingSelectHint: "勾选上方 1 个或多个目录即可开始编译，或先跳过体验内置演示库。",
+  onboardingToastDone: "已成功编译 {n} 项本地资料进入 Kolv",
 };
 
 const DICTIONARIES: Record<Locale, Record<I18nKey, string>> = { en: EN, zh: ZH };

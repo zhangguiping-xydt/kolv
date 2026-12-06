@@ -1,0 +1,403 @@
+import { useEffect, useState } from "react";
+import {
+  BookOpen,
+  Check,
+  FolderGit2,
+  FolderPlus,
+  Loader2,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from "lucide-react";
+import {
+  api,
+  toRuntimePayload,
+  type DiscoveredSource,
+  type RuntimeConfig,
+} from "../api";
+import { useI18n } from "../i18n";
+
+interface CustomSourceItem {
+  id: string;
+  kind: "obsidian" | "git-repo" | "custom";
+  name: string;
+  path: string;
+  approxFiles?: number;
+  suggestedSchema: "personal" | "codebase";
+  sourceHint: string;
+}
+
+export function OnboardingModal({
+  activeVaultId,
+  runtime,
+  onFinished,
+  onClose,
+}: {
+  activeVaultId: string;
+  runtime: RuntimeConfig;
+  onFinished: (result: { targetVaultId: string; count: number }) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<CustomSourceItem[]>([]);
+  // Opt-in privacy: ALWAYS empty by default — user explicitly checks what to compile
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [customPath, setCustomPath] = useState("");
+  const [customSchema, setCustomSchema] = useState<"personal" | "codebase">("codebase");
+  const [mode, setMode] = useState<"separate" | "current">("separate");
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number; currentName: string }>({
+    done: 0,
+    total: 0,
+    currentName: "",
+  });
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !running) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, running]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    api
+      .discoverSources(controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setItems(res.candidates.map((c: DiscoveredSource) => ({ ...c })));
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  const toggleItem = (id: string) => {
+    if (running) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleAddCustom = () => {
+    const trimmed = customPath.trim();
+    if (!trimmed) return;
+    const normalized = trimmed.replace(/[\\/]+$/, "") || trimmed;
+    const existing = items.find((it) => it.path === normalized);
+    if (existing) {
+      setSelectedIds((prev) => new Set(prev).add(existing.id));
+      setCustomPath("");
+      return;
+    }
+    const base = normalized.split(/[\\/]/).filter(Boolean).pop() || normalized;
+    const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const nextItem: CustomSourceItem = {
+      id,
+      kind: "custom",
+      name: base,
+      path: normalized,
+      suggestedSchema: customSchema,
+      sourceHint: customSchema === "codebase" ? "Codebase" : "Docs / Notes",
+    };
+    setItems((prev) => [nextItem, ...prev]);
+    setSelectedIds((prev) => new Set(prev).add(id));
+    setCustomPath("");
+    setError(null);
+  };
+
+  const selectedItems = items.filter((it) => selectedIds.has(it.id));
+
+  const handleCompileSelected = async () => {
+    if (selectedItems.length === 0 || running) return;
+    setRunning(true);
+    setError(null);
+    setProgress({ done: 0, total: selectedItems.length, currentName: selectedItems[0].name });
+
+    let lastVaultId = activeVaultId;
+    let compiledCount = 0;
+
+    try {
+      for (let i = 0; i < selectedItems.length; i++) {
+        const item = selectedItems[i];
+        setProgress({ done: i, total: selectedItems.length, currentName: item.name });
+
+        let targetVaultId = activeVaultId;
+        if (mode === "separate") {
+          const suffix = item.suggestedSchema === "codebase" ? ".wiki" : ".kolv-wiki";
+          const sep = item.path.includes("\\") && !item.path.includes("/") ? "\\" : "/";
+          const vaultDir = `${item.path.replace(/[\\/]+$/, "")}${sep}${suffix}`;
+          const opened = await api.openVault(
+            vaultDir,
+            item.suggestedSchema,
+            item.suggestedSchema === "codebase" ? `${item.name} Wiki` : `${item.name} Brain`
+          );
+          targetVaultId = opened.id;
+        }
+
+        const inputKind = item.suggestedSchema === "codebase" ? "codebase" : "path";
+        await api.compile(
+          targetVaultId,
+          [{ kind: inputKind, title: item.name, value: item.path }],
+          toRuntimePayload(runtime)
+        );
+        lastVaultId = targetVaultId;
+        compiledCount++;
+        setProgress({ done: i + 1, total: selectedItems.length, currentName: item.name });
+      }
+
+      await onFinished({ targetVaultId: lastVaultId, count: compiledCount });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !running) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-zinc-950 shadow-2xl"
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between border-b border-white/8 px-6 py-4">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Sparkles className="h-4 w-4 text-indigo-400" />
+              {t("onboardingTitle")}
+            </div>
+            <p className="mt-1 text-xs text-zinc-400">{t("onboardingSubtitle")}</p>
+          </div>
+          <button
+            onClick={onClose}
+            disabled={running}
+            className="rounded-lg p-1 text-zinc-400 hover:bg-white/5 hover:text-white disabled:opacity-40"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-4 text-xs">
+          {/* Privacy Shield Banner */}
+          <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2.5 text-[11px] leading-relaxed text-emerald-300">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <span>{t("onboardingPrivacyBanner")}</span>
+          </div>
+
+          {/* Custom Folder Quick-Add */}
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={customPath}
+              onChange={(e) => setCustomPath(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddCustom();
+                }
+              }}
+              disabled={running}
+              placeholder={t("onboardingCustomPlaceholder")}
+              className="min-w-[220px] flex-1 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
+            />
+            <select
+              value={customSchema}
+              onChange={(e) => setCustomSchema(e.target.value as "personal" | "codebase")}
+              disabled={running}
+              className="rounded-xl border border-white/10 bg-zinc-900 px-2.5 py-2 text-zinc-200 focus:outline-none"
+            >
+              <option value="codebase">{t("schemaCodebase")}</option>
+              <option value="personal">{t("schemaPersonal")}</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleAddCustom}
+              disabled={running || !customPath.trim()}
+              className="flex items-center gap-1 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 font-medium text-indigo-300 transition hover:bg-indigo-500/25 disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t("onboardingAddFolderBtn")}
+            </button>
+          </div>
+
+          {/* Candidate List */}
+          {loading ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-zinc-400">
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+              <span>{t("onboardingScanning")}</span>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.015] p-6 text-center text-zinc-500">
+              {t("onboardingEmpty")}
+            </div>
+          ) : (
+            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+              {items.map((item) => {
+                const checked = selectedIds.has(item.id);
+                const isObsidian = item.kind === "obsidian";
+                const isCustom = item.kind === "custom";
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={running}
+                    onClick={() => toggleItem(item.id)}
+                    className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition ${
+                      checked
+                        ? "border-indigo-500/60 bg-indigo-500/12"
+                        : "border-white/8 bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.04]"
+                    }`}
+                  >
+                    <div
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                        checked
+                          ? "border-indigo-400 bg-indigo-500 text-white"
+                          : "border-zinc-600 bg-zinc-900"
+                      }`}
+                    >
+                      {checked && <Check className="h-3 w-3" />}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="flex items-center gap-1.5 font-semibold text-zinc-100">
+                          {isObsidian ? (
+                            <BookOpen className="h-3.5 w-3.5 text-violet-400" />
+                          ) : isCustom ? (
+                            <FolderPlus className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <FolderGit2 className="h-3.5 w-3.5 text-sky-400" />
+                          )}
+                          {item.name}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                            isObsidian
+                              ? "bg-violet-500/15 text-violet-300"
+                              : isCustom
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-sky-500/15 text-sky-300"
+                          }`}
+                        >
+                          {isObsidian
+                            ? t("onboardingBadgeObsidian")
+                            : isCustom
+                              ? t("onboardingBadgeFolder")
+                              : t("onboardingBadgeRepo")}
+                        </span>
+                        {item.approxFiles !== undefined && (
+                          <span className="font-mono text-[10px] text-zinc-500">
+                            {item.approxFiles >= 500 ? "500+" : item.approxFiles} files
+                          </span>
+                        )}
+                        <span className="ml-auto font-mono text-[10px] text-zinc-500">
+                          {item.sourceHint}
+                        </span>
+                      </div>
+                      <div className="mt-1 truncate font-mono text-[11px] text-zinc-500">
+                        {item.path}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Target Vault Strategy */}
+          <div className="rounded-xl border border-white/8 bg-white/[0.02] p-3">
+            <div className="mb-2 text-[11px] font-medium text-zinc-300">{t("onboardingModeLabel")}</div>
+            <div className="space-y-1.5">
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-zinc-200">
+                <input
+                  type="radio"
+                  name="kolv-onboard-mode"
+                  checked={mode === "separate"}
+                  onChange={() => setMode("separate")}
+                  disabled={running}
+                  className="accent-indigo-500"
+                />
+                <span>{t("onboardingModeSeparate")}</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-zinc-400">
+                <input
+                  type="radio"
+                  name="kolv-onboard-mode"
+                  checked={mode === "current"}
+                  onChange={() => setMode("current")}
+                  disabled={running}
+                  className="accent-indigo-500"
+                />
+                <span>{t("onboardingModeCurrent")}</span>
+              </label>
+            </div>
+          </div>
+
+          {running && (
+            <div className="flex items-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-[11px] text-indigo-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+              <span>
+                {t("onboardingCompilingBtn", { done: progress.done, total: progress.total })} · {progress.currentName}
+              </span>
+            </div>
+          )}
+
+          {error && (
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+              {error}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/8 bg-zinc-950/90 px-6 py-3.5">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={running}
+            className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-xs text-zinc-400 transition hover:bg-white/[0.07] hover:text-zinc-200 disabled:opacity-40"
+          >
+            {t("onboardingSkipBtn")}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCompileSelected()}
+            disabled={running || selectedItems.length === 0}
+            className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-40"
+          >
+            {running ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            {running
+              ? t("onboardingCompilingBtn", { done: progress.done, total: progress.total })
+              : t("onboardingCompileBtn", { n: selectedItems.length })}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

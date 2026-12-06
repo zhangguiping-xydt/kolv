@@ -232,15 +232,34 @@ export interface EnvironmentProviderStatus {
   ollamaModels: string[];
 }
 
+export interface DiscoveredSource {
+  id: string;
+  kind: "obsidian" | "git-repo";
+  name: string;
+  path: string;
+  approxFiles: number;
+  suggestedSchema: "personal" | "codebase";
+  sourceHint: string;
+  lastModifiedMs: number;
+}
+
+export interface LocalDiscoveryResult {
+  candidates: DiscoveredSource[];
+  scannedRoots: string[];
+  privacyNote: string;
+}
+
 export const api = {
   getEnvStatus: (signal?: AbortSignal) =>
     req<EnvironmentProviderStatus>("/api/env-status", { signal }),
+  discoverSources: (signal?: AbortSignal) =>
+    req<LocalDiscoveryResult>("/api/discover", { signal }),
   listVaults: (signal?: AbortSignal) =>
     req<{ defaultVaultId: string; vaults: VaultListItem[] }>("/api/vaults", { signal }),
-  openVault: (dir: string, schema: "personal" | "codebase" = "personal") =>
+  openVault: (dir: string, schema: "personal" | "codebase" = "personal", vaultName?: string) =>
     req<{ id: string; label: string; dir: string }>("/api/vaults/open", {
       method: "POST",
-      body: JSON.stringify({ dir, schema }),
+      body: JSON.stringify({ dir, schema, ...(vaultName ? { vaultName } : {}) }),
     }),
   getState: (vaultId: string, signal?: AbortSignal) =>
     req<VaultState>(`/api/state?vault=${encodeURIComponent(vaultId)}`, { signal }),
