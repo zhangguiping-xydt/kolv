@@ -9,8 +9,8 @@ import type {
   WikiPage,
 } from "./types.js";
 import type { DeepCodebaseAnalysis, AnalyzedModule } from "./codebase-analyzer.js";
-import type { EmbeddingRuntime } from "./embeddings.js";
-import { serializeMarkdown, slugify } from "./markdown.js";
+import { tokenizeMixed, type EmbeddingRuntime } from "./embeddings.js";
+import { parseFrontmatter, serializeMarkdown, slugify } from "./markdown.js";
 
 export interface CompiledCandidate {
   targetSlug: string;
@@ -34,57 +34,274 @@ export interface LLMRuntimeOptions {
   embedding?: EmbeddingRuntime;
 }
 
-function resolveApiKey(config: KolvConfig, runtime?: LLMRuntimeOptions): string | undefined {
-  if (runtime?.apiKey) return runtime.apiKey;
-  if (config.apiKeyEnv && process.env[config.apiKeyEnv]) return process.env[config.apiKeyEnv];
+const DEFAULT_PROVIDER_MODELS: Record<LLMProvider, string> = {
+  "local-heuristic": "local-heuristic",
+  openai: "gpt-4o-mini",
+  anthropic: "claude-3-5-sonnet-latest",
+  gemini: "gemini-2.5-flash",
+  ollama: "qwen2.5:7b",
+};
+
+const DEFAULT_PROVIDER_ORIGINS: Partial<Record<LLMProvider, string>> = {
+  openai: "https://api.openai.com",
+  anthropic: "https://api.anthropic.com",
+  gemini: "https://generativelanguage.googleapis.com",
+  ollama: "http://localhost:11434",
+};
+
+const MAX_LLM_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_ERROR_SNIPPET_BYTES = 8 * 1024;
+
+function safeTruncate(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let end = maxChars;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end--;
+  return text.slice(0, end);
+}
+
+function sanitizeErrorMessage(raw: string, apiKey?: string): string {
+  let msg = raw.replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]");
+  if (apiKey && apiKey.length >= 4) {
+    msg = msg.split(apiKey).join("[REDACTED]");
+  }
+  return msg;
+}
+
+function parseOptionalHttpUrl(raw?: string): URL | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid LLM baseUrl: ${trimmed}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported LLM baseUrl protocol: ${parsed.protocol}`);
+  }
+  return parsed;
+}
+
+export interface ResolvedProviderSettings {
+  provider: LLMProvider;
+  model: string;
+  apiKey?: string;
+  baseUrl?: URL;
+}
+
+export function resolveProviderSettings(
+  config: KolvConfig,
+  runtime?: LLMRuntimeOptions
+): ResolvedProviderSettings {
   const provider = runtime?.provider ?? config.provider;
-  if (provider === "openai") return process.env.OPENAI_API_KEY;
-  if (provider === "anthropic") return process.env.ANTHROPIC_API_KEY;
-  if (provider === "gemini") return process.env.GEMINI_API_KEY;
-  return undefined;
+  const sameAsConfigProvider = provider === config.provider;
+
+  const explicitModel = runtime?.model?.trim() || (sameAsConfigProvider ? config.model?.trim() : "");
+  const rawModel = explicitModel || DEFAULT_PROVIDER_MODELS[provider];
+  const model = provider === "gemini" ? rawModel.replace(/^models\//i, "") : rawModel;
+
+  const configUrl = sameAsConfigProvider ? parseOptionalHttpUrl(config.baseUrl) : undefined;
+  const runtimeUrl = parseOptionalHttpUrl(runtime?.baseUrl);
+  const baseUrl = runtimeUrl ?? configUrl;
+
+  // Guard against server env API key exfiltration when an untrusted runtime.baseUrl
+  // redirects traffic to an origin other than config.baseUrl or the provider's official host.
+  const defaultOrigin = DEFAULT_PROVIDER_ORIGINS[provider];
+  const runtimeOverridesToUnknownOrigin =
+    Boolean(runtimeUrl) &&
+    runtimeUrl!.origin !== configUrl?.origin &&
+    runtimeUrl!.origin !== defaultOrigin;
+
+  let apiKey = runtime?.apiKey?.trim() || undefined;
+  if (!apiKey && !runtimeOverridesToUnknownOrigin) {
+    if (sameAsConfigProvider && config.apiKeyEnv && process.env[config.apiKeyEnv]) {
+      apiKey = process.env[config.apiKeyEnv];
+    } else if (provider === "openai") {
+      apiKey = process.env.OPENAI_API_KEY;
+    } else if (provider === "anthropic") {
+      apiKey = process.env.ANTHROPIC_API_KEY;
+    } else if (provider === "gemini") {
+      apiKey = process.env.GEMINI_API_KEY;
+    }
+  }
+
+  return { provider, model, apiKey, baseUrl };
+}
+
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        const remaining = maxBytes - total;
+        if (remaining <= 0) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        chunks.push(slice);
+        total += slice.byteLength;
+        if (total >= maxBytes) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    combined.set(c, offset);
+    offset += c.byteLength;
+  }
+  return Buffer.from(combined.buffer, combined.byteOffset, combined.byteLength).toString("utf8");
+}
+
+async function parseJsonResponse<T>(res: Response, providerLabel: string): Promise<T> {
+  const raw = await readBoundedText(res, MAX_LLM_RESPONSE_BYTES);
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    const ct = res.headers.get("content-type") || "unknown";
+    throw new Error(`Expected JSON from ${providerLabel} (content-type: ${ct}), got: ${raw.slice(0, 140)}`);
+  }
+}
+
+function joinNonEmptyTexts(parts: Array<string | undefined | null> | undefined): string | null {
+  if (!parts || parts.length === 0) return null;
+  const joined = parts
+    .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+    .join("\n")
+    .trim();
+  return joined.length > 0 ? joined : null;
+}
+
+function buildOpenAiEndpoints(baseUrl?: URL): {
+  isExplicitResponses: boolean;
+  chatUrl: string;
+  responsesUrl: string;
+} {
+  const base = baseUrl ? new URL(baseUrl.toString()) : new URL("https://api.openai.com/v1");
+  const cleanPath = base.pathname.replace(/\/+$/, "");
+
+  const isExplicitResponses = /\/responses$/i.test(cleanPath);
+  const isExplicitChat = /\/chat\/completions$/i.test(cleanPath);
+
+  if (isExplicitResponses) {
+    const chatUrl = new URL(base.toString());
+    chatUrl.pathname = cleanPath.replace(/\/responses$/i, "/chat/completions");
+    return { isExplicitResponses: true, chatUrl: chatUrl.toString(), responsesUrl: base.toString() };
+  }
+
+  if (isExplicitChat) {
+    const respUrl = new URL(base.toString());
+    respUrl.pathname = cleanPath.replace(/\/chat\/completions$/i, "/responses");
+    return { isExplicitResponses: false, chatUrl: base.toString(), responsesUrl: respUrl.toString() };
+  }
+
+  const versionedPath = /\/v\d+$/i.test(cleanPath) ? cleanPath : `${cleanPath}/v1`;
+  const chatUrl = new URL(base.toString());
+  chatUrl.pathname = `${versionedPath}/chat/completions`;
+  const respUrl = new URL(base.toString());
+  respUrl.pathname = `${versionedPath}/responses`;
+  return { isExplicitResponses: false, chatUrl: chatUrl.toString(), responsesUrl: respUrl.toString() };
+}
+
+function buildAnthropicEndpoint(baseUrl?: URL): string {
+  const base = baseUrl ? new URL(baseUrl.toString()) : new URL("https://api.anthropic.com");
+  const cleanPath = base.pathname.replace(/\/+$/, "");
+  if (/\/messages$/i.test(cleanPath)) {
+    base.pathname = cleanPath;
+  } else if (/\/v\d+$/i.test(cleanPath)) {
+    base.pathname = `${cleanPath}/messages`;
+  } else {
+    base.pathname = `${cleanPath}/v1/messages`;
+  }
+  return base.toString();
+}
+
+function buildGeminiEndpoint(model: string, baseUrl?: URL): string {
+  const base = baseUrl ? new URL(baseUrl.toString()) : new URL("https://generativelanguage.googleapis.com");
+  const cleanPath = base.pathname.replace(/\/+$/, "");
+  const cleanModel = encodeURIComponent(model.replace(/^models\//i, ""));
+  if (cleanPath.includes(":generateContent")) {
+    base.pathname = cleanPath;
+  } else if (/\/v\d+(?:beta)?$/i.test(cleanPath)) {
+    base.pathname = `${cleanPath}/models/${cleanModel}:generateContent`;
+  } else {
+    base.pathname = `${cleanPath}/v1beta/models/${cleanModel}:generateContent`;
+  }
+  return base.toString();
+}
+
+function isReasoningStyleModel(targetModel: string): boolean {
+  const bare = (targetModel.split("/").pop() || targetModel).trim();
+  return /^(o[134](?:[-.]|$)|gpt-[56](?:[-.]|$)|codex)/i.test(bare) || /\b(?:codex|reasoner|reasoning)\b/i.test(bare);
 }
 
 export async function testLLMConnection(
   config: KolvConfig,
   runtime?: LLMRuntimeOptions
 ): Promise<{ ok: boolean; provider: LLMProvider; model: string; latencyMs: number; message: string }> {
-  const provider = runtime?.provider ?? config.provider;
-  const model = runtime?.model ?? config.model;
   const t0 = Date.now();
-  if (provider === "local-heuristic") {
-    return { ok: true, provider, model: "local-heuristic", latencyMs: 1, message: "Offline zero-key compiler ready." };
-  }
+  let resolved: ResolvedProviderSettings;
   try {
-    const reply = await callLLM(
-      config,
-      "Reply with exactly: OK",
-      "Ping",
-      runtime
-    );
+    resolved = resolveProviderSettings(config, runtime);
+  } catch (err) {
+    return {
+      ok: false,
+      provider: runtime?.provider ?? config.provider,
+      model: runtime?.model ?? config.model,
+      latencyMs: Date.now() - t0,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  if (resolved.provider === "local-heuristic") {
+    return {
+      ok: true,
+      provider: resolved.provider,
+      model: "local-heuristic",
+      latencyMs: 1,
+      message: "Offline zero-key compiler ready.",
+    };
+  }
+
+  try {
+    const reply = await callLLM(config, "Reply with exactly: OK", "Ping", runtime);
     if (!reply) {
       return {
         ok: false,
-        provider,
-        model,
+        provider: resolved.provider,
+        model: resolved.model,
         latencyMs: Date.now() - t0,
-        message: `Missing API key for provider "${provider}".`,
+        message: `Provider "${resolved.provider}" returned an empty response for model "${resolved.model}".`,
       };
     }
     return {
       ok: true,
-      provider,
-      model,
+      provider: resolved.provider,
+      model: resolved.model,
       latencyMs: Date.now() - t0,
       message: `Connected (${Date.now() - t0}ms): ${reply.trim().slice(0, 60)}`,
     };
   } catch (err) {
     const cause = err instanceof Error && err.cause ? ` (${String(err.cause)})` : "";
+    const rawMsg = `${err instanceof Error ? err.message : String(err)}${cause}`;
     return {
       ok: false,
-      provider,
-      model,
+      provider: resolved.provider,
+      model: resolved.model,
       latencyMs: Date.now() - t0,
-      message: `${err instanceof Error ? err.message : String(err)}${cause}`,
+      message: sanitizeErrorMessage(rawMsg, resolved.apiKey),
     };
   }
 }
@@ -95,20 +312,18 @@ async function callLLM(
   userPrompt: string,
   runtime?: LLMRuntimeOptions
 ): Promise<string | null> {
-  const provider = runtime?.provider ?? config.provider;
+  const resolved = resolveProviderSettings(config, runtime);
+  const { provider, model: targetModel, apiKey, baseUrl } = resolved;
   if (provider === "local-heuristic") return null;
 
-  const apiKey = resolveApiKey(config, runtime);
-  const model = runtime?.model ?? config.model;
-
   if (provider === "ollama") {
-    const baseUrl = (runtime?.baseUrl ?? config.baseUrl ?? "http://localhost:11434").replace(/\/$/, "");
-    const res = await fetch(`${baseUrl}/api/chat`, {
+    const endpointBase = (baseUrl?.toString() ?? "http://localhost:11434").replace(/\/$/, "");
+    const res = await fetch(`${endpointBase}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
-        model: model || "qwen2.5:7b",
+        model: targetModel,
         stream: false,
         messages: [
           { role: "system", content: systemPrompt },
@@ -116,9 +331,12 @@ async function callLLM(
         ],
       }),
     });
-    if (!res.ok) throw new Error(`Ollama HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
-    const data = (await res.json()) as { message?: { content?: string } };
-    return data.message?.content ?? null;
+    if (!res.ok) {
+      const errText = await readBoundedText(res, MAX_ERROR_SNIPPET_BYTES);
+      throw new Error(`Ollama HTTP ${res.status}: ${errText.slice(0, 220)}`);
+    }
+    const data = await parseJsonResponse<{ message?: { content?: string } }>(res, "Ollama");
+    return joinNonEmptyTexts([data.message?.content]);
   }
 
   if (!apiKey) {
@@ -126,80 +344,11 @@ async function callLLM(
   }
 
   if (provider === "openai") {
-    const rawBase = (runtime?.baseUrl ?? config.baseUrl ?? "https://api.openai.com/v1").trim().replace(/\/$/, "");
-    const baseUrl =
-      /\/v\d+$/i.test(rawBase) || rawBase.includes("/chat/completions") || rawBase.includes("/responses")
-        ? rawBase
-        : `${rawBase}/v1`;
+    const { isExplicitResponses, chatUrl, responsesUrl } = buildOpenAiEndpoints(baseUrl);
+    const isReasoningModel = isReasoningStyleModel(targetModel);
 
-    const targetModel = model || "gpt-4o-mini";
-    const isReasoningModel = /^(o[134]|gpt-[56]|codex)/i.test(targetModel) || /codex|sol|reason/i.test(targetModel);
-
-    // 1. Try standard /chat/completions unless user explicitly pointed to /responses
-    if (!baseUrl.endsWith("/responses")) {
-      const chatEndpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
-      const bodyPayload: Record<string, unknown> = {
-        model: targetModel,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-      };
-      if (!isReasoningModel) bodyPayload.temperature = 0.2;
-
-      const res = await fetch(chatEndpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        signal: AbortSignal.timeout(60_000),
-        body: JSON.stringify(bodyPayload),
-      });
-
-      if (res.ok) {
-        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        const text = data.choices?.[0]?.message?.content;
-        if (text) return text;
-      } else {
-        const errBody = (await res.text()).slice(0, 260);
-        // Auto-fallback to OpenAI Responses API (/v1/responses) for Codex / GPT-5 / GPT-6 proxies
-        if (![400, 404, 405, 422, 501].includes(res.status)) {
-          throw new Error(`OpenAI-compat HTTP ${res.status}: ${errBody}`);
-        }
-        const responsesEndpoint = baseUrl.replace(/\/chat\/completions$/, "") + "/responses";
-        const respRes = await fetch(responsesEndpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          signal: AbortSignal.timeout(60_000),
-          body: JSON.stringify({
-            model: targetModel,
-            instructions: systemPrompt,
-            input: userPrompt,
-          }),
-        });
-        if (!respRes.ok) {
-          throw new Error(
-            `OpenAI-compat HTTP ${res.status} (${errBody}) & /responses HTTP ${respRes.status}: ${(await respRes.text()).slice(0, 200)}`
-          );
-        }
-        const respData = (await respRes.json()) as {
-          output_text?: string;
-          output?: Array<{ content?: Array<{ text?: string }> }>;
-        };
-        const respText =
-          respData.output_text ||
-          respData.output
-            ?.flatMap((o) => o.content ?? [])
-            .map((c) => c.text ?? "")
-            .join("\n");
-        if (respText) return respText;
-      }
-    } else {
-      const respRes = await fetch(baseUrl, {
+    const callResponses = async (url: string): Promise<string | null> => {
+      const respRes = await fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -213,26 +362,68 @@ async function callLLM(
         }),
       });
       if (!respRes.ok) {
-        throw new Error(`Responses API HTTP ${respRes.status}: ${(await respRes.text()).slice(0, 260)}`);
+        const errBody = await readBoundedText(respRes, MAX_ERROR_SNIPPET_BYTES);
+        throw new Error(`Responses API HTTP ${respRes.status}: ${errBody.slice(0, 260)}`);
       }
-      const respData = (await respRes.json()) as {
+      const respData = await parseJsonResponse<{
         output_text?: string;
         output?: Array<{ content?: Array<{ text?: string }> }>;
-      };
+      }>(respRes, "OpenAI Responses API");
       return (
-        respData.output_text ||
-        respData.output
-          ?.flatMap((o) => o.content ?? [])
-          .map((c) => c.text ?? "")
-          .join("\n") ||
-        null
+        joinNonEmptyTexts([respData.output_text]) ??
+        joinNonEmptyTexts(respData.output?.flatMap((o) => (o.content ?? []).map((c) => c.text)))
       );
+    };
+
+    if (isExplicitResponses) {
+      return callResponses(responsesUrl);
+    }
+
+    const bodyPayload: Record<string, unknown> = {
+      model: targetModel,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+    };
+    if (!isReasoningModel) bodyPayload.temperature = 0.2;
+
+    const res = await fetch(chatUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: AbortSignal.timeout(60_000),
+      body: JSON.stringify(bodyPayload),
+    });
+
+    if (res.ok) {
+      const data = await parseJsonResponse<{
+        choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+      }>(res, "OpenAI");
+      const rawContent = data.choices?.[0]?.message?.content;
+      if (typeof rawContent === "string") return joinNonEmptyTexts([rawContent]);
+      if (Array.isArray(rawContent)) return joinNonEmptyTexts(rawContent.map((p) => p?.text));
+      return null;
+    }
+
+    const errBody = (await readBoundedText(res, MAX_ERROR_SNIPPET_BYTES)).slice(0, 260);
+    if (![400, 404, 405, 422, 501].includes(res.status)) {
+      throw new Error(`OpenAI-compat HTTP ${res.status}: ${errBody}`);
+    }
+
+    // Auto-fallback to OpenAI Responses API (/v1/responses) for Codex / GPT-5 / GPT-6 proxies
+    try {
+      return await callResponses(responsesUrl);
+    } catch (respErr) {
+      const msg = respErr instanceof Error ? respErr.message : String(respErr);
+      throw new Error(`OpenAI-compat HTTP ${res.status} (${errBody}) & ${msg}`);
     }
   }
 
   if (provider === "anthropic") {
-    const rawBase = (runtime?.baseUrl ?? config.baseUrl ?? "https://api.anthropic.com").trim().replace(/\/$/, "");
-    const endpoint = rawBase.endsWith("/v1/messages") ? rawBase : `${rawBase}/v1/messages`;
+    const endpoint = buildAnthropicEndpoint(baseUrl);
     const res = await fetch(endpoint, {
       method: "POST",
       headers: {
@@ -242,39 +433,120 @@ async function callLLM(
       },
       signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
-        model: model || "claude-3-5-sonnet-latest",
+        model: targetModel,
         max_tokens: 4096,
         system: systemPrompt,
         messages: [{ role: "user", content: userPrompt }],
       }),
     });
-    if (!res.ok) throw new Error(`Anthropic HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
-    const data = (await res.json()) as { content?: Array<{ text?: string }> };
-    return data.content?.map((c) => c.text ?? "").join("\n") ?? null;
+    if (!res.ok) {
+      const errBody = await readBoundedText(res, MAX_ERROR_SNIPPET_BYTES);
+      throw new Error(`Anthropic HTTP ${res.status}: ${errBody.slice(0, 220)}`);
+    }
+    const data = await parseJsonResponse<{ content?: Array<{ type?: string; text?: string }> }>(res, "Anthropic");
+    return joinNonEmptyTexts(data.content?.map((c) => (c.type === "text" || !c.type ? c.text : undefined)));
   }
 
   if (provider === "gemini") {
-    const m = model || "gemini-2.5-flash";
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(45_000),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        }),
-      }
-    );
-    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 220)}`);
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    return data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("\n") ?? null;
+    const endpoint = buildGeminiEndpoint(targetModel, baseUrl);
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      signal: AbortSignal.timeout(45_000),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await readBoundedText(res, MAX_ERROR_SNIPPET_BYTES);
+      throw new Error(`Gemini HTTP ${res.status}: ${errBody.slice(0, 220)}`);
+    }
+    const data = await parseJsonResponse<{
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+    }>(res, "Gemini");
+    return joinNonEmptyTexts(data.candidates?.[0]?.content?.parts?.map((p) => (p.thought ? undefined : p.text)));
   }
 
   return null;
+}
+
+function asNonEmptyString(val: unknown): string | undefined {
+  if (typeof val === "string") {
+    const t = val.trim();
+    return t.length > 0 ? t : undefined;
+  }
+  return undefined;
+}
+
+function normalizeStringArray(val: unknown): string[] {
+  if (Array.isArray(val)) {
+    return val
+      .map((item) => (typeof item === "string" ? item.trim() : typeof item === "number" ? String(item) : ""))
+      .filter(Boolean);
+  }
+  if (typeof val === "string") {
+    return val
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function sanitizeContradictions(val: unknown, slug: string): Contradiction[] {
+  if (!Array.isArray(val)) return [];
+  const out: Contradiction[] = [];
+  for (const item of val) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const existingClaim = asNonEmptyString(obj.existingClaim);
+    const newClaim = asNonEmptyString(obj.newClaim);
+    const explanation = asNonEmptyString(obj.explanation);
+    if (!existingClaim || !newClaim || !explanation) continue;
+    const severity = obj.severity === "high" ? "high" : "medium";
+    out.push({
+      id: `contra-${slug}-${out.length + 1}`,
+      severity,
+      existingClaim,
+      newClaim,
+      sourceRef: asNonEmptyString(obj.sourceRef) ?? "compiled-source",
+      explanation,
+    });
+  }
+  return out;
+}
+
+function sanitizeCitations(val: unknown): Citation[] {
+  if (!Array.isArray(val)) return [];
+  const out: Citation[] = [];
+  for (const item of val) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const source = asNonEmptyString(obj.source);
+    if (!source) continue;
+    out.push({
+      id: asNonEmptyString(obj.id) ?? String(out.length + 1),
+      source,
+      location: asNonEmptyString(obj.location) ?? "section",
+      excerpt: asNonEmptyString(obj.excerpt) ?? "",
+    });
+  }
+  return out;
+}
+
+function disambiguateSlug(base: string, used: Set<string>): string {
+  let slug = base;
+  if (used.has(slug)) {
+    let idx = 2;
+    while (used.has(`${base}-${idx}`)) idx++;
+    slug = `${base}-${idx}`;
+  }
+  used.add(slug);
+  return slug;
 }
 
 export async function compileSourceToCandidates(
@@ -284,6 +556,13 @@ export async function compileSourceToCandidates(
   runtime?: LLMRuntimeOptions,
   onEvent?: (ev: CompileEvent) => void
 ): Promise<CompiledCandidate[]> {
+  let lastProgress = 0;
+  const emitMonotonic = (ev: CompileEvent) => {
+    const clamped = Math.max(lastProgress, Math.min(99, ev.progress));
+    lastProgress = clamped;
+    onEvent?.({ ...ev, progress: clamped });
+  };
+
   // Multi-pass DeepWiki-grade compilation pipeline for Git repositories / codebases
   if (source.kind === "codebase" && source.metadata?.codebase) {
     return compileCodebaseDeep(
@@ -292,7 +571,7 @@ export async function compileSourceToCandidates(
       existingPages,
       config,
       runtime,
-      onEvent
+      emitMonotonic
     );
   }
 
@@ -319,70 +598,79 @@ export async function compileSourceToCandidates(
     existingTitles || "(empty vault)",
     "",
     "Raw Source Content:",
-    source.text.slice(0, 24_000),
+    safeTruncate(source.text, 24_000),
   ].join("\n");
 
+  let resolvedSettings: ResolvedProviderSettings | undefined;
   try {
+    resolvedSettings = resolveProviderSettings(config, runtime);
     const rawReply = await callLLM(config, systemPrompt, userPrompt, runtime);
     if (rawReply) {
       const jsonStr = extractJsonBlock(rawReply);
-      const parsed = JSON.parse(jsonStr) as {
-        pages?: Array<{
-          targetSlug: string;
-          title: string;
-          category?: string;
-          tags?: string[];
-          summary?: string;
-          reason?: string;
-          body: string;
-          contradictions?: Array<Omit<Contradiction, "id">>;
-          citations?: Citation[];
-        }>;
-      };
+      const parsed = JSON.parse(jsonStr) as unknown;
 
-      if (Array.isArray(parsed.pages) && parsed.pages.length > 0) {
-        onEvent?.({
-          stage: "synthesize",
-          message: `✓ LLM (${runtime?.provider ?? config.provider}:${runtime?.model ?? config.model}) synthesized ${parsed.pages.length} structured wiki page(s).`,
-          progress: 82,
-        });
-        const now = new Date().toISOString();
-        return parsed.pages.map((p) => {
-          const slug = slugify(p.targetSlug || p.title);
-          const existing = existingPages.find((ep) => ep.slug === slug);
-          const meta = {
-            slug,
-            title: p.title || slug,
-            category: p.category || (config.schema === "codebase" ? "Architecture" : "Concepts"),
-            tags: p.tags ?? [],
-            summary: p.summary || `Compiled from ${source.name}`,
-            updatedAt: now,
-            sources: Array.from(new Set([...(existing?.sources ?? []), source.origin])),
-          };
-          const newContent = serializeMarkdown(meta, p.body);
-          return {
-            targetSlug: slug,
-            title: meta.title,
-            category: meta.category,
-            tags: meta.tags,
-            summary: meta.summary,
-            reason: p.reason || `Compiled insights from ${source.name}`,
-            action: existing ? "update" : "create",
-            newContent,
-            contradictions: (p.contradictions ?? []).map((c, idx) => ({
-              id: `contra-${slug}-${idx + 1}`,
-              ...c,
-            })),
-            citations: p.citations ?? [],
-            sources: [source.origin],
-          };
-        });
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const rawPages = (parsed as { pages?: unknown }).pages;
+        if (Array.isArray(rawPages) && rawPages.length > 0) {
+          const now = new Date().toISOString();
+          const usedSlugs = new Set<string>();
+          const candidates: CompiledCandidate[] = [];
+
+          for (const entry of rawPages) {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+            const p = entry as Record<string, unknown>;
+            const rawBody = asNonEmptyString(p.body);
+            if (!rawBody) continue;
+
+            const cleanBody = parseFrontmatter(rawBody).body.trim();
+            if (!cleanBody) continue;
+
+            const rawTitle = asNonEmptyString(p.title);
+            const rawSlugInput = asNonEmptyString(p.targetSlug) ?? rawTitle ?? source.name;
+            const slug = disambiguateSlug(slugify(rawSlugInput), usedSlugs);
+            const existing = existingPages.find((ep) => ep.slug === slug);
+
+            const meta = {
+              slug,
+              title: rawTitle ?? existing?.title ?? slug,
+              category: asNonEmptyString(p.category) ?? (config.schema === "codebase" ? "Architecture" : "Concepts"),
+              tags: normalizeStringArray(p.tags).slice(0, 10),
+              summary: asNonEmptyString(p.summary) ?? `Compiled from ${source.name}`,
+              updatedAt: now,
+              sources: Array.from(new Set([...(existing?.sources ?? []), source.origin])),
+            };
+            const newContent = serializeMarkdown(meta, cleanBody);
+            candidates.push({
+              targetSlug: slug,
+              title: meta.title,
+              category: meta.category,
+              tags: meta.tags,
+              summary: meta.summary,
+              reason: asNonEmptyString(p.reason) ?? `Compiled insights from ${source.name}`,
+              action: existing ? "update" : "create",
+              newContent,
+              contradictions: sanitizeContradictions(p.contradictions, slug),
+              citations: sanitizeCitations(p.citations),
+              sources: [source.origin],
+            });
+          }
+
+          if (candidates.length > 0) {
+            emitMonotonic({
+              stage: "synthesize",
+              message: `✓ LLM (${resolvedSettings.provider}:${resolvedSettings.model}) synthesized ${candidates.length} structured wiki page(s).`,
+              progress: 82,
+            });
+            return candidates;
+          }
+        }
       }
     }
   } catch (err) {
-    onEvent?.({
+    const cleanErr = sanitizeErrorMessage(err instanceof Error ? err.message : String(err), resolvedSettings?.apiKey);
+    emitMonotonic({
       stage: "synthesize",
-      message: `⚠ LLM error (${err instanceof Error ? err.message : String(err)}) — falling back to local heuristic compiler.`,
+      message: `⚠ LLM error (${cleanErr}) — falling back to local heuristic compiler.`,
       progress: 75,
     });
   }
@@ -410,10 +698,13 @@ async function compileCodebaseDeep(
 
   const archSlug = slugify(`${analysis.repoName}-architecture`);
   const onboardingSlug = slugify(`${analysis.repoName}-reading-guide`);
+  const usedSlugs = new Set<string>([archSlug, onboardingSlug]);
   const topModules = analysis.modules.slice(0, 5);
-  const moduleSlugMap = new Map(
-    topModules.map((m) => [m.key, slugify(`${analysis.repoName}-${m.key.replace(/\//g, "-")}`)])
-  );
+  const moduleSlugMap = new Map<string, string>();
+  for (const m of topModules) {
+    const baseModSlug = slugify(`${analysis.repoName}-${m.key.replace(/\//g, "-")}`);
+    moduleSlugMap.set(m.key, disambiguateSlug(baseModSlug, usedSlugs));
+  }
 
   // PASS 1: Global Architecture Overview + Mermaid Dependency Graph
   emit({
@@ -424,25 +715,34 @@ async function compileCodebaseDeep(
 
   let llmArchCommentary = "";
   let llmFailedReason: string | null = null;
-  const activeProvider = runtime?.provider ?? config.provider;
-  if (activeProvider !== "local-heuristic") {
+  let resolvedSettings: ResolvedProviderSettings | undefined;
+  try {
+    resolvedSettings = resolveProviderSettings(config, runtime);
+  } catch (err) {
+    llmFailedReason = err instanceof Error ? err.message : String(err);
+  }
+
+  if (resolvedSettings && resolvedSettings.provider !== "local-heuristic" && !llmFailedReason) {
     try {
       const llmReply = await callLLM(
         config,
         "You are a Principal Software Architect writing a concise, deeply insightful architectural overview (2 short paragraphs) for a DeepWiki-style codebase encyclopedia. Use plain Markdown without an H1 title.",
-        `${analysis.renderedSnapshot}\n\nREADME:\n${analysis.readmeExcerpt.slice(0, 3000)}`,
+        `${analysis.renderedSnapshot}\n\nREADME:\n${safeTruncate(analysis.readmeExcerpt, 3000)}`,
         runtime
       );
       if (llmReply) {
         llmArchCommentary = llmReply.trim();
         emit({
           stage: "synthesize",
-          message: `✓ LLM (${activeProvider}:${runtime?.model ?? config.model}) authored global architecture commentary.`,
+          message: `✓ LLM (${resolvedSettings.provider}:${resolvedSettings.model}) authored global architecture commentary.`,
           progress: 42,
         });
       }
     } catch (err) {
-      llmFailedReason = err instanceof Error ? err.message : String(err);
+      llmFailedReason = sanitizeErrorMessage(
+        err instanceof Error ? err.message : String(err),
+        resolvedSettings.apiKey
+      );
       emit({
         stage: "synthesize",
         message: `⚠ LLM call failed (${llmFailedReason}) — continuing with static DeepWiki analysis.`,
@@ -473,11 +773,14 @@ async function compileCodebaseDeep(
       : []),
   ];
 
+  const metricsLine = `<!-- kolv-metrics: files=${analysis.totalFiles} modules=${analysis.modules.length} -->`;
+  const archStatsLine = `Repository snapshot: **${analysis.totalFiles} source files** (**${analysis.totalLines.toLocaleString()} LOC**) across **${analysis.modules.length} modules** and **${analysis.moduleEdges.length} static cross-module edges**. [^1]`;
+
   const archBody = [
     `# ${analysis.repoName} — Living Architecture`,
     "",
-    llmArchCommentary ||
-      `Living repository encyclopedia compiled from \`${analysis.rootPath}\` covering **${analysis.totalFiles} source files** (**${analysis.totalLines.toLocaleString()} LOC**) across **${analysis.modules.length} modules**. [^1]`,
+    metricsLine,
+    ...(llmArchCommentary ? [llmArchCommentary, "", archStatsLine] : [archStatsLine]),
     "",
     "## System Dependency Topology",
     "",
@@ -493,18 +796,20 @@ async function compileCodebaseDeep(
     "",
     "## Core Modules (Ranked by PageRank Centrality)",
     "",
-    ...topModules.map((m) => {
-      const mSlug = moduleSlugMap.get(m.key)!;
-      const deps = m.dependsOn.length ? ` · depends on ${m.dependsOn.map((d) => `\`${d}\``).join(", ")}` : "";
-      const exp = m.exports.length ? ` · exports \`${m.exports.slice(0, 4).join("`, `")}\`` : "";
-      return `- [[${mSlug}|${m.key}]] (${m.fileCount} files, ${m.totalLines} LOC, PR ${m.pageRank})${exp}${deps}`;
-    }),
+    ...(topModules.length > 0
+      ? topModules.map((m) => {
+          const mSlug = moduleSlugMap.get(m.key)!;
+          const deps = m.dependsOn.length ? ` · depends on ${m.dependsOn.map((d) => `\`${d}\``).join(", ")}` : "";
+          const exp = m.exports.length ? ` · exports \`${m.exports.slice(0, 4).join("`, `")}\`` : "";
+          return `- [[${mSlug}|${m.key}]] (${m.fileCount} files, ${m.totalLines} LOC, PR ${m.pageRank})${exp}${deps}`;
+        })
+      : ["- No recognized source modules detected in this directory."]),
     "",
-    `See also [[${onboardingSlug}|Recommended Reading Path & Engineering History]] for top-centrality entrypoints. [^2]`,
+    `See also [[${onboardingSlug}|Recommended Reading Path & Engineering History]] for top-centrality entrypoints.${analysis.readingPath.length > 0 ? " [^2]" : ""}`,
     "",
     "## Sources & Citations",
     "",
-    ...archCitations.map((c) => `- [^${c.id}] ${c.source} | ${c.location} | "${c.excerpt.replace(/"/g, "'")}"`),
+    ...archCitations.map((c) => `- [^${c.id}] ${sanitizePipe(c.source)} | ${sanitizePipe(c.location)} | "${sanitizePipe(c.excerpt).replace(/"/g, "'")}"`),
   ].join("\n");
 
   const archMeta = {
@@ -514,7 +819,7 @@ async function compileCodebaseDeep(
     tags: ["codebase", "architecture", "mermaid", slugify(analysis.repoName)],
     summary: `DeepWiki architecture map for ${analysis.repoName} (${analysis.totalFiles} files, ${analysis.modules.length} modules, PageRank-ranked).`,
     updatedAt: now,
-    sources: [analysis.rootPath],
+    sources: Array.from(new Set([...(existingArch?.sources ?? []), analysis.rootPath])),
   };
 
   candidates.push({
@@ -531,18 +836,21 @@ async function compileCodebaseDeep(
     sources: [analysis.rootPath],
   });
 
-  // PASS 2: Deep Module Encyclopedias (up to 5 modules ranked by PageRank)
-  const moduleRuntime = llmFailedReason ? { ...runtime, provider: "local-heuristic" as const } : runtime;
+  // PASS 2: Deep Module Encyclopedias (up to 5 modules ranked by PageRank) with error circuit breaker
+  let moduleRuntime: LLMRuntimeOptions | undefined = llmFailedReason
+    ? { ...runtime, provider: "local-heuristic" as const }
+    : runtime;
   for (let i = 0; i < topModules.length; i++) {
     const mod = topModules[i];
     const mSlug = moduleSlugMap.get(mod.key)!;
+    const stepProgress = 45 + Math.round(((i + 1) / Math.max(1, topModules.length)) * 38);
     emit({
       stage: "synthesize",
       message: `Pass 2/3: Deep-compiling module "${mod.key}" (${i + 1}/${topModules.length}, ${mod.fileCount} files, PR=${mod.pageRank})...`,
-      progress: 45 + Math.round(((i + 1) / Math.max(1, topModules.length)) * 38),
+      progress: stepProgress,
     });
 
-    const modCandidate = await compileSingleModuleDeep(
+    const { candidate: modCandidate, llmError } = await compileSingleModuleDeep(
       analysis,
       mod,
       mSlug,
@@ -553,6 +861,14 @@ async function compileCodebaseDeep(
       moduleRuntime,
       now
     );
+    if (llmError) {
+      emit({
+        stage: "synthesize",
+        message: `⚠ Pass 2 LLM failed on "${mod.key}" (${llmError}) — switching remaining modules to static analysis.`,
+        progress: stepProgress,
+      });
+      moduleRuntime = { ...runtime, provider: "local-heuristic" as const };
+    }
     candidates.push(modCandidate);
   }
 
@@ -588,11 +904,13 @@ async function compileCodebaseDeep(
     "",
     "## High-Centrality Files (Read in Order)",
     "",
-    ...analysis.readingPath.map((item, idx) => {
-      const mSlug = moduleSlugMap.get(item.moduleKey);
-      const modRef = mSlug ? ` in [[${mSlug}|${item.moduleKey}]]` : ` in \`${item.moduleKey}\``;
-      return `${idx + 1}. \`${item.relPath}\` (**PR ${item.pageRank}**)${modRef} — ${item.reason}`;
-    }),
+    ...(analysis.readingPath.length > 0
+      ? analysis.readingPath.map((item, idx) => {
+          const mSlug = moduleSlugMap.get(item.moduleKey);
+          const modRef = mSlug ? ` in [[${mSlug}|${item.moduleKey}]]` : ` in \`${item.moduleKey}\``;
+          return `${idx + 1}. \`${item.relPath}\` (**PR ${item.pageRank}**)${modRef} — ${item.reason}`;
+        })
+      : ["- No source entrypoints ranked yet."]),
     "",
     "## Tech Stack & Build Manifests",
     "",
@@ -607,7 +925,7 @@ async function compileCodebaseDeep(
     "",
     "## Sources & Citations",
     "",
-    `- [^1] ${analysis.repoName} | Static Import PageRank | "Computed across ${analysis.totalFiles} files and ${analysis.moduleEdges.length} inter-module dependency edges."`,
+    `- [^1] ${sanitizePipe(analysis.repoName)} | Static Import PageRank | "Computed across ${analysis.totalFiles} files and ${analysis.moduleEdges.length} inter-module dependency edges."`,
   ].join("\n");
 
   const onboardingMeta = {
@@ -617,7 +935,7 @@ async function compileCodebaseDeep(
     tags: ["reading-guide", "quickstart", "startup", "cli", "pagerank", "codebase", slugify(analysis.repoName)],
     summary: `PageRank-ordered reading guide and Git commit timeline for ${analysis.repoName}.`,
     updatedAt: now,
-    sources: [analysis.rootPath],
+    sources: Array.from(new Set([...(existingOnboarding?.sources ?? []), analysis.rootPath])),
   };
 
   candidates.push({
@@ -638,7 +956,7 @@ async function compileCodebaseDeep(
         excerpt: `Computed across ${analysis.totalFiles} files and ${analysis.moduleEdges.length} inter-module dependency edges.`,
       },
     ],
-    sources: [source.origin],
+    sources: [analysis.rootPath],
   });
 
   return candidates;
@@ -654,35 +972,43 @@ async function compileSingleModuleDeep(
   config: KolvConfig,
   runtime: LLMRuntimeOptions | undefined,
   now: string
-): Promise<CompiledCandidate> {
+): Promise<{ candidate: CompiledCandidate; llmError?: string }> {
   const existing = existingPages.find((p) => p.slug === slug);
 
   let llmNarrative = "";
+  let llmError: string | undefined;
+  let apiKeyForScrub: string | undefined;
   try {
-    const fileContext = mod.topFiles
-      .slice(0, 3)
-      .map((f) => `### ${f.relPath} (${f.lines} LOC, PR=${f.pageRank})\n\`\`\`\n${f.excerpt.slice(0, 1200)}\n\`\`\``)
-      .join("\n\n");
-    const reply = await callLLM(
-      config,
-      "You are a staff engineer documenting a codebase module for a living wiki. Write 2 concise, deeply concrete paragraphs explaining this module's exact responsibility, data flow, and key design invariants based strictly on the provided source excerpts. No H1 header.",
-      `Repository: ${analysis.repoName}\nModule: ${mod.key} (${mod.packageName ?? ""})\nExports: ${mod.exports.join(", ")}\nRoutes: ${mod.routes.join(", ")}\nDepends on: ${mod.dependsOn.join(", ")}\nUsed by: ${mod.dependedBy.join(", ")}\n\n${fileContext}`,
-      runtime
-    );
-    if (reply) llmNarrative = reply.trim();
-  } catch {
-    // fallback gracefully
+    const resolved = resolveProviderSettings(config, runtime);
+    apiKeyForScrub = resolved.apiKey;
+    if (resolved.provider !== "local-heuristic") {
+      const fileContext = mod.topFiles
+        .slice(0, 3)
+        .map((f) => `### ${f.relPath} (${f.lines} LOC, PR=${f.pageRank})\n\`\`\`\n${safeTruncate(f.excerpt, 1200)}\n\`\`\``)
+        .join("\n\n");
+      const reply = await callLLM(
+        config,
+        "You are a staff engineer documenting a codebase module for a living wiki. Write 2 concise, deeply concrete paragraphs explaining this module's exact responsibility, data flow, and key design invariants based strictly on the provided source excerpts. No H1 header.",
+        `Repository: ${analysis.repoName}\nModule: ${mod.key} (${mod.packageName ?? ""})\nExports: ${mod.exports.join(", ")}\nRoutes: ${mod.routes.join(", ")}\nDepends on: ${mod.dependsOn.join(", ")}\nUsed by: ${mod.dependedBy.join(", ")}\n\n${fileContext}`,
+        runtime
+      );
+      if (reply) llmNarrative = reply.trim();
+    }
+  } catch (err) {
+    llmError = sanitizeErrorMessage(err instanceof Error ? err.message : String(err), apiKeyForScrub);
   }
 
   // Detect real stale-doc drift if previously documented exported symbols disappeared
+  // Compares all listed symbols (including lowercase functions) against the module's FULL export set
   const contradictions: Contradiction[] = [];
-  if (existing && mod.exports.length > 0) {
+  if (existing) {
     const exportSectionMatch = existing.body.match(
       /##\s+Exported Public Interface\s*\n([\s\S]*?)(?=\n##\s+|$)/i
     );
     const scanText = exportSectionMatch ? exportSectionMatch[1] : "";
-    const oldBackticks = Array.from(scanText.matchAll(/`([A-Z][A-Za-z0-9_]{3,})`/g)).map((m) => m[1]);
+    const oldBackticks = Array.from(scanText.matchAll(/^-\s+`([A-Za-z_][A-Za-z0-9_]{2,})`/gm)).map((m) => m[1]);
     const currentSet = new Set([
+      ...(mod.allExports ?? mod.exports),
       ...mod.exports,
       ...mod.topFiles.flatMap((f) => f.exports),
     ]);
@@ -694,7 +1020,10 @@ async function compileSingleModuleDeep(
         id: `drift-${slug}-1`,
         severity: "medium",
         existingClaim: `Existing wiki references symbols ${removed.slice(0, 3).map((s) => `\`${s}\``).join(", ")} in module ${mod.key}.`,
-        newClaim: `Latest codebase scan exports ${mod.exports.slice(0, 5).map((s) => `\`${s}\``).join(", ")} (${removed.slice(0, 3).join(", ")} no longer detected).`,
+        newClaim:
+          mod.exports.length > 0
+            ? `Latest codebase scan exports ${mod.exports.slice(0, 5).map((s) => `\`${s}\``).join(", ")} (${removed.slice(0, 3).join(", ")} no longer detected).`
+            : `Latest codebase scan detected no public exports in module ${mod.key} (${removed.slice(0, 3).join(", ")} removed).`,
         sourceRef: `${mod.entrypoints[0] || mod.key}`,
         explanation: `Architectural drift detected in ${mod.key}: previously documented symbols appear renamed or removed in current source tree.`,
       });
@@ -723,7 +1052,7 @@ async function compileSingleModuleDeep(
     `# Module: ${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}`,
     "",
     llmNarrative ||
-      `Core subsystem of [[${archSlug}|${analysis.repoName} Architecture]] spanning **${mod.fileCount} files** (**${mod.totalLines.toLocaleString()} LOC**, PageRank centrality **${mod.pageRank}**). [^1]`,
+      `Core subsystem of [[${archSlug}|${analysis.repoName} Architecture]] spanning **${mod.fileCount} files** (**${mod.totalLines.toLocaleString()} LOC**, PageRank centrality **${mod.pageRank}**).${citations.length > 0 ? " [^1]" : ""}`,
     "",
     "## Module Dependency Map",
     "",
@@ -746,14 +1075,20 @@ async function compileSingleModuleDeep(
     "",
     "## Key Files (PageRank Ordered)",
     "",
-    ...mod.topFiles.map(
-      (f, idx) =>
-        `- \`${f.relPath}\` (${f.lines} LOC, PR ${f.pageRank})${f.exports.length ? ` — exports \`${f.exports.slice(0, 4).join("`, `")}\`` : ""}${idx === 0 ? " [^1]" : idx === 1 ? " [^2]" : ""}`
-    ),
-    "",
-    "## Sources & Citations",
-    "",
-    ...citations.map((c) => `- [^${c.id}] ${c.source} | ${c.location} | "${c.excerpt.replace(/"/g, "'")}"`),
+    ...(mod.topFiles.length > 0
+      ? mod.topFiles.map(
+          (f, idx) =>
+            `- \`${f.relPath}\` (${f.lines} LOC, PR ${f.pageRank})${f.exports.length ? ` — exports \`${f.exports.slice(0, 4).join("`, `")}\`` : ""}${idx === 0 ? " [^1]" : idx === 1 ? " [^2]" : ""}`
+        )
+      : ["- No source files indexed."]),
+    ...(citations.length > 0
+      ? [
+          "",
+          "## Sources & Citations",
+          "",
+          ...citations.map((c) => `- [^${c.id}] ${sanitizePipe(c.source)} | ${sanitizePipe(c.location)} | "${sanitizePipe(c.excerpt).replace(/"/g, "'")}"`),
+        ]
+      : []),
   ].join("\n");
 
   const meta = {
@@ -763,27 +1098,35 @@ async function compileSingleModuleDeep(
     tags: ["module", "mermaid", slugify(analysis.repoName), slugify(mod.key)],
     summary: `${mod.key}${mod.packageName ? ` (${mod.packageName})` : ""}: ${mod.fileCount} files, ${mod.totalLines} LOC, exports ${mod.exports.slice(0, 3).join(", ") || "internals"}.`,
     updatedAt: now,
-    sources: [analysis.rootPath, ...mod.entrypoints],
+    sources: Array.from(new Set([...(existing?.sources ?? []), analysis.rootPath, ...mod.entrypoints])),
   };
 
   return {
-    targetSlug: slug,
-    title: meta.title,
-    category: meta.category,
-    tags: meta.tags,
-    summary: meta.summary,
-    reason: `Pass 2/3: Deep-compiled module ${mod.key} with Mermaid dependency map, exports, and PageRank file analysis`,
-    action: existing ? "update" : "create",
-    newContent: serializeMarkdown(meta, body),
-    contradictions,
-    citations,
-    sources: [analysis.rootPath],
+    llmError,
+    candidate: {
+      targetSlug: slug,
+      title: meta.title,
+      category: meta.category,
+      tags: meta.tags,
+      summary: meta.summary,
+      reason: `Pass 2/3: Deep-compiled module ${mod.key} with Mermaid dependency map, exports, and PageRank file analysis`,
+      action: existing ? "update" : "create",
+      newContent: serializeMarkdown(meta, body),
+      contradictions,
+      citations,
+      sources: [analysis.rootPath],
+    },
   };
+}
+
+function sanitizePipe(s: string): string {
+  return s.replace(/\r?\n/g, " ").replace(/\|/g, "/").trim();
 }
 
 function detectCodebaseDrift(existingArch: WikiPage | undefined, analysis: DeepCodebaseAnalysis): Contradiction[] {
   if (!existingArch) return [];
-  const oldFileMatch = existingArch.body.match(/\*\*(\d+)\s+source files\*\*/i);
+  const markerMatch = existingArch.body.match(/<!--\s*kolv-metrics:\s*files=(\d+)\s+modules=(\d+)\s*-->/i);
+  const oldFileMatch = markerMatch ?? existingArch.body.match(/\*\*(\d+)\s+source files\*\*/i);
   if (oldFileMatch) {
     const oldCount = Number(oldFileMatch[1]);
     if (oldCount > 0 && Math.abs(analysis.totalFiles - oldCount) / oldCount >= 0.25) {
@@ -802,6 +1145,20 @@ function detectCodebaseDrift(existingArch: WikiPage | undefined, analysis: DeepC
   return [];
 }
 
+function stripFencedCodeForScan(md: string): string {
+  const lines = md.split(/\r?\n/);
+  const out: string[] = [];
+  let inFence = false;
+  for (const line of lines) {
+    if (/^\s*(?:`{3,}|~{3,})/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!inFence) out.push(line);
+  }
+  return out.join("\n");
+}
+
 /**
  * Deterministic, zero-API-key local knowledge compiler so Kolv works offline out of the box.
  */
@@ -812,15 +1169,19 @@ function compileLocallyHeuristic(
 ): CompiledCandidate[] {
   const now = new Date().toISOString();
 
-  const cleanTitle = source.name.replace(/\.(md|txt|json|yaml|pdf)$/i, "").trim();
-  const slug = slugify(cleanTitle);
+  const rawCleanTitle = source.name.replace(/\.(md|txt|json|yaml|pdf)$/i, "").trim();
+  const slug = slugify(rawCleanTitle || source.name);
+  const cleanTitle = rawCleanTitle || slug;
   const existing = existingPages.find(
     (p) => p.slug === slug || p.title.toLowerCase() === cleanTitle.toLowerCase()
   );
 
-  const lines = source.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const bullets = lines
-    .filter((l) => l.length > 24 && !l.startsWith("---"))
+  const plainLines = stripFencedCodeForScan(source.text)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const bullets = plainLines
+    .filter((l) => l.length > 24 && !l.startsWith("---") && !/^#{1,6}\s+/.test(l) && !/^(?:`{3,}|~{3,})/.test(l))
     .slice(0, 6);
 
   const lowerText = source.text.toLowerCase();
@@ -834,7 +1195,7 @@ function compileLocallyHeuristic(
 
   const contradictions = detectLocalContradictions(source, existing ? [existing, ...matchedPages] : matchedPages);
 
-  const excerpt = (bullets[0] || source.text.slice(0, 140)).replace(/\s+/g, " ").slice(0, 180);
+  const excerpt = sanitizePipe((bullets[0] || plainLines[0] || source.text.slice(0, 140)).replace(/\s+/g, " ")).slice(0, 180);
   const pageMatch = source.text.match(/\[Page\s+(\d+\/\d+)\]/i);
   const tsMatch = source.text.match(/\[(\d+:\d{2})\]/);
   const location =
@@ -848,8 +1209,8 @@ function compileLocallyHeuristic(
   const citations: Citation[] = [
     {
       id: "1",
-      source: source.name,
-      location,
+      source: sanitizePipe(source.name) || slug,
+      location: sanitizePipe(location),
       excerpt,
     },
   ];
@@ -877,7 +1238,7 @@ function compileLocallyHeuristic(
     relatedSection,
     "## Sources & Citations",
     "",
-    `- [^1] ${source.name} | ${citations[0].location} | "${excerpt.replace(/"/g, "'")}"`,
+    `- [^1] ${citations[0].source} | ${citations[0].location} | "${excerpt.replace(/"/g, "'")}"`,
   ]
     .filter((x) => x !== undefined)
     .join("\n");
@@ -912,24 +1273,58 @@ function compileLocallyHeuristic(
   ];
 }
 
+const CONTRADICTION_STOPWORDS = new Set([
+  "this", "that", "with", "from", "have", "were", "will", "would", "there", "their", "about",
+  "which", "when", "what", "into", "more", "than", "also", "been", "being", "using", "based",
+  "does", "dont", "should", "could", "they", "them", "these", "those", "very", "just", "only",
+  "因为", "所以", "可以", "我们", "他们", "这个", "那个", "已经", "使用", "进行", "通过",
+]);
+
+function extractContentTerms(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const tok of tokenizeMixed(text)) {
+    if (CONTRADICTION_STOPWORDS.has(tok)) continue;
+    if (/[\u4e00-\u9fff]/.test(tok)) {
+      if (tok.length >= 2) {
+        out.add(tok);
+        for (let i = 0; i < tok.length - 1; i++) {
+          const bi = tok.slice(i, i + 2);
+          if (!CONTRADICTION_STOPWORDS.has(bi)) out.add(bi);
+        }
+      }
+    } else if (tok.length >= 4) {
+      out.add(tok);
+    }
+  }
+  return out;
+}
+
 function detectLocalContradictions(source: IngestedSource, relatedPages: WikiPage[]): Contradiction[] {
   const results: Contradiction[] = [];
-  const newLines = source.text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 20);
-  const negationPattern = /\b(not|never|deprecated|replaces|instead of|no longer|false|avoid|outdated)\b/i;
+  const newLines = stripFencedCodeForScan(source.text)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 10);
+  const negationPattern =
+    /\b(not|never|deprecated|replaces|instead of|no longer|false|avoid|outdated)\b|(不再|已废弃|弃用|替代|替换为|改为|避免|过时|并非|错误)/i;
 
   for (const page of relatedPages.slice(0, 3)) {
-    const existingSentences = page.body
-      .split(/(?<=[.!?])\s+|\n+/)
+    const existingSentences = stripFencedCodeForScan(page.body)
+      .split(/(?<=[.!?。！？])\s+|\n+/)
       .map((s) => s.trim())
-      .filter((s) => s.length > 25 && !s.startsWith("#") && !s.startsWith("- [^"));
+      .filter((s) => s.length > 14 && !s.startsWith("#") && !s.startsWith("- [^"));
 
-    for (const newLine of newLines.slice(0, 12)) {
+    for (const newLine of newLines.slice(0, 16)) {
       if (!negationPattern.test(newLine)) continue;
-      const newTokens = new Set(newLine.toLowerCase().match(/[a-z0-9_-]{4,}/g) ?? []);
-      for (const oldSentence of existingSentences.slice(0, 10)) {
-        const oldTokens = oldSentence.toLowerCase().match(/[a-z0-9_-]{4,}/g) ?? [];
-        const overlap = oldTokens.filter((t) => newTokens.has(t));
-        if (overlap.length >= 3 && !negationPattern.test(oldSentence)) {
+      const newTokens = extractContentTerms(newLine);
+      if (newTokens.size < 2) continue;
+
+      for (const oldSentence of existingSentences.slice(0, 12)) {
+        if (negationPattern.test(oldSentence)) continue;
+        const oldTokens = extractContentTerms(oldSentence);
+        const overlap = Array.from(oldTokens).filter((t) => newTokens.has(t));
+        const threshold = overlap.some((t) => /[\u4e00-\u9fff]/.test(t)) ? 2 : 3;
+        if (overlap.length >= threshold) {
           results.push({
             id: `contra-${page.slug}-${results.length + 1}`,
             severity: "high",
@@ -938,12 +1333,96 @@ function detectLocalContradictions(source: IngestedSource, relatedPages: WikiPag
             sourceRef: source.name,
             explanation: `New source "${source.name}" introduces a conflicting or deprecating claim regarding ${overlap.slice(0, 3).join(", ")} compared to [[${page.slug}]].`,
           });
-          return results;
+          if (results.length >= 5) return results;
+          break;
         }
       }
     }
   }
   return results;
+}
+
+const QA_STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "how", "what", "why", "when", "where",
+  "are", "was", "were", "can", "does", "do", "is", "to", "in", "of", "on", "at", "by", "an",
+  "怎么", "如何", "什么", "为什么", "是否", "可以", "请问",
+]);
+
+function extractQueryMatchTerms(question: string): string[] {
+  const terms = new Set<string>();
+  for (const tok of tokenizeMixed(question)) {
+    if (QA_STOPWORDS.has(tok)) continue;
+    terms.add(tok);
+    if (/[\u4e00-\u9fff]{2,}/.test(tok)) {
+      for (let i = 0; i < tok.length - 1; i++) {
+        const bi = tok.slice(i, i + 2);
+        if (!QA_STOPWORDS.has(bi)) terms.add(bi);
+      }
+    }
+  }
+  return Array.from(terms);
+}
+
+/**
+ * Compacts Mermaid boilerplate and prioritizes query-relevant Markdown sections so
+ * critical sections (e.g. Core Modules, Quick Start scripts) are never truncated away.
+ */
+function buildGroundedPageContext(page: WikiPage, queryTerms: string[], maxChars = 3600): string {
+  // Replace bulky mermaid blocks with a 1-line placeholder to preserve token budget for prose & commands
+  const compacted = page.body.replace(/```mermaid[\s\S]*?```/gi, "[Mermaid diagram omitted for brevity]");
+  if (compacted.length <= maxChars) return compacted;
+
+  const sections = compacted.split(/(?=^##\s+)/m);
+  if (sections.length <= 1) return safeTruncate(compacted, maxChars);
+
+  const scored = sections.map((sec, idx) => {
+    const lower = sec.toLowerCase();
+    let hits = idx === 0 ? 1 : 0; // slight preference for intro
+    for (const term of queryTerms) {
+      if (lower.includes(term)) hits += 2;
+    }
+    return { sec, idx, hits };
+  });
+
+  scored.sort((a, b) => b.hits - a.hits || a.idx - b.idx);
+  const chosen: Array<{ sec: string; idx: number }> = [];
+  let used = 0;
+  for (const item of scored) {
+    if (used + item.sec.length <= maxChars || chosen.length === 0) {
+      chosen.push({ sec: item.sec, idx: item.idx });
+      used += item.sec.length;
+    }
+    if (used >= maxChars) break;
+  }
+  chosen.sort((a, b) => a.idx - b.idx);
+  return safeTruncate(chosen.map((c) => c.sec.trim()).join("\n\n"), maxChars);
+}
+
+function collectDeduplicatedCitations(pages: WikiPage[], answerText?: string, limit = 6): Citation[] {
+  const orderedPages = answerText
+    ? [...pages].sort((a, b) => {
+        const aRef = answerText.includes(`[[${a.slug}`) ? 1 : 0;
+        const bRef = answerText.includes(`[[${b.slug}`) ? 1 : 0;
+        return bRef - aRef;
+      })
+    : pages;
+
+  const seen = new Set<string>();
+  const out: Citation[] = [];
+  for (const p of orderedPages) {
+    const list =
+      p.citations.length > 0
+        ? p.citations.slice(0, 2)
+        : [{ id: p.slug, source: p.title, location: `wiki/${p.slug}.md`, excerpt: p.summary }];
+    for (const c of list) {
+      const key = `${c.source}\0${c.location}\0${c.excerpt}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...c, id: String(out.length + 1) });
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
 }
 
 export async function answerQuestionFromPages(
@@ -953,17 +1432,6 @@ export async function answerQuestionFromPages(
   runtime?: LLMRuntimeOptions,
   meta?: { matchModes?: Map<string, string>; embeddingModel?: string }
 ): Promise<AskResult> {
-  const provider = runtime?.provider ?? config.provider;
-  const contextText = pages
-    .map((p, idx) => `[Page ${idx + 1}: ${p.title} ([[${p.slug}]])]\n${p.body.slice(0, 3200)}`)
-    .join("\n\n---\n\n");
-
-  const citations: Citation[] = pages.flatMap((p) =>
-    p.citations.length > 0
-      ? p.citations.slice(0, 2)
-      : [{ id: p.slug, source: p.title, location: `wiki/${p.slug}.md`, excerpt: p.summary }]
-  );
-
   if (pages.length === 0) {
     return {
       answer: "No matching knowledge entries were found in this vault yet. Try compiling a document, URL, or codebase first.",
@@ -973,6 +1441,11 @@ export async function answerQuestionFromPages(
       embeddingModel: meta?.embeddingModel,
     };
   }
+
+  const queryTerms = extractQueryMatchTerms(question);
+  const contextText = pages
+    .map((p, idx) => `[Page ${idx + 1}: ${p.title} ([[${p.slug}]])]\n${buildGroundedPageContext(p, queryTerms, 3600)}`)
+    .join("\n\n---\n\n");
 
   const systemPrompt = [
     "You are Kolv's grounded knowledge assistant.",
@@ -989,7 +1462,12 @@ export async function answerQuestionFromPages(
   }));
 
   let llmWarning: string | undefined;
+  let resolvedProvider: LLMProvider = runtime?.provider ?? config.provider;
+  let apiKeyForScrub: string | undefined;
   try {
+    const resolved = resolveProviderSettings(config, runtime);
+    resolvedProvider = resolved.provider;
+    apiKeyForScrub = resolved.apiKey;
     const llmAnswer = await callLLM(
       config,
       systemPrompt,
@@ -999,37 +1477,73 @@ export async function answerQuestionFromPages(
     if (llmAnswer) {
       return {
         answer: llmAnswer,
-        citations: citations.slice(0, 6),
+        citations: collectDeduplicatedCitations(pages, llmAnswer, 6),
         referencedPages: refPages,
-        providerUsed: provider,
+        providerUsed: resolvedProvider,
         embeddingModel: meta?.embeddingModel,
       };
     }
+    if (resolvedProvider !== "local-heuristic") {
+      llmWarning = `LLM (${resolvedProvider}) returned an empty response — showing local grounded synthesis.`;
+    }
   } catch (err) {
-    llmWarning = `LLM (${provider}) failed: ${err instanceof Error ? err.message : String(err)} — showing local grounded synthesis.`;
+    const cleanMsg = sanitizeErrorMessage(err instanceof Error ? err.message : String(err), apiKeyForScrub);
+    llmWarning = `LLM (${resolvedProvider}) failed: ${cleanMsg} — showing local grounded synthesis.`;
   }
-
-  const queryTerms = question
-    .toLowerCase()
-    .split(/[^a-z0-9\u4e00-\u9fff]+/i)
-    .filter((w) => w.length >= 2);
 
   const highlights: string[] = [];
   for (const page of pages.slice(0, 4)) {
-    const lines = page.body
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(
-        (l) =>
-          l.length > 20 &&
-          !l.startsWith("#") &&
-          !l.startsWith("- [^") &&
-          !l.startsWith("```") &&
-          !/^\s*(flowchart|sequenceDiagram|subgraph|participant|end)\b/.test(l)
-      );
-    const best =
-      lines.find((l) => queryTerms.some((t) => l.toLowerCase().includes(t))) || lines[0] || page.summary;
-    highlights.push(`- **[[${page.slug}|${page.title}]]**: ${best.replace(/^[-*]\s*/, "")}`);
+    const noMermaid = page.body.replace(/```mermaid[\s\S]*?```/gi, "");
+    const rawLines = noMermaid.split(/\r?\n/);
+    const candidates: string[] = [];
+    let inShellFence = false;
+    let inOtherFence = false;
+
+    for (const rawLine of rawLines) {
+      const trimmed = rawLine.trim();
+      if (/^```(?:bash|sh|zsh|shell|console|powershell)/i.test(trimmed)) {
+        inShellFence = true;
+        continue;
+      }
+      if (/^```/.test(trimmed)) {
+        if (inShellFence) inShellFence = false;
+        else inOtherFence = !inOtherFence;
+        continue;
+      }
+      if (inOtherFence || !trimmed) continue;
+      if (inShellFence) {
+        if (!trimmed.startsWith("#") && trimmed.length >= 6) {
+          candidates.push(`\`${trimmed}\``);
+        }
+        continue;
+      }
+      if (
+        trimmed.startsWith("#") ||
+        trimmed.startsWith("- [^") ||
+        trimmed.startsWith("<!--") ||
+        trimmed.length < 12
+      ) {
+        continue;
+      }
+      candidates.push(trimmed);
+    }
+
+    let bestLine = "";
+    let bestScore = -1;
+    for (const line of candidates) {
+      const lower = line.toLowerCase();
+      let score = 0;
+      for (const term of queryTerms) {
+        if (lower.includes(term)) score += 1;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestLine = line;
+      }
+    }
+
+    const chosen = (bestScore > 0 ? bestLine : candidates[0]) || page.summary;
+    highlights.push(`- **[[${page.slug}|${page.title}]]**: ${chosen.replace(/^[-*]\s*/, "")}`);
   }
 
   const answer = [
@@ -1042,7 +1556,7 @@ export async function answerQuestionFromPages(
 
   return {
     answer,
-    citations: citations.slice(0, 6),
+    citations: collectDeduplicatedCitations(pages, answer, 6),
     referencedPages: refPages,
     providerUsed: "local-heuristic",
     embeddingModel: meta?.embeddingModel,
@@ -1050,13 +1564,78 @@ export async function answerQuestionFromPages(
   };
 }
 
-function extractJsonBlock(raw: string): string {
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced) return fenced[1].trim();
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start !== -1 && end !== -1 && end > start) return raw.slice(start, end + 1);
-  return raw;
+/**
+ * Extracts valid JSON from an LLM response without being fooled by inner markdown
+ * code fences (like ```mermaid ... ``` inside a JSON string field).
+ */
+export function extractJsonBlock(raw: string): string {
+  const trimmed = raw.trim();
+  // 1. Direct JSON parse (most common when model obeys "Output ONLY valid JSON")
+  try {
+    JSON.parse(trimmed);
+    return trimmed;
+  } catch {
+    // continue
+  }
+
+  // 2. Strip ONLY outer wrapping ```json ... ``` fence (anchored at start & end)
+  const outerFence = trimmed.match(/^```(?:json)?\s*\r?\n([\s\S]*)\r?\n```\s*$/i);
+  if (outerFence) {
+    const inner = outerFence[1].trim();
+    try {
+      JSON.parse(inner);
+      return inner;
+    } catch {
+      // continue to balanced scan on inner
+    }
+  }
+
+  // 3. String-aware balanced `{ ... }` scanner (ignores braces/fences inside quoted strings)
+  let searchFrom = 0;
+  while (searchFrom < trimmed.length) {
+    const start = trimmed.indexOf("{", searchFrom);
+    if (start === -1) break;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let i = start; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end !== -1) {
+      const candidate = trimmed.slice(start, end + 1);
+      try {
+        JSON.parse(candidate);
+        return candidate;
+      } catch {
+        // try next `{`
+      }
+    }
+    searchFrom = start + 1;
+  }
+
+  return trimmed;
 }
 
 function extractKeywords(text: string, seed: string[]): string[] {

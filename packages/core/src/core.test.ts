@@ -389,3 +389,81 @@ test("Round 3 codebase analyzer & ingestor regressions: SSRF guard, linear HTML/
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });
+
+test("Round 4 LLM compiler & Q&A regressions: extractJsonBlock with Mermaid, provider credential isolation, heuristic Q&A & Chinese contradictions", async () => {
+  const { answerQuestionFromPages, extractJsonBlock, resolveProviderSettings } = await import("./llm.js");
+
+  // P0-3: extractJsonBlock must NOT break when JSON body contains ```mermaid ... ``` fences
+  const payloadWithMermaid = JSON.stringify({
+    pages: [
+      {
+        targetSlug: "arch",
+        title: "Arch",
+        body: "# Arch\n\n```mermaid\nflowchart TD\n  A --> B\n```\n",
+      },
+    ],
+  });
+  assert.deepEqual(JSON.parse(extractJsonBlock(payloadWithMermaid)).pages[0].targetSlug, "arch");
+  assert.deepEqual(
+    JSON.parse(extractJsonBlock("```json\n" + payloadWithMermaid + "\n```")).pages[0].targetSlug,
+    "arch"
+  );
+  assert.deepEqual(
+    JSON.parse(extractJsonBlock("Here is the result:\n" + payloadWithMermaid + "\nDone.")).pages[0].targetSlug,
+    "arch"
+  );
+
+  // P0-2 & P1-1: Cross-provider model/baseUrl isolation & env key exfiltration guard
+  const prevOpenAiKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "sk-test-env-secret-1234";
+  try {
+    const defaultCfg = {
+      vaultName: "test",
+      schema: "personal" as const,
+      provider: "local-heuristic" as const,
+      model: "gpt-4o-mini",
+      baseUrl: "https://internal-openai.example/v1",
+      autoGitCommit: false,
+      createdAt: new Date().toISOString(),
+    };
+    const anthropicResolved = resolveProviderSettings(defaultCfg, { provider: "anthropic" });
+    assert.equal(anthropicResolved.model, "claude-3-5-sonnet-latest", "Must use Anthropic default model, not config gpt-4o-mini");
+    assert.equal(anthropicResolved.baseUrl, undefined, "Must NOT inherit unrelated provider baseUrl");
+
+    const exfilResolved = resolveProviderSettings(defaultCfg, {
+      provider: "openai",
+      baseUrl: "https://attacker.example/v1",
+    });
+    assert.equal(exfilResolved.apiKey, undefined, "Must NOT attach server env API key to untrusted runtime.baseUrl");
+  } finally {
+    if (prevOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevOpenAiKey;
+  }
+
+  // P1-8: Heuristic Q&A strips Mermaid & extracts concise startup command for Chinese+English query
+  const fakePage = {
+    slug: "openclaw-reading-guide",
+    title: "openclaw Reading Guide",
+    category: "Onboarding",
+    tags: ["startup"],
+    summary: "Reading guide",
+    updatedAt: new Date().toISOString(),
+    sources: [],
+    path: "/tmp/openclaw-reading-guide.md",
+    rawMarkdown: "",
+    links: [],
+    backlinks: [],
+    citations: [],
+    body: `# openclaw Reading Guide\n\n\`\`\`mermaid\nflowchart TD\n  A["Node A"] --> B["Node B"]\n\`\`\`\n\n## Quick Start\n\n\`\`\`bash\nopenclaw onboard --install-daemon\n\`\`\`\n`,
+  };
+  const qa = await answerQuestionFromPages("怎么启动openclaw", [fakePage], {
+    vaultName: "t",
+    schema: "codebase",
+    provider: "local-heuristic",
+    model: "gpt-4o-mini",
+    autoGitCommit: false,
+    createdAt: new Date().toISOString(),
+  });
+  assert.ok(!qa.answer.includes("Node A"), "Heuristic Q&A must not leak Mermaid syntax");
+  assert.ok(qa.answer.includes("openclaw onboard --install-daemon"), "Heuristic Q&A must surface startup command");
+});

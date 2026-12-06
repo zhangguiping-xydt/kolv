@@ -100,6 +100,7 @@ export interface AnalyzedModule {
   totalLines: number;
   pageRank: number;
   exports: string[];
+  allExports: string[];
   routes: string[];
   entrypoints: string[];
   dependsOn: string[];
@@ -277,7 +278,8 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
   const modules: AnalyzedModule[] = Array.from(modMap.entries())
     .map(([key, modFiles]) => {
       const sortedFiles = [...modFiles].sort((a, b) => b.pageRank - a.pageRank);
-      const exports = Array.from(new Set(sortedFiles.flatMap((f) => f.exports))).slice(0, 20);
+      const allExports = Array.from(new Set(sortedFiles.flatMap((f) => f.exports)));
+      const exports = allExports.slice(0, 20);
       const routes = Array.from(new Set(sortedFiles.flatMap((f) => f.routes))).slice(0, 12);
       const entrypoints = sortedFiles
         .filter((f) => /(index|main|server|app|cli|vault)\.[a-z]+$/i.test(f.relPath))
@@ -294,6 +296,7 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
         totalLines: modFiles.reduce((acc, f) => acc + f.lines, 0),
         pageRank: Number(modPr.toFixed(3)),
         exports,
+        allExports,
         routes,
         entrypoints: entrypoints.length ? entrypoints : sortedFiles.slice(0, 2).map((f) => f.relPath),
         dependsOn,
