@@ -244,11 +244,6 @@ export function GraphView({
       wake();
     };
 
-    resize();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
-    ro?.observe(container);
-    window.addEventListener("resize", resize);
-
     const step = () => {
       tick++;
       for (let i = 0; i < nodes.length; i++) {
@@ -421,7 +416,11 @@ export function GraphView({
       animId = requestAnimationFrame(step);
     };
 
-    wake();
+    // Call resize() AFTER `step` is initialized to avoid TDZ ReferenceError
+    resize();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    ro?.observe(container);
+    window.addEventListener("resize", resize);
 
     const findNodeAt = (clientX: number, clientY: number): SimNode | null => {
       const rect = canvas.getBoundingClientRect();

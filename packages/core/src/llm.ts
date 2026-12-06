@@ -1348,6 +1348,21 @@ const QA_STOPWORDS = new Set([
   "怎么", "如何", "什么", "为什么", "是否", "可以", "请问",
 ]);
 
+const QA_INTENT_EXPANSIONS: Array<{ pattern: RegExp; extra: string[] }> = [
+  {
+    pattern: /(启动|运行|安装|部署|开启|怎么用|上手|快速开始|start|startup|install|quickstart|onboard|launch|setup|run)/i,
+    extra: ["start", "startup", "install", "quick start", "onboard", "dev", "run", "gateway", "serve", "cli"],
+  },
+  {
+    pattern: /(架构|模块|依赖|拓扑|结构|architecture|module|dependency|topology|design)/i,
+    extra: ["architecture", "module", "dependency", "core", "layer"],
+  },
+  {
+    pattern: /(配置|环境|密钥|config|env|setting|key|token)/i,
+    extra: ["config", "env", "api", "port", "setting"],
+  },
+];
+
 function extractQueryMatchTerms(question: string): string[] {
   const terms = new Set<string>();
   for (const tok of tokenizeMixed(question)) {
@@ -1358,6 +1373,11 @@ function extractQueryMatchTerms(question: string): string[] {
         const bi = tok.slice(i, i + 2);
         if (!QA_STOPWORDS.has(bi)) terms.add(bi);
       }
+    }
+  }
+  for (const exp of QA_INTENT_EXPANSIONS) {
+    if (exp.pattern.test(question)) {
+      for (const word of exp.extra) terms.add(word);
     }
   }
   return Array.from(terms);
@@ -1491,16 +1511,19 @@ export async function answerQuestionFromPages(
     llmWarning = `LLM (${resolvedProvider}) failed: ${cleanMsg} — showing local grounded synthesis.`;
   }
 
+  const wantsCommands = /(启动|运行|安装|部署|开启|怎么用|命令|start|startup|install|quickstart|onboard|launch|run|cli)/i.test(question);
   const highlights: string[] = [];
-  for (const page of pages.slice(0, 4)) {
+  for (let pIdx = 0; pIdx < Math.min(pages.length, 4); pIdx++) {
+    const page = pages[pIdx];
     const noMermaid = page.body.replace(/```mermaid[\s\S]*?```/gi, "");
     const rawLines = noMermaid.split(/\r?\n/);
-    const candidates: string[] = [];
+    const candidates: Array<{ text: string; heading: string; isCommand: boolean; isShell: boolean; order: number }> = [];
+    let currentHeading = "";
     let inShellFence = false;
     let inOtherFence = false;
 
-    for (const rawLine of rawLines) {
-      const trimmed = rawLine.trim();
+    for (let li = 0; li < rawLines.length; li++) {
+      const trimmed = rawLines[li].trim();
       if (/^```(?:bash|sh|zsh|shell|console|powershell)/i.test(trimmed)) {
         inShellFence = true;
         continue;
@@ -1513,37 +1536,61 @@ export async function answerQuestionFromPages(
       if (inOtherFence || !trimmed) continue;
       if (inShellFence) {
         if (!trimmed.startsWith("#") && trimmed.length >= 6) {
-          candidates.push(`\`${trimmed}\``);
+          candidates.push({ text: `\`${trimmed}\``, heading: currentHeading, isCommand: true, isShell: true, order: li });
         }
         continue;
       }
-      if (
-        trimmed.startsWith("#") ||
-        trimmed.startsWith("- [^") ||
-        trimmed.startsWith("<!--") ||
-        trimmed.length < 12
-      ) {
+      if (/^#{1,4}\s+/.test(trimmed)) {
+        currentHeading = trimmed.replace(/^#{1,4}\s+/, "").trim();
         continue;
       }
-      candidates.push(trimmed);
+      if (trimmed.startsWith("- [^") || trimmed.startsWith("<!--") || trimmed.length < 12) {
+        continue;
+      }
+      const isScriptBullet = /^[-*]\s+`[^`]+`\s*:\s*`[^`]+`/.test(trimmed);
+      candidates.push({ text: trimmed, heading: currentHeading, isCommand: isScriptBullet, isShell: false, order: li });
     }
 
-    let bestLine = "";
-    let bestScore = -1;
-    for (const line of candidates) {
-      const lower = line.toLowerCase();
-      let score = 0;
+    const scored = candidates.map((c) => {
+      const lower = c.text.toLowerCase();
+      const headLower = c.heading.toLowerCase();
+      let textHits = 0;
+      let headHits = 0;
       for (const term of queryTerms) {
-        if (lower.includes(term)) score += 1;
+        if (lower.includes(term)) textHits += 2;
+        if (headLower.includes(term)) headHits += 1.5;
       }
-      if (score > bestScore) {
-        bestScore = score;
-        bestLine = line;
-      }
+      let score = textHits + Math.min(3, headHits);
+      if (wantsCommands && c.isCommand) score += c.isShell ? 4.5 : 3;
+      if (wantsCommands && /(quick\s*start|install|startup|安装|启动)/i.test(c.heading)) score += 2.5;
+      return { ...c, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score || a.order - b.order);
+
+    const maxSnippets = pIdx === 0 && wantsCommands ? 4 : pIdx === 0 ? 2 : 1;
+    const picked: typeof scored = [];
+    const seenText = new Set<string>();
+    for (const item of scored) {
+      if (picked.length >= maxSnippets) break;
+      if (picked.length > 0 && item.score <= 0) break;
+      const clean = item.text.replace(/^[-*]\s*/, "");
+      if (seenText.has(clean)) continue;
+      seenText.add(clean);
+      picked.push(item);
     }
 
-    const chosen = (bestScore > 0 ? bestLine : candidates[0]) || page.summary;
-    highlights.push(`- **[[${page.slug}|${page.title}]]**: ${chosen.replace(/^[-*]\s*/, "")}`);
+    if (picked.length === 0) {
+      highlights.push(`- **[[${page.slug}|${page.title}]]**: ${page.summary}`);
+    } else if (picked.length === 1) {
+      highlights.push(`- **[[${page.slug}|${page.title}]]**: ${picked[0].text.replace(/^[-*]\s*/, "")}`);
+    } else {
+      highlights.push(`- **[[${page.slug}|${page.title}]]**:`);
+      for (const item of picked) {
+        const prefix = item.heading ? `*(${item.heading})* ` : "";
+        highlights.push(`  - ${prefix}${item.text.replace(/^[-*]\s*/, "")}`);
+      }
+    }
   }
 
   const answer = [

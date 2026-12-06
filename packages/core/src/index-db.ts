@@ -425,6 +425,14 @@ export class KolvIndexDB {
 
     // 3. Reciprocal Rank Fusion (RRF, k = 60)
     const K = 60;
+    const isLocalHashVec = qModel === LOCAL_EMBEDDING_MODEL;
+    const lexWeight = isLocalHashVec ? 1.35 : 1.15;
+    const vecWeight = isLocalHashVec ? 0.72 : 1.1;
+    const simWeight = isLocalHashVec ? 0.004 : 0.006;
+
+    // Specific Latin/ASCII identifiers (e.g. "openclaw", "sqlite", "mcp") that match slug/title directly
+    const latinEntities = cleaned.filter((t) => /^[a-z0-9][a-z0-9._+#-]{2,}$/.test(t));
+
     const allSlugs = new Set<string>([
       ...lexicalRank.keys(),
       ...vectorRank.keys(),
@@ -442,10 +450,27 @@ export class KolvIndexDB {
         cjkHits > 0 && likeTerms.length > 0
           ? Math.min(0.018, (cjkHits / likeTerms.length) * 0.018)
           : 0;
+
+      let entityBonus = 0;
+      if (latinEntities.length > 0) {
+        const slugLower = slug.toLowerCase();
+        const titleLower = meta.title.toLowerCase();
+        let matchedEntities = 0;
+        for (const ent of latinEntities) {
+          if (slugLower.includes(ent) || titleLower.includes(ent)) {
+            matchedEntities++;
+          }
+        }
+        if (matchedEntities > 0) {
+          entityBonus = Math.min(0.01, (matchedEntities / latinEntities.length) * 0.01);
+        }
+      }
+
       const rrfScore =
-        (lex ? 1.15 / (K + lex.rank) : 0) +
-        (vec ? 1.1 / (K + vec.rank) + vec.sim * 0.02 : 0) +
-        cjkBonus;
+        (lex ? lexWeight / (K + lex.rank) : 0) +
+        (vec ? vecWeight / (K + vec.rank) + vec.sim * simWeight : 0) +
+        cjkBonus +
+        entityBonus;
 
       const hasLexical = Boolean(lex) || cjkHits > 0;
       const matchMode: SearchHit["matchMode"] =

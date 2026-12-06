@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   BookOpen,
@@ -24,6 +24,38 @@ import { CommandPalette } from "./components/CommandPalette";
 
 type TabId = "graph" | "wiki" | "inbox" | "compile";
 type ToastTone = "success" | "error" | "info";
+
+class ViewErrorBoundary extends Component<
+  { children: ReactNode; retryLabel: string; fallbackTitle: string },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <AlertTriangle className="h-8 w-8 text-rose-400" />
+          <div className="text-sm font-semibold text-zinc-200">{this.props.fallbackTitle}</div>
+          <div className="max-w-lg rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-300">
+            {this.state.error.message || String(this.state.error)}
+          </div>
+          <button
+            onClick={() => this.setState({ error: null })}
+            className="rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-4 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/25"
+          >
+            {this.props.retryLabel}
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -628,45 +660,53 @@ export function App() {
             ) : (
               <div className="flex h-full items-center justify-center text-xs text-zinc-500">{t("booting")}</div>
             )
-          ) : activeTab === "graph" ? (
-            <GraphView
-              key={vaultId}
-              graph={state.graph}
-              onSelectPage={(slug) => void openPage(slug)}
-              onOpenInbox={() => setActiveTab("inbox")}
-            />
-          ) : activeTab === "wiki" ? (
-            <WikiView
-              page={activePage}
-              onNavigate={(slug) => void openPage(slug)}
-              onSave={handleSavePage}
-            />
-          ) : activeTab === "inbox" ? (
-            <ReviewInboxView
-              key={vaultId}
-              proposals={state.proposals}
-              onAccept={handleAcceptProposal}
-              onReject={handleRejectProposal}
-              onAcceptAll={handleAcceptAllProposals}
-              onOpenPage={(slug) => void openPage(slug)}
-            />
           ) : (
-            <CompileAskView
-              key={vaultId}
-              vaultId={vaultId}
-              runtime={runtime}
-              onCompiled={async ({ mergedCount, heldCount, targetVaultId }) => {
-                await refreshState(targetVaultId, { refreshActivePage: true });
-                notify(
-                  mergedCount > 0
-                    ? t("toastAutoMerged", { merged: mergedCount, held: heldCount })
-                    : t("toastCompiled"),
-                  "success"
-                );
-              }}
-              onOpenPage={(slug) => void openPage(slug)}
-              onOpenInbox={() => setActiveTab("inbox")}
-            />
+            <ViewErrorBoundary
+              key={`${vaultId}:${activeTab}`}
+              fallbackTitle={t("bootError")}
+              retryLabel={t("retryBtn")}
+            >
+              {activeTab === "graph" ? (
+                <GraphView
+                  key={vaultId}
+                  graph={state.graph}
+                  onSelectPage={(slug) => void openPage(slug)}
+                  onOpenInbox={() => setActiveTab("inbox")}
+                />
+              ) : activeTab === "wiki" ? (
+                <WikiView
+                  page={activePage}
+                  onNavigate={(slug) => void openPage(slug)}
+                  onSave={handleSavePage}
+                />
+              ) : activeTab === "inbox" ? (
+                <ReviewInboxView
+                  key={vaultId}
+                  proposals={state.proposals}
+                  onAccept={handleAcceptProposal}
+                  onReject={handleRejectProposal}
+                  onAcceptAll={handleAcceptAllProposals}
+                  onOpenPage={(slug) => void openPage(slug)}
+                />
+              ) : (
+                <CompileAskView
+                  key={vaultId}
+                  vaultId={vaultId}
+                  runtime={runtime}
+                  onCompiled={async ({ mergedCount, heldCount, targetVaultId }) => {
+                    await refreshState(targetVaultId, { refreshActivePage: true });
+                    notify(
+                      mergedCount > 0
+                        ? t("toastAutoMerged", { merged: mergedCount, held: heldCount })
+                        : t("toastCompiled"),
+                      "success"
+                    );
+                  }}
+                  onOpenPage={(slug) => void openPage(slug)}
+                  onOpenInbox={() => setActiveTab("inbox")}
+                />
+              )}
+            </ViewErrorBoundary>
           )}
 
           {toast && (

@@ -247,8 +247,8 @@ function renderInline(
   onSelectCitation?: (id: string) => void,
   depth = 0
 ): React.ReactNode[] {
-  // Match embeds (![[...]]), wikilinks ([[...]]), citations ([^...]), inline code, bold (allowing nested *), italic
-  const tokenRegex = /(!\[\[[^\]\r\n]+\]\]|\[\[[^\]\r\n]+\]\]|\[\^[^\]\r\n]+\]|`[^`\r\n]+`|\*\*(?:[^*\r\n]|\*(?!\*))+\*\*|\*[^*\r\n]+\*)/g;
+  // Match embeds (![[...]]), wikilinks ([[...]]), citations ([^...]), safe http(s) markdown links, inline code, bold, italic
+  const tokenRegex = /(!\[\[[^\]\r\n]+\]\]|\[\[[^\]\r\n]+\]\]|\[\^[^\]\r\n]+\]|\[[^\]\r\n]+\]\(https?:\/\/[^\s)\r\n]+\)|`[^`\r\n]+`|\*\*(?:[^*\r\n]|\*(?!\*))+\*\*|\*[^*\r\n]+\*)/g;
   const parts = text.split(tokenRegex);
 
   return parts.map((part, idx) => {
@@ -289,6 +289,29 @@ function renderInline(
           ^{cid}
         </button>
       );
+    }
+    if (part.startsWith("[") && part.endsWith(")") && part.includes("](")) {
+      const linkMatch = part.match(/^\[([^\]\r\n]+)\]\((https?:\/\/[^\s)\r\n]+)\)$/);
+      if (linkMatch) {
+        try {
+          const parsedUrl = new URL(linkMatch[2]);
+          if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+            return (
+              <a
+                key={idx}
+                href={parsedUrl.toString()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-indigo-300 underline decoration-indigo-400/50 underline-offset-2 transition hover:text-indigo-200"
+              >
+                {linkMatch[1]}
+              </a>
+            );
+          }
+        } catch {
+          // fall through to plain text
+        }
+      }
     }
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return (

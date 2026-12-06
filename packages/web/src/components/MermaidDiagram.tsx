@@ -26,6 +26,11 @@ function ensureMermaidInit() {
       "htmlLabels",
     ],
     theme: "base",
+    flowchart: {
+      diagramPadding: 20,
+      padding: 18,
+      useMaxWidth: false,
+    },
     fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif',
     themeVariables: {
       darkMode: true,
@@ -215,7 +220,7 @@ export function MermaidDiagram({ code }: { code: string }) {
         <div className="overflow-auto p-5">
           {svg ? (
             <div
-              className="mx-auto flex justify-center transition-all duration-150 [&_svg]:h-auto [&_svg]:w-full"
+              className="mx-auto block transition-all duration-150 [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_svg]:w-full [&_svg]:max-w-none"
               style={{ width: `${Math.round(zoom * 100)}%`, minWidth: zoom > 1 ? `${Math.round(zoom * 100)}%` : undefined }}
               dangerouslySetInnerHTML={{ __html: svg }}
             />
