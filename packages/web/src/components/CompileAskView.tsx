@@ -45,12 +45,14 @@ export function CompileAskView({
   onCompiled,
   onOpenPage,
   onOpenInbox,
+  onOpenSettings,
 }: {
   vaultId: string;
   runtime: RuntimeConfig;
   onCompiled: (summary: { mergedCount: number; heldCount: number; targetVaultId: string }) => Promise<void>;
   onOpenPage: (slug: string) => void;
   onOpenInbox: () => void;
+  onOpenSettings?: () => void;
 }) {
   const { t } = useI18n();
   const [inputKind, setInputKind] = useState<InputMode>("file");
@@ -575,8 +577,16 @@ export function CompileAskView({
               </div>
 
               {answer.llmWarning && (
-                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-                  ⚠ {answer.llmWarning}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  <span>⚠ {answer.llmWarning}</span>
+                  {onOpenSettings && (
+                    <button
+                      onClick={onOpenSettings}
+                      className="shrink-0 rounded-md border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-medium text-amber-100 transition hover:bg-amber-400/25"
+                    >
+                      {t("settingsShort")}
+                    </button>
+                  )}
                 </div>
               )}
 

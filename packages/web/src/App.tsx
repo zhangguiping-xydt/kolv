@@ -71,6 +71,12 @@ const DEFAULT_RUNTIME: RuntimeConfig = {
 const VALID_EMBED_PROVIDERS = new Set(["local-hybrid", "openai", "gemini", "ollama"]);
 
 function loadSavedRuntime(): RuntimeConfig {
+  let sessionKey = "";
+  try {
+    sessionKey = window.sessionStorage.getItem("kolv_session_apikey_v1") ?? "";
+  } catch {
+    // ignore storage errors
+  }
   try {
     const raw = window.localStorage.getItem("kolv_runtime_v1");
     if (raw) {
@@ -80,8 +86,8 @@ function loadSavedRuntime(): RuntimeConfig {
         return {
           provider: typeof obj.provider === "string" && obj.provider ? obj.provider : DEFAULT_RUNTIME.provider,
           model: typeof obj.model === "string" ? obj.model : DEFAULT_RUNTIME.model,
-          // Never restore plaintext API key from localStorage (session-memory only)
-          apiKey: "",
+          // Never restore plaintext API key from localStorage; keep tab-scoped sessionStorage across F5 reloads
+          apiKey: sessionKey,
           baseUrl: typeof obj.baseUrl === "string" ? obj.baseUrl : DEFAULT_RUNTIME.baseUrl,
           embeddingProvider:
             typeof obj.embeddingProvider === "string" && VALID_EMBED_PROVIDERS.has(obj.embeddingProvider)
@@ -139,9 +145,14 @@ export function App() {
   const setRuntime = (next: RuntimeConfig) => {
     setRuntimeState(next);
     try {
-      // Strip apiKey before persisting so secrets remain session-memory only
-      const { apiKey: _sessionOnly, ...persistable } = next;
+      // Never write apiKey into persistent localStorage; keep it in tab-scoped sessionStorage so Cmd+R doesn't wipe it
+      const { apiKey, ...persistable } = next;
       window.localStorage.setItem("kolv_runtime_v1", JSON.stringify(persistable));
+      if (apiKey.trim()) {
+        window.sessionStorage.setItem("kolv_session_apikey_v1", apiKey);
+      } else {
+        window.sessionStorage.removeItem("kolv_session_apikey_v1");
+      }
     } catch {
       // ignore storage errors
     }
@@ -704,6 +715,7 @@ export function App() {
                   }}
                   onOpenPage={(slug) => void openPage(slug)}
                   onOpenInbox={() => setActiveTab("inbox")}
+                  onOpenSettings={() => setShowSettings(true)}
                 />
               )}
             </ViewErrorBoundary>
