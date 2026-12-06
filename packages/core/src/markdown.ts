@@ -1,7 +1,11 @@
+import { createHash } from "node:crypto";
 import type { Citation, WikiPageMeta } from "./types.js";
 
-export function slugify(input: string): string {
+const MAX_SLUG_BYTES = 180;
+
+function normalizeSlugRaw(input: string): string {
   const normalized = input
+    .normalize("NFC")
     .trim()
     .toLowerCase()
     .replace(/\.md$/i, "")
@@ -9,15 +13,63 @@ export function slugify(input: string): string {
     .replace(/[\s_]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
-  return normalized || "untitled";
+
+  if (!normalized) return "";
+  if (Buffer.byteLength(normalized, "utf8") <= MAX_SLUG_BYTES) return normalized;
+
+  const hash = createHash("sha256").update(normalized).digest("hex").slice(0, 8);
+  let truncated = "";
+  const budget = MAX_SLUG_BYTES - 9; // "-" + 8 hex chars
+  for (const ch of normalized) {
+    if (Buffer.byteLength(truncated + ch, "utf8") > budget) break;
+    truncated += ch;
+  }
+  truncated = truncated.replace(/-+$/g, "") || "page";
+  return `${truncated}-${hash}`;
+}
+
+export function slugify(input: string): string {
+  return normalizeSlugRaw(input) || "untitled";
+}
+
+function stripFencedCodeBlocks(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const out: string[] = [];
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!fenceChar) {
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        continue;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && trimmed.slice(marker.length).trim() === "") {
+        fenceChar = null;
+        fenceLen = 0;
+        continue;
+      }
+    }
+    if (!fenceChar) out.push(line);
+  }
+  return out.join("\n");
+}
+
+function stripInlineCode(markdown: string): string {
+  return markdown.replace(/(`+)[^\r\n]*?\1/g, "");
 }
 
 export function extractWikiLinks(markdown: string): string[] {
+  const cleaned = stripInlineCode(stripFencedCodeBlocks(markdown));
   const links = new Set<string>();
-  const regex = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g;
+  // Exclude Obsidian image/file embeds (![[...]]) and disallow newlines inside links
+  const regex = /(?<!!)\[\[([^\]|#\r\n]+)(?:#[^\]|\r\n]+)?(?:\|[^\]\r\n]+)?\]\]/g;
   let match: RegExpExecArray | null;
-  while ((match = regex.exec(markdown)) !== null) {
-    const target = slugify(match[1]);
+  while ((match = regex.exec(cleaned)) !== null) {
+    const target = normalizeSlugRaw(match[1]);
     if (target) links.add(target);
   }
   return Array.from(links);
@@ -25,22 +77,41 @@ export function extractWikiLinks(markdown: string): string[] {
 
 export function extractCitations(markdown: string): Citation[] {
   const citations: Citation[] = [];
-  const sectionMatch = markdown.match(/##\s+Sources(?:\s*&\s*Citations)?\s*\n([\s\S]*?)(?:\n##\s+|$)/i);
-  if (!sectionMatch) return citations;
+  const cleaned = stripFencedCodeBlocks(markdown);
+  const lines = cleaned.split(/\r?\n/);
+  let inSources = false;
 
-  const lines = sectionMatch[1].split("\n");
   for (const rawLine of lines) {
-    const line = rawLine.trim();
-    // Format: - [^1] Source Name | Location | "Excerpt"
-    const structured = line.match(/^[-*]\s+\[\^?([^\]]+)\]\s+([^|]+?)(?:\s*\|\s*([^|]+?))?(?:\s*\|\s*(.+))?$/);
-    if (structured) {
-      citations.push({
-        id: structured[1].trim(),
-        source: structured[2].trim(),
-        location: (structured[3] ?? "section").trim(),
-        excerpt: (structured[4] ?? "").trim().replace(/^["']|["']$/g, ""),
-      });
+    if (/^##\s+Sources(?:\s*&\s*Citations)?\s*$/i.test(rawLine.trim())) {
+      inSources = true;
+      continue;
     }
+    if (inSources && /^#{1,2}\s+/.test(rawLine.trim())) {
+      break;
+    }
+    if (!inSources) continue;
+
+    const line = rawLine.trim();
+    // Linear O(N) parsing: - [^1] Source Name | Location | "Excerpt"
+    const prefix = line.match(/^[-*]\s+\[\^?([^\]]+)\]\s+(.+)$/);
+    if (!prefix) continue;
+
+    const id = prefix[1].trim();
+    const parts = prefix[2].split("|").map((p) => p.trim());
+    const source = parts[0] ?? "";
+    if (!source) continue;
+
+    const location = parts.length >= 2 && parts[1] ? parts[1] : "section";
+    const excerpt =
+      parts.length >= 3
+        ? parts
+            .slice(2)
+            .join(" | ")
+            .trim()
+            .replace(/^["']|["']$/g, "")
+        : "";
+
+    citations.push({ id, source, location, excerpt });
   }
   return citations;
 }
@@ -51,9 +122,17 @@ export interface ParsedMarkdown {
 }
 
 export function parseFrontmatter(raw: string): ParsedMarkdown {
-  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  const normalizedRaw = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
+
+  // Handle empty frontmatter: ---\n---\nbody
+  const emptyMatch = normalizedRaw.match(/^---\r?\n---(?:\r?\n|$)([\s\S]*)$/);
+  if (emptyMatch) {
+    return { meta: {}, body: emptyMatch[1] };
+  }
+
+  const match = normalizedRaw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/);
   if (!match) {
-    return { meta: {}, body: raw };
+    return { meta: {}, body: normalizedRaw };
   }
 
   const yamlBlock = match[1];
@@ -61,34 +140,43 @@ export function parseFrontmatter(raw: string): ParsedMarkdown {
   const meta: Record<string, unknown> = {};
 
   let currentArrayKey: string | null = null;
-  for (const rawLine of yamlBlock.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
+  let pendingEmptyKey: string | null = null;
 
-    if (line.startsWith("- ") && currentArrayKey) {
-      const arr = (meta[currentArrayKey] as string[]) ?? [];
-      arr.push(stripQuotes(line.slice(2).trim()));
-      meta[currentArrayKey] = arr;
+  for (const rawLine of yamlBlock.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+
+    const isIndented = /^\s+/.test(rawLine);
+
+    if (trimmed.startsWith("- ") && (currentArrayKey || pendingEmptyKey)) {
+      const targetKey: string = currentArrayKey ?? pendingEmptyKey!;
+      currentArrayKey = targetKey;
+      pendingEmptyKey = null;
+      const arr = Array.isArray(meta[targetKey]) ? (meta[targetKey] as string[]) : [];
+      arr.push(unescapeYamlScalar(trimmed.slice(2).trim()));
+      meta[targetKey] = arr;
       continue;
     }
 
+    // Ignore indented nested YAML properties so they never overwrite top-level keys
+    if (isIndented) continue;
+
     currentArrayKey = null;
-    const colonIdx = line.indexOf(":");
+    pendingEmptyKey = null;
+
+    const colonIdx = rawLine.indexOf(":");
     if (colonIdx === -1) continue;
 
-    const key = line.slice(0, colonIdx).trim();
-    const val = line.slice(colonIdx + 1).trim();
+    const key = rawLine.slice(0, colonIdx).trim();
+    const val = rawLine.slice(colonIdx + 1).trim();
 
     if (val === "") {
-      meta[key] = [];
-      currentArrayKey = key;
+      meta[key] = "";
+      pendingEmptyKey = key;
     } else if (val.startsWith("[") && val.endsWith("]")) {
-      const inner = val.slice(1, -1).trim();
-      meta[key] = inner
-        ? inner.split(",").map((s) => stripQuotes(s.trim())).filter(Boolean)
-        : [];
+      meta[key] = parseFlowArray(val.slice(1, -1));
     } else {
-      meta[key] = stripQuotes(val);
+      meta[key] = unescapeYamlScalar(val);
     }
   }
 
@@ -105,15 +193,78 @@ export function parseFrontmatter(raw: string): ParsedMarkdown {
   };
 }
 
-function stripQuotes(s: string): string {
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1);
+function parseFlowArray(inner: string): string[] {
+  const items: string[] = [];
+  let buf = "";
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote === '"') {
+      buf += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        quote = null;
+      }
+      continue;
+    }
+    if (quote === "'") {
+      buf += ch;
+      if (ch === "'") {
+        if (inner[i + 1] === "'") {
+          buf += inner[i + 1];
+          i++;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      buf += ch;
+    } else if (ch === ",") {
+      const val = unescapeYamlScalar(buf.trim());
+      if (val !== "") items.push(val);
+      buf = "";
+    } else {
+      buf += ch;
+    }
+  }
+
+  const last = unescapeYamlScalar(buf.trim());
+  if (last !== "") items.push(last);
+  return items;
+}
+
+function unescapeYamlScalar(s: string): string {
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(s);
+      if (typeof parsed === "string") return parsed;
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).replace(/''/g, "'");
   }
   return s;
 }
 
 function yamlEscape(s: string): string {
-  if (/[:#\[\]{}",\n]/.test(s) || s.trim() !== s) {
+  if (
+    s === "" ||
+    /[:#\[\]{}",'\\\r\n]/.test(s) ||
+    /^[-?!&*|>%@`]/.test(s) ||
+    /^(?:true|false|null|~)$/i.test(s) ||
+    s.trim() !== s
+  ) {
     return JSON.stringify(s);
   }
   return s;
@@ -136,7 +287,8 @@ export function serializeMarkdown(meta: WikiPageMeta, body: string): string {
 }
 
 export function inferTitleFromBody(body: string, fallbackSlug: string): string {
-  const h1 = body.match(/^#\s+(.+)$/m);
+  const cleaned = stripFencedCodeBlocks(body);
+  const h1 = cleaned.match(/^#\s+(.+)$/m);
   if (h1) return h1[1].trim();
   return fallbackSlug
     .split("-")

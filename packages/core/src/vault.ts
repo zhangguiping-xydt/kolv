@@ -42,6 +42,7 @@ export class KolvVault {
 
   private db: KolvIndexDB | null = null;
   private pageCache = new Map<string, WikiPage>();
+  private indexed = false;
 
   constructor(rootDir: string) {
     this.rootDir = path.resolve(rootDir);
@@ -121,12 +122,23 @@ export class KolvVault {
     fs.mkdirSync(this.wikiDir, { recursive: true });
     const files: string[] = [];
     this.collectMarkdownFiles(this.wikiDir, files);
+    files.sort((a, b) => a.localeCompare(b));
 
+    const usedSlugs = new Set<string>();
     const parsedPages: WikiPage[] = [];
     for (const filePath of files) {
       const rawMarkdown = fs.readFileSync(filePath, "utf8");
       const rel = path.relative(this.wikiDir, filePath).replace(/\\/g, "/");
-      const slug = slugify(rel.replace(/\.md$/i, "").replace(/\//g, "-"));
+      const baseSlug = slugify(rel.replace(/\.md$/i, "").replace(/\//g, "-"));
+      let slug = baseSlug;
+      if (usedSlugs.has(slug)) {
+        let suffix = 2;
+        while (usedSlugs.has(`${baseSlug}-${suffix}`)) {
+          suffix++;
+        }
+        slug = `${baseSlug}-${suffix}`;
+      }
+      usedSlugs.add(slug);
       const { meta, body } = parseFrontmatter(rawMarkdown);
       const title = meta.title || inferTitleFromBody(body, slug);
       const links = extractWikiLinks(body);
@@ -169,27 +181,42 @@ export class KolvVault {
     }
 
     this.getDB().rebuild(parsedPages);
+    this.indexed = true;
     return parsedPages;
   }
 
-  listPages(): WikiPage[] {
-    if (this.pageCache.size === 0) {
+  private ensureIndexed(): void {
+    if (!this.indexed) {
       this.reindex();
     }
+  }
+
+  listPages(): WikiPage[] {
+    this.ensureIndexed();
     return Array.from(this.pageCache.values()).sort((a, b) => a.title.localeCompare(b.title));
   }
 
   getPage(slug: string): WikiPage | null {
-    if (this.pageCache.size === 0) {
-      this.reindex();
-    }
+    this.ensureIndexed();
     return this.pageCache.get(slugify(slug)) ?? null;
   }
 
   savePage(slug: string, rawMarkdown: string, commitMessage?: string): WikiPage {
+    this.ensureIndexed();
     const cleanSlug = slugify(slug);
-    const filePath = path.join(this.wikiDir, `${cleanSlug}.md`);
-    fs.mkdirSync(this.wikiDir, { recursive: true });
+    const existing = this.pageCache.get(cleanSlug);
+    const resolvedWikiDir = path.resolve(this.wikiDir);
+    let filePath = path.resolve(this.wikiDir, `${cleanSlug}.md`);
+    if (existing?.path) {
+      const existingResolved = path.resolve(existing.path);
+      if (existingResolved.startsWith(resolvedWikiDir + path.sep)) {
+        filePath = existingResolved;
+      }
+    }
+    if (!filePath.startsWith(resolvedWikiDir + path.sep)) {
+      throw new Error(`Invalid wiki page path for slug: ${slug}`);
+    }
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, rawMarkdown.trimEnd() + "\n", "utf8");
     this.reindex();
     if (commitMessage) {
@@ -201,12 +228,12 @@ export class KolvVault {
   }
 
   search(query: string, limit = 10): SearchHit[] {
-    if (this.pageCache.size === 0) this.reindex();
+    this.ensureIndexed();
     return this.getDB().search(query, limit);
   }
 
   getNeighbors(slug: string, depth = 1): { pages: WikiPage[]; edges: Array<{ source: string; target: string }> } {
-    if (this.pageCache.size === 0) this.reindex();
+    this.ensureIndexed();
     const { slugs, edges } = this.getDB().getNeighbors(slugify(slug), depth);
     const pages = slugs.map((s) => this.pageCache.get(s)).filter((p): p is WikiPage => Boolean(p));
     return { pages, edges };
@@ -247,7 +274,7 @@ export class KolvVault {
         category: page.category,
         tags: page.tags,
         summary: page.summary,
-        degree: page.links.filter((l) => validSlugs.has(l)).length + page.backlinks.length,
+        degree: page.links.filter((l) => l !== page.slug && validSlugs.has(l)).length + page.backlinks.length,
         citationCount: page.citations.length,
         hasPendingProposal: pending.length > 0,
         hasContradiction: pending.some((p) => p.contradictions.length > 0),
@@ -279,7 +306,7 @@ export class KolvVault {
     const emit = options?.onEvent ?? (() => {});
     const autoMergeClean = options?.autoMergeClean ?? false;
     const config = this.getConfig();
-    const existingPages = this.listPages();
+    let existingPages = this.listPages();
 
     emit({ stage: "scan", message: `Scanning ${inputs.length} input source(s)...`, progress: 10 });
 
@@ -294,6 +321,7 @@ export class KolvVault {
     const proposals: ReviewProposal[] = [];
     const autoMerged: CompileResult["autoMerged"] = [];
     const heldForReview: ReviewProposal[] = [];
+    const sourceProposalIds = new Map<string, { origin: string; contentHash: string; ids: string[]; mergedAny: boolean }>();
 
     for (let idx = 0; idx < allSources.length; idx++) {
       const source = allSources[idx];
@@ -331,7 +359,16 @@ export class KolvVault {
         progress: Math.max(94, Math.min(98, baseProgress + 20)),
       });
 
+      const trackedIds: string[] = [];
+      let mergedAny = false;
+
       for (const c of candidates) {
+        const cleanTarget = slugify(c.targetSlug);
+        const supersededIds = new Set(
+          this.listProposals("pending")
+            .filter((p) => p.targetSlug === cleanTarget)
+            .map((p) => p.id)
+        );
         const proposal = this.stageProposal({
           targetSlug: c.targetSlug,
           title: c.title,
@@ -344,6 +381,15 @@ export class KolvVault {
           sources: c.sources,
         });
 
+        if (supersededIds.size > 0) {
+          for (let k = proposals.length - 1; k >= 0; k--) {
+            if (supersededIds.has(proposals[k].id)) proposals.splice(k, 1);
+          }
+          for (let k = heldForReview.length - 1; k >= 0; k--) {
+            if (supersededIds.has(heldForReview[k].id)) heldForReview.splice(k, 1);
+          }
+        }
+
         // Smart Auto-Merge: clean updates merge straight into wiki/ with Git snapshot; contradictions always stop for human review
         if (autoMergeClean && proposal.contradictions.length === 0) {
           const accepted = this.acceptProposal(proposal.id);
@@ -354,14 +400,30 @@ export class KolvVault {
             title: accepted.page.title,
             action: accepted.proposal.action,
           });
+          mergedAny = true;
+          existingPages = this.listPages();
         } else {
           proposals.push(proposal);
           heldForReview.push(proposal);
+          trackedIds.push(proposal.id);
         }
       }
 
-      this.getDB().setSourceHash(source.origin, source.contentHash);
+      sourceProposalIds.set(`${idx}:${source.origin}`, {
+        origin: source.origin,
+        contentHash: source.contentHash,
+        ids: trackedIds,
+        mergedAny,
+      });
       processedSources++;
+    }
+
+    const survivingPendingIds = new Set(heldForReview.map((p) => p.id));
+    for (const entry of sourceProposalIds.values()) {
+      const hasSurvivingProposal = entry.ids.some((id) => survivingPendingIds.has(id));
+      if (entry.mergedAny || hasSurvivingProposal || entry.ids.length === 0) {
+        this.getDB().setSourceHash(entry.origin, entry.contentHash);
+      }
     }
 
     const doneMsg = autoMergeClean
@@ -384,6 +446,18 @@ export class KolvVault {
     return { processedSources, skippedSources, proposals, autoMerged, heldForReview };
   }
 
+  private resolveProposalPath(id: string): string {
+    if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
+      throw new Error(`Invalid proposal id: ${String(id)}`);
+    }
+    const baseDir = path.resolve(this.proposalsDir);
+    const resolved = path.resolve(baseDir, `${id}.json`);
+    if (!resolved.startsWith(baseDir + path.sep)) {
+      throw new Error(`Invalid proposal path: ${id}`);
+    }
+    return resolved;
+  }
+
   stageProposal(params: {
     targetSlug: string;
     title: string;
@@ -397,14 +471,17 @@ export class KolvVault {
   }): ReviewProposal {
     fs.mkdirSync(this.proposalsDir, { recursive: true });
     const slug = slugify(params.targetSlug);
-    // Deduplicate: replace any older pending proposal targeting the exact same wiki page
-    for (const prev of this.listProposals("pending")) {
-      if (prev.targetSlug === slug) {
-        try {
-          fs.rmSync(path.join(this.proposalsDir, `${prev.id}.json`), { force: true });
-        } catch {
-          // ignore
+    // Deduplicate using real directory entries (never untrusted JSON .id)
+    for (const file of fs.readdirSync(this.proposalsDir).filter((f) => f.endsWith(".json"))) {
+      const fullPath = path.resolve(this.proposalsDir, file);
+      if (!fullPath.startsWith(path.resolve(this.proposalsDir) + path.sep)) continue;
+      try {
+        const prev = JSON.parse(fs.readFileSync(fullPath, "utf8")) as ReviewProposal;
+        if (prev.status === "pending" && prev.targetSlug === slug) {
+          fs.rmSync(fullPath, { force: true });
         }
+      } catch {
+        // skip corrupted file
       }
     }
     const existing = this.getPage(slug);
@@ -433,7 +510,7 @@ export class KolvVault {
     };
 
     fs.writeFileSync(
-      path.join(this.proposalsDir, `${proposal.id}.json`),
+      this.resolveProposalPath(proposal.id),
       JSON.stringify(proposal, null, 2) + "\n",
       "utf8"
     );
@@ -454,22 +531,24 @@ export class KolvVault {
     const slug = slugify(params.slug || params.title);
     const existing = this.getPage(slug);
     const now = new Date().toISOString();
+    const resolvedTitle = params.title || existing?.title || slug;
+    const cleanBody = parseFrontmatter(params.body).body;
     const newContent = serializeMarkdown(
       {
         slug,
-        title: params.title || existing?.title || slug,
+        title: resolvedTitle,
         category: params.category || existing?.category || "Agent Learnings",
         tags: Array.from(new Set([...(existing?.tags ?? []), ...(params.tags ?? ["mcp", "agent"])])),
         summary: params.summary || params.reason,
         updatedAt: now,
         sources: Array.from(new Set([...(existing?.sources ?? []), params.sourceRef || params.agentName || "mcp-agent"])),
       },
-      params.body
+      cleanBody
     );
 
     return this.stageProposal({
       targetSlug: slug,
-      title: params.title,
+      title: resolvedTitle,
       reason: params.reason,
       proposedBy: params.agentName || "MCP Coding Agent",
       newContent,
@@ -493,33 +572,69 @@ export class KolvVault {
   }
 
   getProposal(id: string): ReviewProposal | null {
-    const file = path.join(this.proposalsDir, `${id}.json`);
+    let file: string;
+    try {
+      file = this.resolveProposalPath(id);
+    } catch {
+      return null;
+    }
     if (!fs.existsSync(file)) return null;
     return JSON.parse(fs.readFileSync(file, "utf8")) as ReviewProposal;
   }
 
-  acceptProposal(id: string, editedContent?: string): { proposal: ReviewProposal; page: WikiPage } {
-    const proposal = this.getProposal(id);
-    if (!proposal) throw new Error(`Proposal not found: ${id}`);
+  acceptProposal(
+    id: string,
+    editedContent?: string,
+    options?: { force?: boolean }
+  ): { proposal: ReviewProposal; page: WikiPage } {
+    const file = this.resolveProposalPath(id);
+    if (!fs.existsSync(file)) throw new Error(`Proposal not found: ${id}`);
+    const proposal = JSON.parse(fs.readFileSync(file, "utf8")) as ReviewProposal;
+
+    if (proposal.status !== "pending") {
+      throw new Error(`Proposal ${id} is already ${proposal.status}`);
+    }
+
+    if (!options?.force) {
+      const currentRaw = this.getPage(proposal.targetSlug)?.rawMarkdown ?? "";
+      const normCurrent = currentRaw.replace(/\r\n/g, "\n").trimEnd();
+      const normExpected = (proposal.oldContent ?? "").replace(/\r\n/g, "\n").trimEnd();
+      if (normCurrent !== normExpected) {
+        throw new Error(
+          `Stale proposal ${id}: page "${proposal.targetSlug}" was modified after this proposal was staged. Re-compile or pass force: true to overwrite.`
+        );
+      }
+    }
 
     const finalContent = editedContent ?? proposal.newContent;
+    if (editedContent !== undefined) {
+      const recomputed = computeLineDiff(proposal.oldContent ?? "", finalContent);
+      proposal.diffLines = recomputed.lines;
+      proposal.stats = { additions: recomputed.additions, deletions: recomputed.deletions };
+      proposal.citations = extractCitations(finalContent);
+    }
+
     const page = this.savePage(
       proposal.targetSlug,
       finalContent,
-      `kolv(${proposal.action}): ${proposal.title} [${proposal.id}]`
+      `kolv(${proposal.action}): ${proposal.title} [${id}]`
     );
 
     proposal.status = "accepted";
     proposal.newContent = finalContent;
-    fs.writeFileSync(path.join(this.proposalsDir, `${proposal.id}.json`), JSON.stringify(proposal, null, 2) + "\n", "utf8");
+    fs.writeFileSync(file, JSON.stringify(proposal, null, 2) + "\n", "utf8");
     return { proposal, page };
   }
 
   rejectProposal(id: string): ReviewProposal {
-    const proposal = this.getProposal(id);
-    if (!proposal) throw new Error(`Proposal not found: ${id}`);
+    const file = this.resolveProposalPath(id);
+    if (!fs.existsSync(file)) throw new Error(`Proposal not found: ${id}`);
+    const proposal = JSON.parse(fs.readFileSync(file, "utf8")) as ReviewProposal;
+    if (proposal.status !== "pending") {
+      throw new Error(`Proposal ${id} is already ${proposal.status}`);
+    }
     proposal.status = "rejected";
-    fs.writeFileSync(path.join(this.proposalsDir, `${proposal.id}.json`), JSON.stringify(proposal, null, 2) + "\n", "utf8");
+    fs.writeFileSync(file, JSON.stringify(proposal, null, 2) + "\n", "utf8");
     return proposal;
   }
 
@@ -562,11 +677,19 @@ export class KolvVault {
   }
 
   getGitHistory(limit = 10): Array<{ hash: string; date: string; message: string }> {
+    if (!fs.existsSync(path.join(this.rootDir, ".git"))) return [];
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(Number(limit) || 10)));
     try {
       const out = execFileSync(
         "git",
-        ["log", `-n`, String(limit), "--pretty=format:%h|%ad|%s", "--date=short"],
-        { cwd: this.rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+        ["log", "-n", String(safeLimit), "--pretty=format:%h|%ad|%s", "--date=short"],
+        {
+          cwd: this.rootDir,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: 10_000,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        }
       );
       return out
         .split("\n")
@@ -580,16 +703,45 @@ export class KolvVault {
     }
   }
 
+  commitSnapshot(message: string): void {
+    this.tryGitCommit(message);
+  }
+
   private tryGitCommit(message: string): void {
     const config = this.getConfig();
     if (!config.autoGitCommit) return;
     if (!fs.existsSync(path.join(this.rootDir, ".git"))) return;
+    const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
     try {
-      execFileSync("git", ["add", "wiki"], { cwd: this.rootDir, stdio: "ignore" });
+      execFileSync("git", ["add", "--", "wiki"], {
+        cwd: this.rootDir,
+        stdio: "ignore",
+        timeout: 10_000,
+        env: gitEnv,
+      });
       execFileSync(
         "git",
-        ["-c", "user.name=Kolv Compiler", "-c", "user.email=kolv@local", "commit", "-m", message],
-        { cwd: this.rootDir, stdio: "ignore" }
+        [
+          "-c",
+          "user.name=Kolv Compiler",
+          "-c",
+          "user.email=kolv@local",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "--no-verify",
+          "--only",
+          "-m",
+          message,
+          "--",
+          "wiki",
+        ],
+        {
+          cwd: this.rootDir,
+          stdio: "ignore",
+          timeout: 10_000,
+          env: gitEnv,
+        }
       );
     } catch {
       // nothing to commit or git unavailable

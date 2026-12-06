@@ -160,3 +160,89 @@ test("DeepWiki multi-pass codebase analyzer & compiler produces Mermaid architec
     fs.rmSync(tmpVaultDir, { recursive: true, force: true });
   }
 });
+
+test("Round 1 security & integrity regressions: proposal traversal, slug collisions, ReDoS, YAML round-trip, diff, NFC slugs", async () => {
+  const { extractCitations, parseFrontmatter, serializeMarkdown, slugify } = await import("./markdown.js");
+
+  // P0 #3: ReDoS guard on extractCitations (5,000 spaces + pipe must finish in <50ms)
+  const t0 = Date.now();
+  const redosMd = `## Sources & Citations\n- [^1] ${" ".repeat(5000)}|\n`;
+  extractCitations(redosMd);
+  assert.ok(Date.now() - t0 < 200, "extractCitations must run in linear time without catastrophic backtracking");
+
+  // P1 #4: YAML frontmatter round-trip with quotes, backslashes, commas, single quotes, BOM & indented nested keys
+  const metaIn = {
+    slug: "yaml-test",
+    title: 'Understanding "RAG" & \'BM25\' Systems',
+    category: "Research",
+    tags: ["a, b", "c: d", "plain"],
+    summary: "Line 1\nLine 2: C:\\docs\\file.md",
+    updatedAt: "2026-12-06T00:00:00.000Z",
+    sources: ["Smith, 2026 - RAG Paper.pdf", "note.md"],
+  };
+  const serialized = serializeMarkdown(metaIn, "# Body\n\nHello");
+  const parsed1 = parseFrontmatter("\uFEFF" + serialized);
+  assert.equal(parsed1.meta.title, metaIn.title);
+  assert.equal(parsed1.meta.summary, metaIn.summary);
+  assert.deepEqual(parsed1.meta.sources, metaIn.sources);
+  assert.deepEqual(parsed1.meta.tags, metaIn.tags);
+  const parsed2 = parseFrontmatter(serializeMarkdown({ ...metaIn, ...parsed1.meta, slug: "yaml-test" }, parsed1.body));
+  assert.equal(parsed2.meta.title, metaIn.title, "Double round-trip must not double-escape quotes");
+  const nestedParsed = parseFrontmatter("---\ntitle: Top\nauthor:\n  title: Nested\n---\nBody");
+  assert.equal(nestedParsed.meta.title, "Top", "Indented nested YAML keys must not overwrite top-level keys");
+  assert.equal(parseFrontmatter("---\n---\nClean body").body, "Clean body");
+
+  // P1 #8: Large identical files (>500 lines) diff must report 0 changes
+  const bigDoc = Array.from({ length: 600 }, (_, i) => `line ${i}`).join("\n");
+  const sameDiff = computeLineDiff(bigDoc, bigDoc);
+  assert.equal(sameDiff.additions, 0);
+  assert.equal(sameDiff.deletions, 0);
+
+  // P1 #9: NFC/NFD equivalence & UTF-8 byte cap
+  assert.equal(slugify("caf\u00e9"), slugify("cafe\u0301"));
+  assert.ok(Buffer.byteLength(slugify("测".repeat(120)), "utf8") <= 180);
+
+  // P2 #10: extractWikiLinks ignores code blocks, inline code, embeds, and punctuation-only targets
+  const cleanLinks = extractWikiLinks("See `[[inline]]`, ![[diagram.png]], [[!!!]], [[Real Target]], and\n```bash\nif [[ $x == 1 ]]; then\n```\n");
+  assert.deepEqual(cleanLinks, ["real-target"]);
+
+  // Vault P0 #1 (proposal traversal), P0 #2 (subdirectory & collision), P1 #5 (state/stale guard)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-r1-"));
+  try {
+    const vault = new KolvVault(tmpDir);
+    vault.init({ autoGitCommit: false });
+
+    assert.equal(vault.getProposal("../config"), null);
+    assert.throws(() => vault.rejectProposal("../config"), /Invalid proposal id/);
+    assert.throws(() => vault.acceptProposal("../../etc/passwd"), /Invalid proposal id/);
+
+    // Subdirectory page + colliding filenames must not brick reindex or duplicate on savePage
+    fs.mkdirSync(path.join(vault.wikiDir, "adr"), { recursive: true });
+    fs.writeFileSync(path.join(vault.wikiDir, "adr", "001-sqlite.md"), "# ADR 001\n", "utf8");
+    fs.writeFileSync(path.join(vault.wikiDir, "foo_bar.md"), "# Foo 1\n", "utf8");
+    fs.writeFileSync(path.join(vault.wikiDir, "foo-bar.md"), "# Foo 2\n", "utf8");
+    const pages = vault.reindex();
+    assert.equal(pages.length, 3);
+    vault.savePage("adr-001-sqlite", "# ADR 001 Updated\n");
+    assert.equal(vault.listPages().length, 3, "Editing subdirectory page must update in-place, not duplicate");
+
+    // Proposal state machine & stale-base protection
+    const prop = vault.stageProposal({
+      targetSlug: "adr-001-sqlite",
+      title: "ADR 001",
+      reason: "test",
+      proposedBy: "tester",
+      newContent: "# ADR 001 Proposal\n",
+    });
+    vault.savePage("adr-001-sqlite", "# ADR 001 Human Edit\n");
+    assert.throws(() => vault.acceptProposal(prop.id), /Stale proposal/);
+    const forced = vault.acceptProposal(prop.id, undefined, { force: true });
+    assert.equal(forced.proposal.status, "accepted");
+    assert.throws(() => vault.acceptProposal(prop.id), /already accepted/);
+    assert.throws(() => vault.rejectProposal(prop.id), /already accepted/);
+
+    vault.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

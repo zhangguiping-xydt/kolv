@@ -7,10 +7,14 @@ export type DemoVaultKind = "ai-research" | "codebase-wiki";
 
 export function seedDemoVault(targetDir: string, kind: DemoVaultKind): KolvVault {
   const vault = new KolvVault(targetDir);
-  const alreadySeeded = fs.existsSync(path.join(targetDir, ".kolv", "seeded-v2.flag"));
-  if (alreadySeeded) {
-    vault.reindex();
-    return vault;
+  const flagPath = path.join(targetDir, ".kolv", "seeded-v2.flag");
+  if (fs.existsSync(flagPath)) {
+    const flagContent = fs.readFileSync(flagPath, "utf8").trim();
+    const firstLine = flagContent.split(/\r?\n/)[0]?.trim();
+    if (firstLine === kind || (firstLine !== "ai-research" && firstLine !== "codebase-wiki")) {
+      vault.reindex();
+      return vault;
+    }
   }
 
   vault.init({
@@ -284,6 +288,7 @@ Compiling large corpora with a single frontier model is slow and expensive. Spli
 
     // Clean non-conflicting compilation lands directly in wiki/ (matching Smart Auto-Merge behavior)
     vault.savePage("tiered-llm-compilation", newAgentMemoryPage);
+    vault.commitSnapshot("kolv(init): seed AI research demo vault");
   } else {
     // Codebase Living Wiki Demo
     const pages = [
@@ -456,6 +461,7 @@ Always pass \`-c user.name=... -c user.email=...\` when auto-committing inside [
       );
       vault.savePage(p.slug, md);
     }
+    vault.commitSnapshot("kolv(init): seed codebase wiki demo vault");
 
     // Stage a realistic stale-doc contradiction alert from a PR!
     const updatedAdr = serializeMarkdown(
@@ -512,7 +518,7 @@ Use Node 22.5+ built-in \`node:sqlite\` with \`FTS5\` and **mandatory \`PRAGMA j
     });
   }
 
-  fs.writeFileSync(path.join(targetDir, ".kolv", "seeded-v2.flag"), new Date().toISOString() + "\n", "utf8");
+  fs.writeFileSync(flagPath, `${kind}\n${new Date().toISOString()}\n`, "utf8");
   vault.reindex();
   return vault;
 }
