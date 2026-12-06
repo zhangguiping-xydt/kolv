@@ -52,9 +52,9 @@ test("KolvVault full lifecycle: seed, search, graph, compile, diff review, accep
     assert.equal(uploaded.proposals.length, 1);
 
     const graph = vault.getGraph();
-    assert.ok(graph.nodes.length >= 7);
+    assert.ok(graph.nodes.length >= 8);
     assert.ok(graph.edges.length >= 8);
-    assert.ok(graph.stats.pendingProposals >= 2);
+    assert.ok(graph.stats.pendingProposals >= 1);
     assert.ok(graph.stats.contradictionCount >= 1);
 
     // Compile a new text note locally (zero API key)

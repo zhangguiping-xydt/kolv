@@ -282,16 +282,8 @@ Compiling large corpora with a single frontier model is slow and expensive. Spli
 - [^1] Claude Code Session Log | Cost Benchmark | "Tiered compilation reduced per-100-page compile cost from $4.20 to $0.91 with zero drop in citation precision."`
     );
 
-    vault.stageProposal({
-      targetSlug: "tiered-llm-compilation",
-      title: "Tiered LLM Compilation Strategy",
-      action: "create",
-      reason: "Proposed by Claude Code via MCP after running cost benchmarks on 100-page PDF ingestion.",
-      proposedBy: "Claude Code (via MCP)",
-      newContent: newAgentMemoryPage,
-      sources: ["claude-code-session-2026-12.md"],
-      contradictions: [],
-    });
+    // Clean non-conflicting compilation lands directly in wiki/ (matching Smart Auto-Merge behavior)
+    vault.savePage("tiered-llm-compilation", newAgentMemoryPage);
   } else {
     // Codebase Living Wiki Demo
     const pages = [
