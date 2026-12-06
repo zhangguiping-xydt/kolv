@@ -56,7 +56,8 @@ const IGNORED_DIRS = new Set([
   "benchmarks",
 ]);
 
-const HIGH_PRIORITY_ROOTS = new Set(["src", "packages", "crates", "core", "server", "cli", "lib", "libs", "services", "api", "extensions"]);
+const TIER0_CORE_ROOTS = new Set(["src", "packages", "core", "crates", "server", "cli", "lib", "libs", "services", "api", "internal", "cmd"]);
+const TIER1_EXTENSION_ROOTS = new Set(["apps", "extensions", "plugins", "modules"]);
 const MAX_TOTAL_FILES = 2500;
 const MAX_FILES_PER_MODULE = 120;
 
@@ -249,8 +250,8 @@ export function analyzeCodebaseDeep(repoDir: string, explicitTitle?: string): De
     totalLines += lineCount;
     const clipped = content.slice(0, 24_000);
 
-    const exports = extractSymbols(clipped);
-    const routes = extractApiRoutes(clipped);
+    const exports = extractSymbols(clipped, rf.ext);
+    const routes = extractApiRoutes(clipped, rf.ext);
     const rawImports = extractImports(clipped, rf.ext);
     const resolvedImports = resolveImportTargets(
       rf.relPath,
@@ -489,23 +490,108 @@ function deriveModuleKey(relPath: string): string {
   return segs[0];
 }
 
-function extractSymbols(content: string): string[] {
+/**
+ * Linear O(N) comment stripper preserving string literals and line count so commented-out
+ * imports/exports never create ghost dependency edges or phantom symbols.
+ */
+export function stripCommentsPreserveLines(content: string, ext: string): string {
+  const isHashLang = ext === ".py" || ext === ".rb";
+  const isCStyle = !isHashLang;
+  let out = "";
+  let i = 0;
+  const n = content.length;
+
+  while (i < n) {
+    const ch = content[i];
+    const next = i + 1 < n ? content[i + 1] : "";
+
+    // Preserve string / template literals intact (skipping escapes)
+    if (ch === '"' || ch === "'" || (isCStyle && ch === "`")) {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = content[i];
+        out += c;
+        if (c === "\\" && i + 1 < n) {
+          i++;
+          out += content[i];
+        } else if (c === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // C-style line comment //
+    if (isCStyle && ch === "/" && next === "/") {
+      i += 2;
+      while (i < n && content[i] !== "\n") i++;
+      continue;
+    }
+
+    // C-style block comment /* ... */ (preserve newlines)
+    if (isCStyle && ch === "/" && next === "*") {
+      i += 2;
+      while (i < n) {
+        if (content[i] === "*" && i + 1 < n && content[i + 1] === "/") {
+          i += 2;
+          break;
+        }
+        if (content[i] === "\n") out += "\n";
+        i++;
+      }
+      continue;
+    }
+
+    // Hash line comment # (Python/Ruby)
+    if (isHashLang && ch === "#") {
+      i++;
+      while (i < n && content[i] !== "\n") i++;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function extractSymbols(content: string, ext = ".ts"): string[] {
+  const clean = stripCommentsPreserveLines(content, ext);
   const symbols = new Set<string>();
   const regex =
-    /(?:export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|interface|type|enum)\s+|pub\s+(?:async\s+)?(?:fn|struct|enum|trait)\s+|func\s+(?:\([^)]+\)\s+)?|def\s+|class\s+)([A-Za-z_][A-Za-z0-9_]*)/g;
+    /(?:export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function|class|const|interface|type|enum)\s+|pub(?:\(crate\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type)\s+|func\s+(?:\([^)]+\)\s+)?|def\s+|class\s+)([A-Za-z_][A-Za-z0-9_]*)/g;
   let m: RegExpExecArray | null;
-  while ((m = regex.exec(content)) !== null) {
+  while ((m = regex.exec(clean)) !== null) {
     if (m[1] && m[1].length > 1) symbols.add(m[1]);
     if (symbols.size >= 16) break;
+  }
+  // Also capture explicit named re-export lists: `export { Foo, Bar as Baz }`
+  if (symbols.size < 16 && [".ts", ".tsx", ".js", ".jsx", ".mjs"].includes(ext)) {
+    for (const block of clean.matchAll(/^[ \t]*export[ \t]+(?:type[ \t]+)?\{([^};'"`]{1,320})\}/gm)) {
+      for (const item of block[1].split(",")) {
+        const parts = item.trim().split(/\s+as\s+/i);
+        const exported = (parts[1] || parts[0] || "").replace(/^type\s+/i, "").trim();
+        if (/^[A-Za-z_][A-Za-z0-9_]+$/.test(exported)) {
+          symbols.add(exported);
+          if (symbols.size >= 16) break;
+        }
+      }
+      if (symbols.size >= 16) break;
+    }
   }
   return Array.from(symbols);
 }
 
-function extractApiRoutes(content: string): string[] {
+function extractApiRoutes(content: string, ext = ".ts"): string[] {
+  const clean = stripCommentsPreserveLines(content, ext);
   const routes = new Set<string>();
   const regex = /(?:pathname\s*===\s*|app\.(?:get|post|put|patch|delete)\s*\(\s*|router\.(?:get|post|put|patch|delete)\s*\(\s*)["'`](\/api\/[^"'`]+|\/[a-zA-Z0-9_/:.-]+)["'`]/g;
   let m: RegExpExecArray | null;
-  while ((m = regex.exec(content)) !== null) {
+  while ((m = regex.exec(clean)) !== null) {
     if (m[1]) routes.add(m[1]);
     if (routes.size >= 10) break;
   }
@@ -513,39 +599,40 @@ function extractApiRoutes(content: string): string[] {
 }
 
 function extractImports(content: string, ext: string): string[] {
+  const clean = stripCommentsPreserveLines(content, ext);
   const imports = new Set<string>();
   if ([".ts", ".tsx", ".js", ".jsx", ".mjs"].includes(ext)) {
     // Line-anchored, clause-bounded regex prevents O(N^2) backtracking & cross-statement false positives
-    for (const m of content.matchAll(
+    for (const m of clean.matchAll(
       /^[ \t]*(?:import|export)[ \t]+(?:type[ \t]+)?(?:[^;'"\r\n]{0,180}?\bfrom[ \t]+)?["']([^"'\r\n]+)["']/gm
     )) {
       if (m[1]) imports.add(m[1]);
     }
-    // Multiline destructured imports: import {\n a, b \n} from "spec"
-    for (const m of content.matchAll(
+    // Multiline destructured imports/re-exports: import/export {\n a, b \n} from "spec"
+    for (const m of clean.matchAll(
       /^[ \t]*(?:import|export)[ \t]+(?:type[ \t]+)?\{[^};'"`]{1,400}\}[ \t]*from[ \t]+["']([^"'\r\n]+)["']/gm
     )) {
       if (m[1]) imports.add(m[1]);
     }
-    for (const m of content.matchAll(/(?:import|require)\(\s*["']([^"'\r\n]+)["']\s*\)/g)) {
+    for (const m of clean.matchAll(/(?:import|require)\(\s*["']([^"'\r\n]+)["']\s*\)/g)) {
       if (m[1]) imports.add(m[1]);
     }
   } else if (ext === ".py") {
-    for (const m of content.matchAll(/^[ \t]*(?:from[ \t]+([A-Za-z0-9_.]+)[ \t]+import|import[ \t]+([A-Za-z0-9_.]+))/gm)) {
+    for (const m of clean.matchAll(/^[ \t]*(?:from[ \t]+([A-Za-z0-9_.]+)[ \t]+import|import[ \t]+([A-Za-z0-9_.]+))/gm)) {
       const target = m[1] || m[2];
       if (target) imports.add(target);
     }
   } else if (ext === ".rs") {
-    for (const m of content.matchAll(/\buse\s+crate::([A-Za-z0-9_:]+)/g)) {
+    for (const m of clean.matchAll(/\buse\s+crate::([A-Za-z0-9_:]+)/g)) {
       imports.add(`crate::${m[1]}`);
     }
   } else if (ext === ".go") {
     // Single-line: import [alias] "pkg"
-    for (const m of content.matchAll(/^[ \t]*import[ \t]+(?:[A-Za-z0-9_.]+\s+)?"([^"\r\n]+)"/gm)) {
+    for (const m of clean.matchAll(/^[ \t]*import[ \t]+(?:[A-Za-z0-9_.]+\s+)?"([^"\r\n]+)"/gm)) {
       if (m[1]) imports.add(m[1]);
     }
     // Grouped: import ( ... )
-    for (const block of content.matchAll(/^[ \t]*import[ \t]*\(([\s\S]{0,4000}?)\)/gm)) {
+    for (const block of clean.matchAll(/^[ \t]*import[ \t]*\(([\s\S]{0,4000}?)\)/gm)) {
       for (const m of block[1].matchAll(/^[ \t]*(?:[A-Za-z0-9_.]+\s+)?"([^"\r\n]+)"/gm)) {
         if (m[1]) imports.add(m[1]);
       }
@@ -953,10 +1040,12 @@ function walkFilesStratified(dir: string, visitor: (filePath: string) => boolean
     return;
   }
 
-  // Prioritize core source roots (src/, packages/, crates/, etc.) before ancillary dirs (.github/, apps/)
+  // Prioritize core source roots (Tier 0: src/packages/crates) before extensions/apps (Tier 1) and ancillary dirs
+  const tierFor = (name: string) =>
+    TIER0_CORE_ROOTS.has(name) ? 0 : TIER1_EXTENSION_ROOTS.has(name) ? 1 : name.startsWith(".") ? 3 : 2;
   const sortedTop = [...topEntries].sort((a, b) => {
-    const aPrio = HIGH_PRIORITY_ROOTS.has(a.name) ? 0 : a.name.startsWith(".") ? 2 : 1;
-    const bPrio = HIGH_PRIORITY_ROOTS.has(b.name) ? 0 : b.name.startsWith(".") ? 2 : 1;
+    const aPrio = tierFor(a.name);
+    const bPrio = tierFor(b.name);
     if (aPrio !== bPrio) return aPrio - bPrio;
     return a.name.localeCompare(b.name);
   });
@@ -1004,4 +1093,128 @@ function walkFiles(
     }
   }
   return true;
+}
+
+export interface GitDiffDriftReport {
+  repoPath: string;
+  diffScope: string;
+  changedFiles: string[];
+  impactedModules: Array<{ moduleKey: string; files: string[] }>;
+  impactedPages: Array<{ slug: string; title: string; matchedModules: string[] }>;
+}
+
+/**
+ * Inspects git diff (either against an explicit --base ref, uncommitted working tree/staged
+ * changes, or HEAD~1..HEAD) and maps changed source files to impacted compiled wiki pages.
+ */
+export function analyzeGitDiffDrift(
+  repoDir: string,
+  pages: Array<{ slug: string; title: string; body: string; tags: string[] }>,
+  baseRef?: string
+): GitDiffDriftReport {
+  const resolved = resolveEffectiveRepoRoot(path.resolve(repoDir));
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    throw new Error(`Repository directory not found: ${resolved}`);
+  }
+
+  const runGit = (args: string[]): string =>
+    execFileSync("git", ["-C", resolved, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5_000,
+      maxBuffer: 2 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+
+  let diffScope = "";
+  let changedFiles: string[] = [];
+
+  if (baseRef?.trim()) {
+    const cleanRef = baseRef.trim();
+    if (cleanRef.startsWith("-")) {
+      throw new Error(`Invalid git base ref: ${cleanRef}`);
+    }
+    diffScope = `${cleanRef}...HEAD`;
+    changedFiles = runGit(["diff", "--name-only", `${cleanRef}...HEAD`])
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  } else {
+    // Check uncommitted working tree + staged changes first
+    const statusOut = runGit(["status", "--porcelain"]);
+    const dirty = statusOut
+      .split(/\r?\n/)
+      .map((l) => l.slice(3).trim())
+      .filter(Boolean)
+      .map((p) => (p.includes(" -> ") ? p.split(" -> ")[1].trim() : p));
+    if (dirty.length > 0) {
+      diffScope = "working-tree";
+      changedFiles = Array.from(new Set(dirty));
+    } else {
+      diffScope = "HEAD~1..HEAD";
+      try {
+        changedFiles = runGit(["diff", "--name-only", "HEAD~1..HEAD"])
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+      } catch {
+        changedFiles = [];
+      }
+    }
+  }
+
+  // Filter out wiki/lock/ignored changes
+  const relevantFiles = changedFiles.filter((rel) => {
+    const segs = rel.replace(/\\/g, "/").split("/");
+    return !segs.some((s) => IGNORED_DIRS.has(s) || s === ".wiki" || s === ".kolv");
+  });
+
+  const modMap = new Map<string, string[]>();
+  for (const rel of relevantFiles) {
+    const modKey = deriveModuleKey(rel.replace(/\\/g, "/"));
+    const list = modMap.get(modKey) ?? [];
+    list.push(rel);
+    modMap.set(modKey, list);
+  }
+
+  const impactedModules = Array.from(modMap.entries())
+    .map(([moduleKey, files]) => ({ moduleKey, files }))
+    .sort((a, b) => b.files.length - a.files.length);
+
+  const impactedPages: GitDiffDriftReport["impactedPages"] = [];
+  for (const p of pages) {
+    const matched = new Set<string>();
+    const lowerTitle = p.title.toLowerCase();
+    const lowerSlug = p.slug.toLowerCase();
+    const lowerBody = p.body.toLowerCase();
+    for (const im of impactedModules) {
+      const modSlug = im.moduleKey.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      if (
+        lowerTitle.includes(im.moduleKey.toLowerCase()) ||
+        lowerSlug.endsWith(`-${modSlug}`) ||
+        lowerSlug === modSlug ||
+        lowerSlug.endsWith("-architecture") ||
+        lowerSlug.endsWith("-reading-guide") ||
+        lowerBody.includes(`\`${im.moduleKey.toLowerCase()}\``) ||
+        im.files.some((f) => lowerBody.includes(f.toLowerCase()))
+      ) {
+        matched.add(im.moduleKey);
+      }
+    }
+    if (matched.size > 0) {
+      impactedPages.push({
+        slug: p.slug,
+        title: p.title,
+        matchedModules: Array.from(matched),
+      });
+    }
+  }
+
+  return {
+    repoPath: resolved,
+    diffScope,
+    changedFiles: relevantFiles,
+    impactedModules,
+    impactedPages,
+  };
 }

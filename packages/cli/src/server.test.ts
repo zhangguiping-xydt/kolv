@@ -17,10 +17,10 @@ function rawHttpRequest(options: {
   path: string;
   headers?: Record<string, string>;
   body?: string;
+  allowEarlyClose?: boolean;
 }): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    let gotResponse = false;
     const req = http.request(
       {
         hostname: "127.0.0.1",
@@ -30,7 +30,6 @@ function rawHttpRequest(options: {
         headers: options.headers,
       },
       (res) => {
-        gotResponse = true;
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
         res.on("end", () => {
@@ -45,8 +44,8 @@ function rawHttpRequest(options: {
       }
     );
     req.on("error", (err: NodeJS.ErrnoException) => {
-      // Server may reply early with 413 + Connection: close while client is still flushing the oversized body
-      if (settled || (gotResponse && (err.code === "EPIPE" || err.code === "ECONNRESET"))) {
+      // Server replies early with 413 + Connection: close while client is still flushing the oversized body
+      if (settled || (options.allowEarlyClose && (err.code === "EPIPE" || err.code === "ECONNRESET"))) {
         return;
       }
       settled = true;
@@ -90,6 +89,14 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
     // 3. Unknown vault returns 404 (not silent fallback)
     const missingVault = await fetch(`${url}/api/state?vault=does-not-exist`);
     assert.equal(missingVault.status, 404);
+
+    // 3b. /api/env-status returns provider detection without ever exposing API keys
+    const envStatusRes = await fetch(`${url}/api/env-status`);
+    assert.equal(envStatusRes.status, 200);
+    const envStatusText = await envStatusRes.text();
+    const envStatusJson = JSON.parse(envStatusText) as { detected: unknown[]; recommended: { provider: string } };
+    assert.ok(Array.isArray(envStatusJson.detected));
+    assert.ok(typeof envStatusJson.recommended?.provider === "string");
 
     // 4. PATCH /api/config blocks apiKeyEnv mutation & rejects invalid types
     const blockApiKeyEnv = await fetch(`${url}/api/config?vault=workspace`, {
@@ -136,6 +143,7 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
         "Content-Length": String(Buffer.byteLength(hugeBody)),
       },
       body: hugeBody,
+      allowEarlyClose: true,
     });
     assert.equal(tooLarge.status, 413);
     assert.match(tooLarge.body, /exceeds limit/i);
@@ -237,5 +245,38 @@ test("CLI init --no-git & compile --provider validation", () => {
     );
   } finally {
     fs.rmSync(tmpVault, { recursive: true, force: true });
+  }
+});
+
+test("CLI attach wires MCP + idempotent CLAUDE.md & drift detects git changes", () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-cli-attach-test-"));
+  try {
+    fs.mkdirSync(path.join(tmpRepo, "src", "core"), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, "package.json"), JSON.stringify({ name: "sample-app" }), "utf8");
+    fs.writeFileSync(path.join(tmpRepo, "CLAUDE.md"), "# Existing Project Rules\n\nKeep tests green.\n", "utf8");
+    fs.writeFileSync(path.join(tmpRepo, "src", "core", "app.ts"), "export function bootApp() { return true; }\n", "utf8");
+    execFileSync("git", ["-C", tmpRepo, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", tmpRepo, "-c", "user.name=Test", "-c", "user.email=t@local", "add", "-A"], { stdio: "ignore" });
+    execFileSync("git", ["-C", tmpRepo, "-c", "user.name=Test", "-c", "user.email=t@local", "commit", "--no-verify", "-m", "init"], { stdio: "ignore" });
+
+    execFileSync(process.execPath, [cliEntry, "attach", tmpRepo, "--provider", "local-heuristic"], { stdio: "pipe" });
+    assert.ok(fs.existsSync(path.join(tmpRepo, ".mcp.json")));
+    assert.ok(fs.existsSync(path.join(tmpRepo, ".cursor", "mcp.json")));
+    const claudeMd = fs.readFileSync(path.join(tmpRepo, "CLAUDE.md"), "utf8");
+    assert.ok(claudeMd.includes("# Existing Project Rules"), "Existing CLAUDE.md prose must be preserved");
+    assert.ok(claudeMd.includes("<!-- kolv:start -->"), "Managed Kolv section must be inserted");
+
+    // Re-running attach must update in-place without duplicating markers
+    execFileSync(process.execPath, [cliEntry, "attach", tmpRepo, "--provider", "local-heuristic"], { stdio: "pipe" });
+    const claudeMd2 = fs.readFileSync(path.join(tmpRepo, "CLAUDE.md"), "utf8");
+    assert.equal(claudeMd2.split("<!-- kolv:start -->").length - 1, 1, "Managed section must not duplicate");
+
+    // Modify file and run `kolv drift`
+    fs.appendFileSync(path.join(tmpRepo, "src", "core", "app.ts"), "\nexport const VERSION = 2;\n", "utf8");
+    const driftOut = execFileSync(process.execPath, [cliEntry, "drift", tmpRepo], { encoding: "utf8" });
+    assert.match(driftOut, /src\/core/);
+    assert.match(driftOut, /may be stale/);
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });

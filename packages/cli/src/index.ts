@@ -1,14 +1,23 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { KolvVault, type CompileInput, type KolvConfig, type VaultSchema } from "@kolv/core";
+import {
+  KolvVault,
+  analyzeCodebaseDeep,
+  analyzeGitDiffDrift,
+  detectLocalEnvironmentProviders,
+  estimateCodebaseCompileCost,
+  type CompileInput,
+  type KolvConfig,
+  type VaultSchema,
+} from "@kolv/core";
 import { startKolvMcpStdio } from "@kolv/mcp";
 import { startKolvServer } from "./server.js";
 
 const VALID_SCHEMAS = new Set<VaultSchema>(["personal", "codebase", "team-sop"]);
 const VALID_PROVIDERS = new Set(["local-heuristic", "openai", "anthropic", "gemini", "ollama"]);
-const VALUE_FLAGS = new Set(["--vault", "--port", "--schema", "--ci-report", "--accept", "--reject", "--provider"]);
-const BOOL_FLAGS = new Set(["--force", "--auto-accept", "--no-git", "--help", "-h"]);
+const VALUE_FLAGS = new Set(["--vault", "--port", "--schema", "--ci-report", "--accept", "--reject", "--provider", "--base"]);
+const BOOL_FLAGS = new Set(["--force", "--auto-accept", "--no-git", "--no-claude-md", "--help", "-h"]);
 
 interface ParsedCliArgs {
   positionals: string[];
@@ -71,6 +80,40 @@ function assertExistingVault(vaultDir: string): void {
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+function upsertManagedClaudeMd(filePath: string, projectName: string, vaultDir: string): void {
+  const startMarker = "<!-- kolv:start -->";
+  const endMarker = "<!-- kolv:end -->";
+  const relVault = path.relative(path.dirname(filePath), vaultDir).replace(/\\/g, "/") || ".wiki";
+  const block = [
+    startMarker,
+    `## Kolv Compiled Knowledge Brain (\`${projectName}\`)`,
+    "",
+    `This repository has a locally compiled living architecture wiki at \`${relVault}/wiki/\` exposed via the \`kolv\` MCP server.`,
+    "",
+    "- **Before scanning large directories**: call \`kolv_search\` or \`kolv_read_page\` to read the PageRank reading guide, module boundaries, and existing ADRs.",
+    "- **Trace dependencies**: call \`kolv_graph_neighbors\` to inspect cross-module links.",
+    "- **Check open conflicts**: call \`kolv_list_contradictions\` to avoid repeating deprecated patterns.",
+    "- **Save discoveries**: when you uncover a non-obvious gotcha or architectural decision, call \`kolv_propose_knowledge\` to stage a reviewable Markdown diff (never silently overwrite docs).",
+    endMarker,
+  ].join("\n");
+
+  if (!fs.existsSync(filePath)) {
+    fs.writeFileSync(filePath, `# ${projectName}\n\n${block}\n`, "utf8");
+    return;
+  }
+
+  const current = fs.readFileSync(filePath, "utf8");
+  const startIdx = current.indexOf(startMarker);
+  const endIdx = current.indexOf(endMarker);
+  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+    const updated = current.slice(0, startIdx) + block + current.slice(endIdx + endMarker.length);
+    fs.writeFileSync(filePath, updated, "utf8");
+  } else {
+    const sep = current.endsWith("\n") ? "\n" : "\n\n";
+    fs.writeFileSync(filePath, `${current}${sep}${block}\n`, "utf8");
+  }
 }
 
 async function main(): Promise<void> {
@@ -358,20 +401,66 @@ async function main(): Promise<void> {
       throw new Error(`Project directory not found: ${projectDir}`);
     }
     const vaultDir = path.resolve(parsed.values.get("--vault") ?? path.join(projectDir, ".wiki"));
+    const explicitProvider = parsed.values.get("--provider");
+    if (explicitProvider && !VALID_PROVIDERS.has(explicitProvider)) {
+      throw new Error(`Invalid --provider "${explicitProvider}". Allowed: local-heuristic, openai, anthropic, gemini, ollama`);
+    }
+
+    const envStatus = await detectLocalEnvironmentProviders();
+    const chosenProvider = (explicitProvider as KolvConfig["provider"] | undefined) ?? envStatus.recommended.provider;
+    const chosenModel =
+      !explicitProvider && envStatus.recommended.provider === chosenProvider
+        ? envStatus.recommended.model
+        : undefined;
+
+    const isCodebase =
+      fs.existsSync(path.join(projectDir, ".git")) ||
+      fs.existsSync(path.join(projectDir, "package.json")) ||
+      fs.existsSync(path.join(projectDir, "Cargo.toml")) ||
+      fs.existsSync(path.join(projectDir, "go.mod")) ||
+      fs.existsSync(path.join(projectDir, "pyproject.toml"));
+
+    console.log(`\n⚡ Kolv Attach — "${path.basename(projectDir)}"`);
+    console.log(
+      `   Engine:   ${chosenProvider}${chosenModel && chosenModel !== chosenProvider ? ` (${chosenModel})` : ""}${
+        !explicitProvider && envStatus.recommended.source === "env"
+          ? ` [auto-detected via ${envStatus.recommended.envVar}]`
+          : !explicitProvider && envStatus.recommended.source === "ollama"
+            ? " [auto-detected local Ollama]"
+            : " [zero-key local]"
+      }`
+    );
+
+    if (isCodebase) {
+      try {
+        const preview = analyzeCodebaseDeep(projectDir);
+        const est = estimateCodebaseCompileCost(preview, chosenProvider);
+        console.log(
+          `   Scope:    ${preview.totalFiles} files (${preview.totalLines.toLocaleString()} LOC) across ${preview.modules.length} modules`
+        );
+        console.log(
+          `   Estimate: ${est.llmCalls} LLM call(s) · ~${est.estimatedInputTokens.toLocaleString()} in / ~${est.estimatedOutputTokens.toLocaleString()} out tokens · ~$${est.estimatedUsd.toFixed(4)}`
+        );
+      } catch {
+        // non-fatal preview error; proceed to compile
+      }
+    }
+
     const vault = new KolvVault(vaultDir);
     let compiled;
     try {
-      const isCodebase =
-        fs.existsSync(path.join(projectDir, ".git")) ||
-        fs.existsSync(path.join(projectDir, "package.json")) ||
-        fs.existsSync(path.join(projectDir, "Cargo.toml")) ||
-        fs.existsSync(path.join(projectDir, "go.mod")) ||
-        fs.existsSync(path.join(projectDir, "pyproject.toml"));
       vault.init({ schema: isCodebase ? "codebase" : "personal", vaultName: `${path.basename(projectDir)} Brain` });
 
       compiled = await vault.compile([{ kind: "path", value: projectDir }], {
-        force: false,
+        force: parsed.booleans.has("--force"),
         autoMergeClean: true,
+        runtime: {
+          provider: chosenProvider,
+          ...(chosenModel && chosenModel !== "local-heuristic" ? { model: chosenModel } : {}),
+        },
+        onEvent: (ev) => {
+          console.log(`   [${String(ev.progress).padStart(3, " ")}%] (${ev.stage}) ${ev.message}`);
+        },
       });
     } finally {
       vault.close();
@@ -413,11 +502,56 @@ async function main(): Promise<void> {
       fs.writeFileSync(cfgPath, JSON.stringify(existing, null, 2) + "\n", "utf8");
     }
 
+    // Upsert managed Kolv instruction block into CLAUDE.md unless --no-claude-md is passed
+    let claudeMdPath: string | null = null;
+    if (!parsed.booleans.has("--no-claude-md")) {
+      claudeMdPath = path.join(projectDir, "CLAUDE.md");
+      upsertManagedClaudeMd(claudeMdPath, path.basename(projectDir), vaultDir);
+    }
+
     console.log(`\n✓ Kolv attached to "${path.basename(projectDir)}"`);
     console.log(`  • Compiled wiki:  ${vaultDir}/wiki (${compiled.autoMerged.length} auto-merged, ${compiled.heldForReview.length} conflicts)`);
     console.log(`  • Claude Code:    wrote ${path.join(projectDir, ".mcp.json")}`);
     console.log(`  • Cursor / IDE:   wrote ${path.join(projectDir, ".cursor/mcp.json")}`);
-    console.log(`\nRun \`kolv watch\` for silent background sync or \`kolv serve --vault "${vaultDir}"\` to inspect the visual brain.\n`);
+    if (claudeMdPath) {
+      console.log(`  • Agent Guide:    updated ${claudeMdPath}`);
+    }
+    console.log(`\nNext:\n  kolv serve --vault "${vaultDir}"   # Inspect Knowledge Graph & Diff Inbox\n  kolv drift . --vault "${vaultDir}" # Check which wiki pages drifted after git changes\n  kolv watch . --vault "${vaultDir}" # Silent background auto-sync\n`);
+    return;
+  }
+
+  if (command === "drift") {
+    const repoDir = path.resolve(parsed.positionals[0] ?? process.cwd());
+    const vaultDir = path.resolve(parsed.values.get("--vault") ?? path.join(repoDir, ".wiki"));
+    assertExistingVault(vaultDir);
+    const baseRef = parsed.values.get("--base");
+    const vault = new KolvVault(vaultDir);
+    try {
+      const pages = vault.listPages();
+      const report = analyzeGitDiffDrift(repoDir, pages, baseRef);
+      console.log(`\n🔍 Kolv Drift Check (${report.diffScope})`);
+      console.log(`   Repo:    ${report.repoPath}`);
+      console.log(`   Vault:   ${vaultDir}`);
+      if (report.changedFiles.length === 0) {
+        console.log(`\n✓ No source changes detected in ${report.diffScope}. Compiled wiki is up to date.\n`);
+        return;
+      }
+      console.log(`   Changed: ${report.changedFiles.length} file(s) across ${report.impactedModules.length} module(s)`);
+      for (const im of report.impactedModules.slice(0, 10)) {
+        console.log(`     • ${im.moduleKey} (${im.files.length} file${im.files.length > 1 ? "s" : ""})`);
+      }
+      if (report.impactedPages.length === 0) {
+        console.log(`\n✓ No compiled wiki pages appear impacted.\n`);
+      } else {
+        console.log(`\n⚠ ${report.impactedPages.length} compiled wiki page(s) may be stale:`);
+        for (const ip of report.impactedPages) {
+          console.log(`   - wiki/${ip.slug}.md (${ip.title}) ← [${ip.matchedModules.join(", ")}]`);
+        }
+        console.log(`\nRun \`kolv compile "${repoDir}" --vault "${vaultDir}" --force\` to refresh.\n`);
+      }
+    } finally {
+      vault.close();
+    }
     return;
   }
 
@@ -481,10 +615,11 @@ Kolv — The Local-First AI Knowledge Compiler
 
 Usage:
   kolv serve [--port 4789] [--vault <dir>]            Start the flagship Web UI & API server
-  kolv attach [dir] [--vault <dir>]                   1-command setup: compile repo + wire Claude Code / Cursor MCP
+  kolv attach [dir] [--vault <dir>] [--no-claude-md]  1-command setup: auto-detect LLM, compile repo, wire MCP & CLAUDE.md
+  kolv drift [dir] [--vault <dir>] [--base <git-ref>] Check which compiled wiki pages drifted after git changes
   kolv watch [dir] [--vault <dir>]                    Silently watch files & auto-merge clean updates (halt only on conflicts)
-  kolv init [dir] [--schema personal|codebase]        Initialize a new local Markdown vault
-  kolv compile <path|url|repo> [--vault <dir>]        Compile sources into Review Inbox proposals
+  kolv init [dir] [--schema personal|codebase] [--no-git] Initialize a new local Markdown vault
+  kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] Compile sources into Review Inbox proposals
   kolv review [--accept <id> [--force] | --reject <id>] Inspect or approve pending diff proposals
   kolv search <query> [--vault <dir>]                 Search compiled wiki pages via SQLite FTS5
   kolv mcp [vaultDir | --vault <dir>]                 Start stdio MCP server for AI coding agents

@@ -1723,3 +1723,146 @@ function extractKeywords(text: string, seed: string[]): string[] {
     .map(([w]) => w);
   return Array.from(new Set([...seed, ...top]));
 }
+
+export interface DetectedProviderInfo {
+  provider: LLMProvider;
+  model: string;
+  source: "env" | "ollama" | "local-heuristic";
+  envVar?: string;
+}
+
+export interface EnvironmentProviderStatus {
+  detected: DetectedProviderInfo[];
+  recommended: DetectedProviderInfo;
+  ollamaModels: string[];
+}
+
+/**
+ * Safely detects available LLM providers from process environment variables and
+ * any locally running Ollama daemon (strictly loopback, 600ms timeout).
+ * Never exposes or returns API key values.
+ */
+export async function detectLocalEnvironmentProviders(options?: {
+  probeOllama?: boolean;
+}): Promise<EnvironmentProviderStatus> {
+  const detected: DetectedProviderInfo[] = [];
+
+  if (process.env.OPENAI_API_KEY?.trim()) {
+    detected.push({
+      provider: "openai",
+      model: DEFAULT_PROVIDER_MODELS.openai,
+      source: "env",
+      envVar: "OPENAI_API_KEY",
+    });
+  }
+  if (process.env.ANTHROPIC_API_KEY?.trim()) {
+    detected.push({
+      provider: "anthropic",
+      model: DEFAULT_PROVIDER_MODELS.anthropic,
+      source: "env",
+      envVar: "ANTHROPIC_API_KEY",
+    });
+  }
+  if (process.env.GEMINI_API_KEY?.trim()) {
+    detected.push({
+      provider: "gemini",
+      model: DEFAULT_PROVIDER_MODELS.gemini,
+      source: "env",
+      envVar: "GEMINI_API_KEY",
+    });
+  }
+
+  let ollamaModels: string[] = [];
+  if (options?.probeOllama !== false) {
+    try {
+      const res = await fetch("http://127.0.0.1:11434/api/tags", {
+        signal: AbortSignal.timeout(600),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { models?: Array<{ name?: string }> };
+        ollamaModels = (data.models ?? [])
+          .map((m) => (typeof m?.name === "string" ? m.name.trim() : ""))
+          .filter(Boolean)
+          .slice(0, 12);
+        if (ollamaModels.length > 0) {
+          const preferred =
+            ollamaModels.find((m) => !/embed|nomic|bge|mxbai/i.test(m)) ?? ollamaModels[0];
+          detected.push({
+            provider: "ollama",
+            model: preferred,
+            source: "ollama",
+          });
+        }
+      } else {
+        await res.body?.cancel().catch(() => {});
+      }
+    } catch {
+      // Ollama not running locally
+    }
+  }
+
+  const recommended: DetectedProviderInfo = detected[0] ?? {
+    provider: "local-heuristic",
+    model: "local-heuristic",
+    source: "local-heuristic",
+  };
+
+  return { detected, recommended, ollamaModels };
+}
+
+export interface CompileCostEstimate {
+  provider: LLMProvider;
+  modulesToCompile: number;
+  llmCalls: number;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+  estimatedUsd: number;
+}
+
+/**
+ * Estimates LLM token usage and approximate USD cost before deep-compiling a codebase
+ * so developers can see cost transparency upfront (always $0 for local-heuristic / Ollama).
+ */
+export function estimateCodebaseCompileCost(
+  analysis: DeepCodebaseAnalysis,
+  provider: LLMProvider
+): CompileCostEstimate {
+  const modulesToCompile = Math.min(5, analysis.modules.length);
+  if (provider === "local-heuristic") {
+    return {
+      provider,
+      modulesToCompile,
+      llmCalls: 0,
+      estimatedInputTokens: 0,
+      estimatedOutputTokens: 0,
+      estimatedUsd: 0,
+    };
+  }
+  const llmCalls = 1 + modulesToCompile; // Pass 1 architecture + Pass 2 top modules
+  const archChars = Math.min(8000, analysis.renderedSnapshot.length + analysis.readmeExcerpt.length);
+  const modChars = analysis.modules
+    .slice(0, modulesToCompile)
+    .reduce((sum, m) => sum + Math.min(5000, 800 + m.topFiles.length * 650), 0);
+  const estimatedInputTokens = Math.ceil((archChars + modChars) / 4);
+  const estimatedOutputTokens = 700 + modulesToCompile * 550;
+
+  // Approximate blended per-1M token pricing for default lightweight models (USD)
+  const rates: Record<LLMProvider, { inPerM: number; outPerM: number }> = {
+    "local-heuristic": { inPerM: 0, outPerM: 0 },
+    ollama: { inPerM: 0, outPerM: 0 },
+    openai: { inPerM: 0.15, outPerM: 0.6 },
+    gemini: { inPerM: 0.1, outPerM: 0.4 },
+    anthropic: { inPerM: 3.0, outPerM: 15.0 },
+  };
+  const r = rates[provider] ?? rates.openai;
+  const usd = (estimatedInputTokens / 1_000_000) * r.inPerM + (estimatedOutputTokens / 1_000_000) * r.outPerM;
+
+  return {
+    provider,
+    modulesToCompile,
+    llmCalls,
+    estimatedInputTokens,
+    estimatedOutputTokens,
+    estimatedUsd: Number(usd.toFixed(4)),
+  };
+}

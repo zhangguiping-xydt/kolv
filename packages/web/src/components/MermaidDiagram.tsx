@@ -1,63 +1,67 @@
 import { useEffect, useId, useRef, useState } from "react";
-import mermaid from "mermaid";
 import { Check, Code2, Copy, Download, Eye, ZoomIn, ZoomOut } from "lucide-react";
 import { useI18n } from "../i18n";
 
-let mermaidInitialized = false;
+type MermaidApi = typeof import("mermaid")["default"];
+let mermaidPromise: Promise<MermaidApi> | null = null;
 
-function ensureMermaidInit() {
-  if (mermaidInitialized) return;
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: "strict",
-    suppressErrorRendering: true,
-    htmlLabels: false,
-    // Lock down directive overrides so untrusted compiled Markdown cannot inject themeCSS/fontFamily/htmlLabels
-    secure: [
-      "secure",
-      "securityLevel",
-      "startOnLoad",
-      "maxTextSize",
-      "maxEdges",
-      "suppressErrorRendering",
-      "themeCSS",
-      "fontFamily",
-      "altFontFamily",
-      "htmlLabels",
-    ],
-    theme: "base",
-    flowchart: {
-      diagramPadding: 20,
-      padding: 18,
-      useMaxWidth: false,
-    },
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif',
-    themeVariables: {
-      darkMode: true,
-      background: "#0c0c12",
-      primaryColor: "#171726",
-      primaryTextColor: "#f4f4f5",
-      primaryBorderColor: "#818cf8",
-      secondaryColor: "#121f1c",
-      secondaryTextColor: "#d1fae5",
-      secondaryBorderColor: "#34d399",
-      tertiaryColor: "#1f1629",
-      tertiaryTextColor: "#e9d5ff",
-      tertiaryBorderColor: "#c084fc",
-      lineColor: "#94a3b8",
-      textColor: "#e4e4e7",
-      clusterBkg: "#101018",
-      clusterBorder: "#4f46e5",
-      edgeLabelBackground: "#09090d",
-      actorBkg: "#171726",
-      actorBorder: "#818cf8",
-      actorTextColor: "#f4f4f5",
-      actorLineColor: "#52525b",
-      signalColor: "#a5b4fc",
-      signalTextColor: "#e4e4e7",
-    },
-  });
-  mermaidInitialized = true;
+function loadMermaid(): Promise<MermaidApi> {
+  if (!mermaidPromise) {
+    mermaidPromise = import("mermaid").then(({ default: mermaid }) => {
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: "strict",
+        suppressErrorRendering: true,
+        htmlLabels: false,
+        // Lock down directive overrides so untrusted compiled Markdown cannot inject themeCSS/fontFamily/htmlLabels
+        secure: [
+          "secure",
+          "securityLevel",
+          "startOnLoad",
+          "maxTextSize",
+          "maxEdges",
+          "suppressErrorRendering",
+          "themeCSS",
+          "fontFamily",
+          "altFontFamily",
+          "htmlLabels",
+        ],
+        theme: "base",
+        flowchart: {
+          diagramPadding: 20,
+          padding: 18,
+          useMaxWidth: false,
+        },
+        fontFamily: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif',
+        themeVariables: {
+          darkMode: true,
+          background: "#0c0c12",
+          primaryColor: "#171726",
+          primaryTextColor: "#f4f4f5",
+          primaryBorderColor: "#818cf8",
+          secondaryColor: "#121f1c",
+          secondaryTextColor: "#d1fae5",
+          secondaryBorderColor: "#34d399",
+          tertiaryColor: "#1f1629",
+          tertiaryTextColor: "#e9d5ff",
+          tertiaryBorderColor: "#c084fc",
+          lineColor: "#94a3b8",
+          textColor: "#e4e4e7",
+          clusterBkg: "#101018",
+          clusterBorder: "#4f46e5",
+          edgeLabelBackground: "#09090d",
+          actorBkg: "#171726",
+          actorBorder: "#818cf8",
+          actorTextColor: "#f4f4f5",
+          actorLineColor: "#52525b",
+          signalColor: "#a5b4fc",
+          signalTextColor: "#e4e4e7",
+        },
+      });
+      return mermaid;
+    });
+  }
+  return mermaidPromise;
 }
 
 function stripUnsafeCssUrls(css: string): string {
@@ -105,7 +109,6 @@ export function MermaidDiagram({ code }: { code: string }) {
 
   useEffect(() => {
     let active = true;
-    ensureMermaidInit();
     setError(null);
     setSvg("");
 
@@ -114,10 +117,13 @@ export function MermaidDiagram({ code }: { code: string }) {
       document.getElementById(`d${renderId}`)?.remove();
     };
 
-    mermaid
-      .render(renderId, code.trim())
-      .then(({ svg: rendered }) => {
-        if (active) setSvg(sanitizeMermaidSvg(rendered));
+    loadMermaid()
+      .then((mermaid) => {
+        if (!active) return;
+        return mermaid.render(renderId, code.trim());
+      })
+      .then((result) => {
+        if (active && result) setSvg(sanitizeMermaidSvg(result.svg));
       })
       .catch((err) => {
         cleanupOrphan();

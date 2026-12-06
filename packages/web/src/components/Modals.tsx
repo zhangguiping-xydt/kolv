@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Plug, Settings2, Terminal, Wifi, X } from "lucide-react";
-import { api, toRuntimePayload, type RuntimeConfig } from "../api";
+import { api, toRuntimePayload, type EnvironmentProviderStatus, type RuntimeConfig } from "../api";
 import { useI18n } from "../i18n";
 
 const DEFAULT_LLM_MODEL_BY_PROVIDER: Record<string, string> = {
@@ -173,9 +173,23 @@ export function SettingsModal({
   const [openError, setOpenError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [envStatus, setEnvStatus] = useState<EnvironmentProviderStatus | null>(null);
   const testAbortRef = useRef<AbortController | null>(null);
 
   useEscapeClose(onClose);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .getEnvStatus(controller.signal)
+      .then((st) => {
+        if (!controller.signal.aborted) setEnvStatus(st);
+      })
+      .catch(() => {
+        // non-fatal
+      });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     setTestResult(null);
@@ -254,6 +268,32 @@ export function SettingsModal({
         </div>
 
         <div className="mt-5 space-y-4 text-xs">
+          {envStatus && envStatus.detected.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-[11px] text-emerald-300">
+              <span>
+                ✓{" "}
+                {envStatus.detected
+                  .map((d) => (d.envVar ? `${d.provider} (${d.envVar})` : `${d.provider} (${d.model})`))
+                  .join(" · ")}
+              </span>
+              {runtime.provider === "local-heuristic" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...runtime,
+                      provider: envStatus.recommended.provider,
+                      model: envStatus.recommended.model,
+                      baseUrl: "",
+                    })
+                  }
+                  className="rounded-md border border-emerald-400/40 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-100 hover:bg-emerald-500/30"
+                >
+                  Use {envStatus.recommended.provider}
+                </button>
+              )}
+            </div>
+          )}
           <div>
             <label className="mb-1.5 block font-medium text-zinc-300">{t("llmProviderLabel")}</label>
             <select

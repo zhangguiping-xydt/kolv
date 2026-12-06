@@ -216,7 +216,25 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   }
 }
 
+export interface EnvironmentProviderStatus {
+  detected: Array<{
+    provider: string;
+    model: string;
+    source: "env" | "ollama" | "local-heuristic";
+    envVar?: string;
+  }>;
+  recommended: {
+    provider: string;
+    model: string;
+    source: "env" | "ollama" | "local-heuristic";
+    envVar?: string;
+  };
+  ollamaModels: string[];
+}
+
 export const api = {
+  getEnvStatus: (signal?: AbortSignal) =>
+    req<EnvironmentProviderStatus>("/api/env-status", { signal }),
   listVaults: (signal?: AbortSignal) =>
     req<{ defaultVaultId: string; vaults: VaultListItem[] }>("/api/vaults", { signal }),
   openVault: (dir: string, schema: "personal" | "codebase" = "personal") =>

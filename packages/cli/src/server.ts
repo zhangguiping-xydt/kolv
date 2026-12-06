@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   KolvVault,
+  detectLocalEnvironmentProviders,
   seedDemoVault,
   testLLMConnection,
   type CompileInput,
@@ -505,6 +506,13 @@ async function handleApi(
   defaultVaultId: string,
   getVault: (url: URL) => VaultRegistryEntry
 ): Promise<void> {
+  // Environment provider detection (booleans & model names only — never returns API keys)
+  if (req.method === "GET" && pathname === "/api/env-status") {
+    const status = await detectLocalEnvironmentProviders();
+    sendJson(res, 200, status);
+    return;
+  }
+
   // List vaults
   if (req.method === "GET" && pathname === "/api/vaults") {
     const vaults = Array.from(registry.values()).map((entry) => {

@@ -530,3 +530,92 @@ test("Round 10 release-readiness regressions: embedding key exfiltration guard &
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Boutique engine features: comment-safe lexer, re-exports, wrapper unwrap, overview, env detect, cost estimate & git drift", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { stripCommentsPreserveLines, analyzeGitDiffDrift } = await import("./codebase-analyzer.js");
+  const { detectLocalEnvironmentProviders, estimateCodebaseCompileCost } = await import("./llm.js");
+
+  // 1. Comment stripper ignores // and /* */ while preserving string literals
+  const stripped = stripCommentsPreserveLines(
+    'const url = "https://example.com//not-comment";\n// export function GhostA() {}\n/* export class GhostB {} */\nexport function RealFn() {}\n',
+    ".ts"
+  );
+  assert.ok(stripped.includes("https://example.com//not-comment"));
+  assert.ok(!stripped.includes("GhostA"));
+  assert.ok(!stripped.includes("GhostB"));
+  assert.ok(stripped.includes("RealFn"));
+
+  // 2. Wrapper directory auto-unwrap + README overview + re-exports + git drift
+  const wrapperDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-boutique-wrap-"));
+  const repoDir = path.join(wrapperDir, "repository");
+  try {
+    fs.mkdirSync(path.join(repoDir, "src", "engine"), { recursive: true });
+    fs.mkdirSync(path.join(wrapperDir, "notes"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, "package.json"),
+      JSON.stringify({ name: "demo-engine", version: "1.0.0", scripts: { dev: "node src/engine/index.ts" } }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "README.md"),
+      "# Demo Engine\n\nDemo Engine is a blazing-fast local graph runtime for developer tools.\n\n## Quick Start\n\n```bash\nnpm run dev\n```\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "src", "engine", "core.ts"),
+      "// export function CommentedGhost() {}\nexport class GraphKernel {}\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "src", "engine", "index.ts"),
+      'export { GraphKernel as MainKernel } from "./core.js";\n',
+      "utf8"
+    );
+
+    execFileSync("git", ["-C", repoDir, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", repoDir, "-c", "user.name=Test", "-c", "user.email=test@local", "add", "-A"], { stdio: "ignore" });
+    execFileSync("git", ["-C", repoDir, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "--no-verify", "-m", "init"], { stdio: "ignore" });
+
+    // Analyze via outer wrapperDir — must auto-unwrap to repository/
+    const analysis = analyzeCodebaseDeep(wrapperDir, "demo-engine");
+    assert.equal(analysis.rootPath, fs.realpathSync(repoDir).replace(/^\/private/, "").startsWith("/") ? path.resolve(repoDir) : path.resolve(repoDir));
+    assert.match(analysis.overviewExcerpt, /blazing-fast local graph runtime/);
+    const engineMod = analysis.modules.find((m) => m.key === "src/engine");
+    assert.ok(engineMod, "src/engine module should be discovered");
+    assert.ok(engineMod.allExports.includes("GraphKernel"));
+    assert.ok(engineMod.allExports.includes("MainKernel"));
+    assert.ok(!engineMod.allExports.includes("CommentedGhost"));
+
+    // Cost estimate
+    const freeEst = estimateCodebaseCompileCost(analysis, "local-heuristic");
+    assert.equal(freeEst.estimatedUsd, 0);
+    const paidEst = estimateCodebaseCompileCost(analysis, "openai");
+    assert.ok(paidEst.llmCalls >= 2);
+    assert.ok(paidEst.estimatedInputTokens > 0);
+
+    // Modify a source file and verify analyzeGitDiffDrift flags src/engine page
+    fs.appendFileSync(path.join(repoDir, "src", "engine", "core.ts"), "\nexport const v = 2;\n", "utf8");
+    const drift = analyzeGitDiffDrift(wrapperDir, [
+      { slug: "demo-engine-src-engine", title: "Module: src/engine", body: "Core `src/engine`", tags: [] },
+      { slug: "unrelated-note", title: "Unrelated", body: "Nothing here", tags: [] },
+    ]);
+    assert.equal(drift.diffScope, "working-tree");
+    assert.ok(drift.impactedPages.some((p) => p.slug === "demo-engine-src-engine"));
+    assert.ok(!drift.impactedPages.some((p) => p.slug === "unrelated-note"));
+  } finally {
+    fs.rmSync(wrapperDir, { recursive: true, force: true });
+  }
+
+  // 3. Env detection never leaks secret values
+  const prevKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "sk-super-secret-value-never-leak";
+  try {
+    const envSt = await detectLocalEnvironmentProviders({ probeOllama: false });
+    assert.ok(envSt.detected.some((d) => d.provider === "openai" && d.envVar === "OPENAI_API_KEY"));
+    assert.ok(!JSON.stringify(envSt).includes("sk-super-secret"));
+  } finally {
+    if (prevKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevKey;
+  }
+});

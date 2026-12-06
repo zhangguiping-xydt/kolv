@@ -4,9 +4,19 @@ on:
   push:
     branches: [main, master]
   pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  test-and-pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
+
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,14 +27,30 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ matrix.node-version }}
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck & Build all packages
+      - name: Typecheck all packages
+        run: pnpm typecheck
+
+      - name: Build all packages
         run: pnpm build
 
-      - name: Run test suite
+      - name: Run automated test suites (core, mcp, cli)
         run: pnpm test
+
+      - name: Verify npm publishable tarballs exclude test artifacts
+        run: |
+          node scripts/stage-cli-bundle.mjs
+          for dir in packages/core packages/mcp packages/cli; do
+            echo "=== Packing $dir ==="
+            out=$(cd "$dir" && npm pack --dry-run --ignore-scripts 2>&1)
+            echo "$out" | tail -n 12
+            if echo "$out" | grep -qE "\.test\.(js|d\.ts|map)"; then
+              echo "ERROR: test artifact leaked into $dir tarball!"
+              exit 1
+            fi
+          done

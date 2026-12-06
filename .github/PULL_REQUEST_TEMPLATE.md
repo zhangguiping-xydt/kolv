@@ -1,10 +1,9 @@
 ## Summary
-
-<!-- Briefly describe what this PR changes and why -->
+- Briefly explain what this PR changes and why.
 
 ## Checklist
-
-- [ ] `pnpm build` passes with zero TypeScript errors
-- [ ] `pnpm test` passes
-- [ ] Plain Markdown remains the single source of truth (zero vendor lock-in)
-- [ ] Added/updated tests or screenshots (for UI changes)
+- [ ] `pnpm typecheck` passes with 0 errors
+- [ ] `pnpm build` succeeds across all packages
+- [ ] `pnpm test` passes (`@kolv/core`, `@kolv/mcp`, `kolv` CLI/HTTP)
+- [ ] Added or updated regression tests for behavior changes
+- [ ] No secrets, API keys, or lockfile drift introduced
