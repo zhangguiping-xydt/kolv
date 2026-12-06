@@ -518,7 +518,8 @@ async function handleApi(
 
   // Opt-in local source discovery (metadata-only: registered Obsidian vaults + common Git repos; never reads contents)
   if (req.method === "GET" && pathname === "/api/discover") {
-    const result = discoverLocalSources({ cwd: process.cwd() });
+    const includeUserFolders = reqUrl.searchParams.get("includeUserFolders") === "1";
+    const result = discoverLocalSources({ cwd: process.cwd(), includeUserFolders });
     sendJson(res, 200, result);
     return;
   }

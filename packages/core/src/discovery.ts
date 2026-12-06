@@ -6,7 +6,7 @@ import { resolveEffectiveRepoRoot } from "./codebase-analyzer.js";
 
 export interface DiscoveredSource {
   id: string;
-  kind: "obsidian" | "git-repo";
+  kind: "obsidian" | "git-repo" | "docs-folder";
   name: string;
   path: string;
   approxFiles: number;
@@ -63,11 +63,14 @@ const CODE_OR_DOC_EXTS = new Set([
   ".h",
 ]);
 
+const DOC_ONLY_EXTS = new Set([".md", ".mdx", ".txt", ".pdf"]);
+
 /**
  * Fast, bounded metadata-only file counter (NEVER reads any file content).
  * Caps traversal at `maxCount` files and depth 4 so discovery finishes in milliseconds.
  */
-function countRelevantFilesFast(dir: string, maxCount = 500, maxDepth = 4): number {
+function countRelevantFilesFast(dir: string, maxCount = 500, maxDepth = 4, docsOnly = false): number {
+  const allowed = docsOnly ? DOC_ONLY_EXTS : CODE_OR_DOC_EXTS;
   let count = 0;
   const walk = (cur: string, depth: number) => {
     if (depth > maxDepth || count >= maxCount) return;
@@ -84,7 +87,7 @@ function countRelevantFilesFast(dir: string, maxCount = 500, maxDepth = 4): numb
         walk(path.join(cur, entry.name), depth + 1);
       } else if (entry.isFile()) {
         const ext = path.extname(entry.name).toLowerCase();
-        if (CODE_OR_DOC_EXTS.has(ext)) count++;
+        if (allowed.has(ext)) count++;
       }
     }
   };
@@ -158,6 +161,7 @@ export function discoverLocalSources(options?: {
   homeDir?: string;
   extraRoots?: string[];
   maxGitRepos?: number;
+  includeUserFolders?: boolean;
 }): LocalDiscoveryResult {
   const homeDir = path.resolve(options?.homeDir ?? os.homedir());
   const maxGitRepos = Math.max(1, Math.min(20, options?.maxGitRepos ?? 8));
@@ -269,6 +273,123 @@ export function discoverLocalSources(options?: {
       lastModifiedMs: repo.mtime,
     });
     addedRepos++;
+  }
+
+  // 4. Safe non-TCC dedicated note / research / paper folders in $HOME
+  const safeDocRootNames = [
+    "Notes",
+    "notes",
+    "Docs",
+    "docs",
+    "Knowledge",
+    "knowledge",
+    "Papers",
+    "papers",
+    "Books",
+    "books",
+    "Wiki",
+    "wiki",
+    "Research",
+    "research",
+    "Logseq",
+    "logseq",
+  ];
+  for (const name of safeDocRootNames) {
+    const dir = path.join(homeDir, name);
+    try {
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+      if (isGitRepoDir(dir)) continue;
+      const docCount = countRelevantFilesFast(dir, 500, 3, true);
+      if (docCount === 0) continue;
+      scannedRoots.push(dir);
+      addCandidate({
+        kind: "docs-folder",
+        name,
+        path: dir,
+        approxFiles: docCount,
+        suggestedSchema: "personal",
+        sourceHint: `~/${name}`,
+        lastModifiedMs: dirMtimeMs(dir),
+      });
+    } catch {
+      // skip inaccessible
+    }
+  }
+
+  // 5. Explicit user opt-in: scan ~/Documents, ~/Desktop, ~/Downloads for folders containing .md/.pdf/.txt
+  if (options?.includeUserFolders) {
+    const userRoots = ["Documents", "Desktop", "Downloads"];
+    const foundDocDirs: Array<{ dir: string; name: string; count: number; mtime: number; hint: string }> = [];
+
+    for (const rootName of userRoots) {
+      const rootDir = path.join(homeDir, rootName);
+      try {
+        if (!fs.existsSync(rootDir) || !fs.statSync(rootDir).isDirectory()) continue;
+        scannedRoots.push(rootDir);
+
+        // Count direct top-level .md/.pdf/.txt files in ~/Documents (or Desktop/Downloads)
+        const entries = fs.readdirSync(rootDir, { withFileTypes: true });
+        let directDocs = 0;
+        for (const entry of entries) {
+          if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name) || entry.isSymbolicLink()) continue;
+          const full = path.join(rootDir, entry.name);
+          if (entry.isFile()) {
+            if (DOC_ONLY_EXTS.has(path.extname(entry.name).toLowerCase())) directDocs++;
+          } else if (entry.isDirectory()) {
+            if (isGitRepoDir(full)) {
+              const codeCount = countRelevantFilesFast(full, 500, 3, false);
+              if (codeCount > 0) {
+                addCandidate({
+                  kind: "git-repo",
+                  name: entry.name,
+                  path: full,
+                  approxFiles: codeCount,
+                  suggestedSchema: "codebase",
+                  sourceHint: `~/${rootName}`,
+                  lastModifiedMs: dirMtimeMs(full),
+                });
+              }
+            } else {
+              const subDocCount = countRelevantFilesFast(full, 500, 3, true);
+              if (subDocCount > 0) {
+                foundDocDirs.push({
+                  dir: full,
+                  name: entry.name,
+                  count: subDocCount,
+                  mtime: dirMtimeMs(full),
+                  hint: `~/${rootName}`,
+                });
+              }
+            }
+          }
+        }
+
+        if (directDocs > 0) {
+          foundDocDirs.push({
+            dir: rootDir,
+            name: `${rootName} (top-level docs)`,
+            count: directDocs,
+            mtime: dirMtimeMs(rootDir),
+            hint: `~/${rootName}`,
+          });
+        }
+      } catch {
+        // user declined OS permission or folder unreadable — gracefully skip
+      }
+    }
+
+    foundDocDirs.sort((a, b) => b.mtime - a.mtime);
+    for (const fd of foundDocDirs.slice(0, 12)) {
+      addCandidate({
+        kind: "docs-folder",
+        name: fd.name,
+        path: fd.dir,
+        approxFiles: fd.count,
+        suggestedSchema: "personal",
+        sourceHint: fd.hint,
+        lastModifiedMs: fd.mtime,
+      });
+    }
   }
 
   return {

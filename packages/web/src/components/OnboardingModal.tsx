@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import {
   BookOpen,
   Check,
+  FileText,
   FolderGit2,
   FolderPlus,
+  FolderSearch,
   Loader2,
   Plus,
   ShieldCheck,
@@ -20,7 +22,7 @@ import { useI18n } from "../i18n";
 
 interface CustomSourceItem {
   id: string;
-  kind: "obsidian" | "git-repo" | "custom";
+  kind: "obsidian" | "git-repo" | "docs-folder" | "custom";
   name: string;
   path: string;
   approxFiles?: number;
@@ -41,6 +43,8 @@ export function OnboardingModal({
 }) {
   const { t } = useI18n();
   const [loading, setLoading] = useState(true);
+  const [scanningUserFolders, setScanningUserFolders] = useState(false);
+  const [scannedUserFolders, setScannedUserFolders] = useState(false);
   const [items, setItems] = useState<CustomSourceItem[]>([]);
   // Opt-in privacy: ALWAYS empty by default — user explicitly checks what to compile
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -83,6 +87,32 @@ export function OnboardingModal({
       });
     return () => controller.abort();
   }, []);
+
+  const handleScanUserFolders = async () => {
+    if (scanningUserFolders || running) return;
+    setScanningUserFolders(true);
+    setError(null);
+    try {
+      const res = await api.discoverSources(undefined, true);
+      setItems((prev) => {
+        const customOnly = prev.filter((p) => p.kind === "custom");
+        const seenPaths = new Set(customOnly.map((c) => c.path));
+        const merged: CustomSourceItem[] = [...customOnly];
+        for (const c of res.candidates) {
+          if (!seenPaths.has(c.path)) {
+            seenPaths.add(c.path);
+            merged.push({ ...c });
+          }
+        }
+        return merged;
+      });
+      setScannedUserFolders(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanningUserFolders(false);
+    }
+  };
 
   const toggleItem = (id: string) => {
     if (running) return;
@@ -242,6 +272,28 @@ export function OnboardingModal({
             </button>
           </div>
 
+          {/* Opt-in scan for ~/Documents, ~/Desktop, ~/Downloads doc folders */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/8 bg-white/[0.02] px-3 py-2">
+            <span className="flex items-center gap-2 text-[11px] text-zinc-300">
+              <FolderSearch className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              {scannedUserFolders ? t("onboardingScanUserFoldersDone") : t("onboardingScanUserFoldersBtn")}
+            </span>
+            {!scannedUserFolders && (
+              <button
+                type="button"
+                disabled={scanningUserFolders || running}
+                onClick={() => void handleScanUserFolders()}
+                className="shrink-0 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/22 disabled:opacity-40"
+              >
+                {scanningUserFolders ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  t("onboardingAddFolderBtn") === "添加" ? "扫描文档目录" : "Scan Docs"
+                )}
+              </button>
+            )}
+          </div>
+
           {/* Candidate List */}
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-8 text-zinc-400">
@@ -257,6 +309,7 @@ export function OnboardingModal({
               {items.map((item) => {
                 const checked = selectedIds.has(item.id);
                 const isObsidian = item.kind === "obsidian";
+                const isDocs = item.kind === "docs-folder";
                 const isCustom = item.kind === "custom";
                 return (
                   <button
@@ -284,6 +337,8 @@ export function OnboardingModal({
                         <span className="flex items-center gap-1.5 font-semibold text-zinc-100">
                           {isObsidian ? (
                             <BookOpen className="h-3.5 w-3.5 text-violet-400" />
+                          ) : isDocs ? (
+                            <FileText className="h-3.5 w-3.5 text-amber-400" />
                           ) : isCustom ? (
                             <FolderPlus className="h-3.5 w-3.5 text-emerald-400" />
                           ) : (
@@ -295,16 +350,20 @@ export function OnboardingModal({
                           className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                             isObsidian
                               ? "bg-violet-500/15 text-violet-300"
-                              : isCustom
-                                ? "bg-emerald-500/15 text-emerald-300"
-                                : "bg-sky-500/15 text-sky-300"
+                              : isDocs
+                                ? "bg-amber-500/15 text-amber-300"
+                                : isCustom
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : "bg-sky-500/15 text-sky-300"
                           }`}
                         >
                           {isObsidian
                             ? t("onboardingBadgeObsidian")
-                            : isCustom
-                              ? t("onboardingBadgeFolder")
-                              : t("onboardingBadgeRepo")}
+                            : isDocs
+                              ? t("onboardingBadgeDocs")
+                              : isCustom
+                                ? t("onboardingBadgeFolder")
+                                : t("onboardingBadgeRepo")}
                         </span>
                         {item.approxFiles !== undefined && (
                           <span className="font-mono text-[10px] text-zinc-500">

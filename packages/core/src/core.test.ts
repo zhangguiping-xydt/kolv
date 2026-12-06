@@ -626,15 +626,25 @@ test("Boutique engine features: comment-safe lexer, re-exports, wrapper unwrap, 
     const projectsDir = path.join(fakeHome, "Projects");
     const repoA = path.join(projectsDir, "alpha-service");
     const secretHidden = path.join(projectsDir, ".secret-repo");
+    const docsPapers = path.join(fakeHome, "Documents", "ResearchPapers");
     fs.mkdirSync(path.join(repoA, ".git"), { recursive: true });
     fs.mkdirSync(path.join(secretHidden, ".git"), { recursive: true });
+    fs.mkdirSync(docsPapers, { recursive: true });
     fs.writeFileSync(path.join(repoA, "index.ts"), "export const ok = true;\n", "utf8");
     fs.writeFileSync(path.join(secretHidden, "secret.ts"), "export const s = 1;\n", "utf8");
+    fs.writeFileSync(path.join(docsPapers, "paper.md"), "# Paper\n", "utf8");
 
-    const disc = discoverLocalSources({ homeDir: fakeHome });
-    assert.ok(disc.candidates.some((c) => c.name === "alpha-service" && c.kind === "git-repo"));
-    assert.ok(!disc.candidates.some((c) => c.name === ".secret-repo"), "Hidden directories must be skipped");
-    assert.match(disc.privacyNote, /Metadata-only/i);
+    const discDefault = discoverLocalSources({ homeDir: fakeHome });
+    assert.ok(discDefault.candidates.some((c) => c.name === "alpha-service" && c.kind === "git-repo"));
+    assert.ok(!discDefault.candidates.some((c) => c.name === ".secret-repo"), "Hidden directories must be skipped");
+    assert.ok(!discDefault.candidates.some((c) => c.name === "ResearchPapers"), "Documents must NOT be scanned by default");
+    assert.match(discDefault.privacyNote, /Metadata-only/i);
+
+    const discOptIn = discoverLocalSources({ homeDir: fakeHome, includeUserFolders: true });
+    assert.ok(
+      discOptIn.candidates.some((c) => c.name === "ResearchPapers" && c.kind === "docs-folder" && c.approxFiles === 1),
+      "Opt-in includeUserFolders must discover Documents subfolders containing .md/.pdf/.txt"
+    );
   } finally {
     fs.rmSync(fakeHome, { recursive: true, force: true });
   }

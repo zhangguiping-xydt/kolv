@@ -234,7 +234,7 @@ export interface EnvironmentProviderStatus {
 
 export interface DiscoveredSource {
   id: string;
-  kind: "obsidian" | "git-repo";
+  kind: "obsidian" | "git-repo" | "docs-folder";
   name: string;
   path: string;
   approxFiles: number;
@@ -252,8 +252,11 @@ export interface LocalDiscoveryResult {
 export const api = {
   getEnvStatus: (signal?: AbortSignal) =>
     req<EnvironmentProviderStatus>("/api/env-status", { signal }),
-  discoverSources: (signal?: AbortSignal) =>
-    req<LocalDiscoveryResult>("/api/discover", { signal }),
+  discoverSources: (signal?: AbortSignal, includeUserFolders = false) =>
+    req<LocalDiscoveryResult>(
+      `/api/discover${includeUserFolders ? "?includeUserFolders=1" : ""}`,
+      { signal }
+    ),
   listVaults: (signal?: AbortSignal) =>
     req<{ defaultVaultId: string; vaults: VaultListItem[] }>("/api/vaults", { signal }),
   openVault: (dir: string, schema: "personal" | "codebase" = "personal", vaultName?: string) =>
