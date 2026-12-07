@@ -255,6 +255,85 @@ export interface LocalDiscoveryResult {
   privacyNote: string;
 }
 
+export interface MemoryTelemetryEvent {
+  ts: string;
+  source: "mcp" | "context-pack" | "web-ask" | "cli";
+  tool: string;
+  query?: string;
+  returnedTokens: number;
+  baselineTokens: number;
+  tokensSaved: number;
+  hitSlugs: string[];
+}
+
+export interface GitDiffDriftReport {
+  repoRoot: string;
+  baseRef: string;
+  changedFiles: string[];
+  impactedPages: Array<{
+    slug: string;
+    title: string;
+    matchedModules: string[];
+    changedFiles: string[];
+  }>;
+}
+
+export interface MemoryHealthReport {
+  totalPages: number;
+  gotchaAndAdrCount: number;
+  architectureCount: number;
+  pendingProposals: number;
+  activeContradictions: number;
+  compiledWikiTokens: number;
+  estimatedRawTokens: number;
+  compressionRatio: number;
+  totalRecalls: number;
+  mcpRecalls: number;
+  contextPackRuns: number;
+  cumulativeTokensSaved: number;
+  estimatedUsdSaved: number;
+  hotMemories: Array<{ slug: string; title: string; category: string; hits: number; lastUsedAt: string }>;
+  recentEvents: MemoryTelemetryEvent[];
+  linkedRepos: string[];
+  driftReport: GitDiffDriftReport | null;
+}
+
+export type HarnessFormat = "markdown" | "claude" | "cursor" | "agents";
+
+export interface ContextPackResult {
+  task: string;
+  format: HarnessFormat;
+  language: "zh" | "en";
+  maxTokens: number;
+  packTokens: number;
+  baselineTokens: number;
+  tokensSaved: number;
+  compressionPercent: number;
+  includedPages: Array<{
+    slug: string;
+    title: string;
+    category: string;
+    reason: "search" | "gotcha" | "neighbor" | "contradiction";
+    tokens: number;
+  }>;
+  activeWarnings: Array<{
+    targetSlug: string;
+    severity: "high" | "medium";
+    summary: string;
+  }>;
+  content: string;
+}
+
+export interface DiscoveredAgentSession {
+  id: string;
+  harness: "claude-code" | "codex";
+  project: string;
+  path: string;
+  sizeBytes: number;
+  updatedAt: string;
+  preview: string;
+}
+
 export const api = {
   getEnvStatus: (signal?: AbortSignal) =>
     req<EnvironmentProviderStatus>("/api/env-status", { signal }),
@@ -435,6 +514,60 @@ export const api = {
     req<{ config: KolvConfig }>(`/api/config?vault=${encodeURIComponent(vaultId)}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
+    }),
+  getMemoryHealth: (vaultId: string, options?: { checkDrift?: boolean; repoDir?: string; signal?: AbortSignal }) => {
+    const params = new URLSearchParams({ vault: vaultId });
+    if (options?.checkDrift) params.set("drift", "1");
+    if (options?.repoDir) params.set("repo", options.repoDir);
+    return req<MemoryHealthReport>(`/api/memory/health?${params.toString()}`, { signal: options?.signal });
+  },
+  buildContextPack: (
+    vaultId: string,
+    payload: { task: string; maxTokens: number; language: "zh" | "en"; format: HarnessFormat }
+  ) =>
+    req<ContextPackResult>(`/api/memory/context-pack?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  syncHarness: (
+    vaultId: string,
+    payload: { targetDir: string; harness: "claude" | "cursor" | "agents"; content: string }
+  ) =>
+    req<{ harness: string; targetFile: string; created: boolean; updated: boolean; bytesWritten: number }>(
+      `/api/memory/sync-harness?vault=${encodeURIComponent(vaultId)}`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  distillGit: (
+    vaultId: string,
+    payload: { repoDir: string; maxCommits: number; runtime?: ReturnType<typeof toRuntimePayload> }
+  ) =>
+    req<{
+      repoDir: string;
+      repoName: string;
+      scannedCommits: number;
+      selectedLessons: number;
+      proposal: ReviewProposal | null;
+      message: string;
+      graph: KnowledgeGraph;
+    }>(`/api/memory/distill-git?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listAgentSessions: (signal?: AbortSignal) =>
+    req<{ sessions: DiscoveredAgentSession[] }>("/api/memory/sessions", { signal }),
+  distillSessions: (
+    vaultId: string,
+    payload: { sessionPaths: string[]; runtime?: ReturnType<typeof toRuntimePayload> }
+  ) =>
+    req<{
+      scannedSessions: number;
+      extractedSignals: number;
+      proposal: ReviewProposal | null;
+      message: string;
+      graph: KnowledgeGraph;
+    }>(`/api/memory/distill-sessions?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   getMcpConfig: (vaultId: string, signal?: AbortSignal) =>
     req<{ vaultDir: string; claudeCodeCmd: string; jsonConfig: string }>(

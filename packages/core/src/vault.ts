@@ -28,6 +28,7 @@ import {
   slugify,
 } from "./markdown.js";
 import { computeLineDiff } from "./diff.js";
+import { appendTelemetryEvent, estimateTokens, estimateVaultRawTokens } from "./memory-compiler.js";
 import { ingestInput } from "./ingestors.js";
 import {
   answerQuestionFromPages,
@@ -796,10 +797,21 @@ export class KolvVault {
       .filter((p): p is WikiPage => Boolean(p))
       .slice(0, 6);
 
-    return answerQuestionFromPages(question, pages, this.getConfig(), runtime, {
+    const result = await answerQuestionFromPages(question, pages, this.getConfig(), runtime, {
       matchModes,
       embeddingModel,
     });
+    const usedContextTokens = pages.reduce((sum, p) => sum + estimateTokens(p.body), 0);
+    const { estimatedRawTokens } = estimateVaultRawTokens(this);
+    appendTelemetryEvent(this.rootDir, {
+      source: "web-ask",
+      tool: "kolv_ask",
+      query: question,
+      returnedTokens: usedContextTokens,
+      baselineTokens: estimatedRawTokens,
+      hitSlugs: pages.map((p) => p.slug),
+    });
+    return result;
   }
 
   async syncEmbeddings(runtime?: LLMRuntimeOptions) {

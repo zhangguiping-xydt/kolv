@@ -42,10 +42,11 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
   try {
     await client.connect(transport);
 
-    // 1. Verify all 5 tools are exposed
+    // 1. Verify all 6 tools are exposed
     const listed = await client.listTools();
     const names = listed.tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
+      "kolv_get_context_pack",
       "kolv_graph_neighbors",
       "kolv_list_contradictions",
       "kolv_propose_knowledge",
@@ -117,6 +118,21 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
     });
     assert.notEqual(proposeRes.isError, true);
     assert.match(getFirstText(proposeRes), /"staged": true/);
+
+    // 7. Token-budgeted Context Pack tool compiles relevant context and logs telemetry
+    const packRes = await client.callTool({
+      name: "kolv_get_context_pack",
+      arguments: { task: "SQLite WAL concurrency", maxTokens: 1500, format: "claude" },
+    });
+    assert.notEqual(packRes.isError, true);
+    const packJson = JSON.parse(getFirstText(packRes)) as {
+      packTokens: number;
+      includedPages: Array<{ slug: string }>;
+      content: string;
+    };
+    assert.ok(packJson.packTokens > 0 && packJson.packTokens <= 1700);
+    assert.ok(packJson.includedPages.some((p) => p.slug === "core-architecture"));
+    assert.match(packJson.content, /Kolv Compiled Context Pack/);
 
     const contradictions = await client.callTool({
       name: "kolv_list_contradictions",

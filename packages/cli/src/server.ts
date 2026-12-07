@@ -8,14 +8,21 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   KolvVault,
+  buildContextPack,
+  computeMemoryHealth,
   detectLocalEnvironmentProviders,
+  discoverAgentSessions,
   discoverLocalSources,
+  distillAgentSessions,
+  distillGitHistory,
   resolveEffectiveRepoRoot,
   seedDemoVault,
   syncDemoVaultLanguage,
+  syncHarnessRules,
   testLLMConnection,
   type CompileInput,
   type DemoVaultLang,
+  type HarnessFormat,
   type KolvConfig,
   type LLMProvider,
   type LLMRuntimeOptions,
@@ -534,6 +541,13 @@ async function handleApi(
     return;
   }
 
+  // Discover local Claude Code & Codex CLI sessions (metadata-only, opt-in)
+  if (req.method === "GET" && pathname === "/api/memory/sessions") {
+    const sessions = discoverAgentSessions(20);
+    sendJson(res, 200, { sessions });
+    return;
+  }
+
   // Native OS folder picker (macOS Finder / Windows Explorer / Linux zenity/kdialog)
   if (req.method === "POST" && pathname === "/api/pick-folder") {
     const picked = await pickNativeFolder();
@@ -873,6 +887,79 @@ async function handleApi(
     const runtime = sanitizeRuntimeOptions(body.runtime);
     const answer = await vault.ask(body.question.trim(), runtime);
     sendJson(res, 200, answer);
+    return;
+  }
+
+  // Agent Memory Health, Telemetry & Live Code Drift Check
+  if (req.method === "GET" && pathname === "/api/memory/health") {
+    const checkDrift = reqUrl.searchParams.get("drift") === "1";
+    const repoDir = reqUrl.searchParams.get("repo") ?? undefined;
+    const report = computeMemoryHealth(vault, { checkDrift, repoDir });
+    sendJson(res, 200, report);
+    return;
+  }
+
+  // Task-Scoped Token-Budgeted Context Pack Compiler
+  if (req.method === "POST" && pathname === "/api/memory/context-pack") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const task = typeof body.task === "string" ? body.task.trim() : "";
+    const maxTokens = typeof body.maxTokens === "number" ? body.maxTokens : 3000;
+    const language = body.language === "zh" ? "zh" : "en";
+    const validFormats = new Set<HarnessFormat>(["markdown", "claude", "cursor", "agents"]);
+    const format: HarnessFormat =
+      typeof body.format === "string" && validFormats.has(body.format as HarnessFormat)
+        ? (body.format as HarnessFormat)
+        : "markdown";
+    const pack = buildContextPack(vault, {
+      task: task || (language === "zh" ? "项目架构与核心踩坑规范" : "project architecture & gotchas"),
+      maxTokens,
+      language,
+      format,
+      source: "context-pack",
+    });
+    sendJson(res, 200, pack);
+    return;
+  }
+
+  // Sync compiled Agent Memory into CLAUDE.md / .cursor/rules/kolv-memory.mdc / AGENTS.md
+  if (req.method === "POST" && pathname === "/api/memory/sync-harness") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof body.targetDir !== "string" || !body.targetDir.trim()) {
+      throw new HttpError(400, "Missing `targetDir`");
+    }
+    if (body.harness !== "claude" && body.harness !== "cursor" && body.harness !== "agents") {
+      throw new HttpError(400, `Invalid harness: ${String(body.harness)}`);
+    }
+    if (typeof body.content !== "string" || !body.content.trim()) {
+      throw new HttpError(400, "Missing compiled `content`");
+    }
+    const result = syncHarnessRules(body.targetDir.trim(), body.harness, body.content);
+    sendJson(res, 200, result);
+    return;
+  }
+
+  // Distill Git fix/security/refactor history into Review Inbox Gotchas proposal
+  if (req.method === "POST" && pathname === "/api/memory/distill-git") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof body.repoDir !== "string" || !body.repoDir.trim()) {
+      throw new HttpError(400, "Missing `repoDir`");
+    }
+    const maxCommits = typeof body.maxCommits === "number" ? body.maxCommits : 30;
+    const runtime = sanitizeRuntimeOptions(body.runtime);
+    const result = await distillGitHistory(vault, body.repoDir.trim(), { maxCommits, runtime });
+    sendJson(res, 200, { ...result, graph: vault.getGraph() });
+    return;
+  }
+
+  // Distill user-selected local Claude Code / Codex sessions into Review Inbox Rules proposal
+  if (req.method === "POST" && pathname === "/api/memory/distill-sessions") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (!Array.isArray(body.sessionPaths) || body.sessionPaths.some((p) => typeof p !== "string")) {
+      throw new HttpError(400, "`sessionPaths` must be a string array");
+    }
+    const runtime = sanitizeRuntimeOptions(body.runtime);
+    const result = await distillAgentSessions(vault, body.sessionPaths as string[], { runtime });
+    sendJson(res, 200, { ...result, graph: vault.getGraph() });
     return;
   }
 

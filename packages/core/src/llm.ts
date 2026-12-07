@@ -307,7 +307,7 @@ export async function testLLMConnection(
   }
 }
 
-async function callLLM(
+export async function callLLM(
   config: KolvConfig,
   systemPrompt: string,
   userPrompt: string,

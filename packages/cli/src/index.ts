@@ -5,10 +5,15 @@ import {
   KolvVault,
   analyzeCodebaseDeep,
   analyzeGitDiffDrift,
+  buildContextPack,
   detectLocalEnvironmentProviders,
+  discoverAgentSessions,
+  distillAgentSessions,
+  distillGitHistory,
   estimateCodebaseCompileCost,
   resolveEffectiveRepoRoot,
   type CompileInput,
+  type HarnessFormat,
   type KolvConfig,
   type VaultSchema,
 } from "@kolv/core";
@@ -17,8 +22,21 @@ import { startKolvServer } from "./server.js";
 
 const VALID_SCHEMAS = new Set<VaultSchema>(["personal", "codebase", "team-sop"]);
 const VALID_PROVIDERS = new Set(["local-heuristic", "openai", "anthropic", "gemini", "ollama"]);
-const VALUE_FLAGS = new Set(["--vault", "--port", "--schema", "--ci-report", "--accept", "--reject", "--provider", "--base"]);
-const BOOL_FLAGS = new Set(["--force", "--auto-accept", "--no-git", "--no-claude-md", "--help", "-h"]);
+const VALUE_FLAGS = new Set([
+  "--vault",
+  "--port",
+  "--schema",
+  "--ci-report",
+  "--accept",
+  "--reject",
+  "--provider",
+  "--base",
+  "--commits",
+  "--budget",
+  "--format",
+  "--lang",
+]);
+const BOOL_FLAGS = new Set(["--force", "--auto-accept", "--no-git", "--no-claude-md", "--sessions", "--help", "-h"]);
 
 interface ParsedCliArgs {
   positionals: string[];
@@ -559,6 +577,72 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === "distill") {
+    const useSessions = parsed.booleans.has("--sessions");
+    const repoDir = path.resolve(parsed.positionals[0] ?? process.cwd());
+    const vaultDir = path.resolve(parsed.values.get("--vault") ?? path.join(repoDir, ".wiki"));
+    const lang = parsed.values.get("--lang") === "zh" ? "zh" : "en";
+    const vault = new KolvVault(vaultDir);
+    vault.init();
+    try {
+      if (useSessions) {
+        const discovered = discoverAgentSessions(5);
+        if (discovered.length === 0) {
+          console.log("[kolv] No local Claude Code or Codex sessions found.");
+          return;
+        }
+        const res = await distillAgentSessions(
+          vault,
+          discovered.map((s) => s.path),
+          { runtime: { language: lang } }
+        );
+        console.log(`[kolv] ${res.message}`);
+        if (res.proposal) console.log(`  Proposal: ${res.proposal.id} (${res.proposal.title})`);
+      } else {
+        const commits = Number(parsed.values.get("--commits") ?? 30);
+        const res = await distillGitHistory(vault, repoDir, {
+          maxCommits: Number.isFinite(commits) ? commits : 30,
+          runtime: { language: lang },
+        });
+        console.log(`[kolv] ${res.message}`);
+        if (res.proposal) console.log(`  Proposal: ${res.proposal.id} (${res.proposal.title})`);
+      }
+    } finally {
+      vault.close();
+    }
+    return;
+  }
+
+  if (command === "pack") {
+    const task = parsed.positionals.join(" ").trim();
+    if (!task) {
+      throw new Error('Usage: kolv pack "<task description>" [--vault <dir>] [--budget 3000] [--format claude|cursor|agents|markdown]');
+    }
+    const vaultDir = path.resolve(parsed.values.get("--vault") ?? process.cwd());
+    assertExistingVault(vaultDir);
+    const budget = Number(parsed.values.get("--budget") ?? 3000);
+    const fmt = (parsed.values.get("--format") ?? "markdown") as HarnessFormat;
+    const lang = parsed.values.get("--lang") === "zh" ? "zh" : "en";
+    const vault = new KolvVault(vaultDir);
+    vault.init();
+    try {
+      const pack = buildContextPack(vault, {
+        task,
+        maxTokens: Number.isFinite(budget) ? budget : 3000,
+        format: ["markdown", "claude", "cursor", "agents"].includes(fmt) ? fmt : "markdown",
+        language: lang,
+        source: "cli",
+      });
+      process.stderr.write(
+        `[kolv] Context Pack: ${pack.packTokens.toLocaleString()} tokens (baseline ${pack.baselineTokens.toLocaleString()}, saved ${pack.compressionPercent}%)\n`
+      );
+      process.stdout.write(pack.content);
+    } finally {
+      vault.close();
+    }
+    return;
+  }
+
   if (command === "mcp") {
     const vaultDir = path.resolve(
       parsed.values.get("--vault") ?? parsed.positionals[0] ?? process.env.KOLV_VAULT ?? process.cwd()
@@ -621,6 +705,8 @@ Usage:
   kolv serve [--port 4789] [--vault <dir>]            Start the flagship Web UI & API server
   kolv attach [dir] [--vault <dir>] [--no-claude-md]  1-command setup: auto-detect LLM, compile repo, wire MCP & CLAUDE.md
   kolv drift [dir] [--vault <dir>] [--base <git-ref>] Check which compiled wiki pages drifted after git changes
+  kolv distill [dir] [--vault <dir>] [--commits 30] [--sessions] Distill Git fixes or local AI sessions into Review Inbox gotchas
+  kolv pack "<task>" [--vault <dir>] [--budget 3000] [--format claude|cursor|agents] Compile a token-budgeted Context Pack
   kolv watch [dir] [--vault <dir>]                    Silently watch files & auto-merge clean updates (halt only on conflicts)
   kolv init [dir] [--schema personal|codebase] [--no-git] Initialize a new local Markdown vault
   kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] Compile sources into Review Inbox proposals

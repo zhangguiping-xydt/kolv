@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   KolvVault,
   analyzeCodebaseDeep,
@@ -647,5 +648,75 @@ test("Boutique engine features: comment-safe lexer, re-exports, wrapper unwrap, 
     );
   } finally {
     fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test("Agent Memory Compiler: Context Pack token budget, telemetry, harness sync, secret redaction & Git distiller", async () => {
+  const {
+    buildContextPack,
+    computeMemoryHealth,
+    distillGitHistory,
+    redactSecrets,
+    syncHarnessRules,
+  } = await import("./index.js");
+
+  // 1. Secret redaction scrubs keys & bearer tokens
+  const dirty =
+    "Use sk-proj-abcdef1234567890XYZ and AIzaSyD1234567890abcdef1234567890 and Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+  const cleaned = redactSecrets(dirty);
+  assert.ok(!cleaned.includes("sk-proj-"));
+  assert.ok(!cleaned.includes("AIzaSyD"));
+  assert.ok(!cleaned.includes("eyJhbGci"));
+
+  // 2. Context Pack + telemetry + harness sync
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-memory-test-"));
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-harness-repo-"));
+  try {
+    const vault = seedDemoVault(tmpVault, "codebase-wiki", "zh");
+    const pack = buildContextPack(vault, {
+      task: "排查 SQLite WAL 并发锁问题",
+      maxTokens: 2000,
+      language: "zh",
+      format: "cursor",
+    });
+    assert.ok(pack.packTokens > 0 && pack.packTokens <= 2200);
+    assert.ok(pack.includedPages.length >= 2);
+    assert.ok(pack.activeWarnings.length >= 1, "Should surface active ADR WAL contradiction warning");
+    assert.match(pack.content, /alwaysApply: true/);
+
+    // Verify telemetry recorded in memory health
+    const health = computeMemoryHealth(vault);
+    assert.ok(health.totalRecalls >= 1);
+    assert.ok(health.contextPackRuns >= 1);
+    assert.ok(health.cumulativeTokensSaved > 0);
+    assert.ok(health.hotMemories.length >= 1);
+
+    // Sync to CLAUDE.md idempotently + Cursor .mdc
+    const s1 = syncHarnessRules(tmpRepo, "claude", pack.content);
+    assert.equal(s1.created, true);
+    const s2 = syncHarnessRules(tmpRepo, "claude", pack.content + "\nUpdated line");
+    assert.equal(s2.updated, true);
+    const claudeMd = fs.readFileSync(path.join(tmpRepo, "CLAUDE.md"), "utf8");
+    assert.equal(claudeMd.split("<!-- KOLV-MEMORY:START -->").length - 1, 1, "Idempotent block must not duplicate");
+
+    const sc = syncHarnessRules(tmpRepo, "cursor", pack.content);
+    assert.ok(fs.existsSync(sc.targetFile));
+    assert.ok(sc.targetFile.endsWith(".cursor/rules/kolv-memory.mdc"));
+
+    // 3. Distill real Git fix commits from this repository into a Review Inbox proposal
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+    const distillRes = await distillGitHistory(vault, repoRoot, {
+      maxCommits: 20,
+      runtime: { provider: "local-heuristic", language: "zh" },
+    });
+    assert.ok(distillRes.scannedCommits >= 5);
+    assert.ok(distillRes.selectedLessons >= 1);
+    assert.ok(distillRes.proposal !== null);
+    assert.match(distillRes.proposal!.newContent, /Git 实战踩坑与 Agent 避雷规则/);
+
+    vault.close();
+  } finally {
+    fs.rmSync(tmpVault, { recursive: true, force: true });
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });

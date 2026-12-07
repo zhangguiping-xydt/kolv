@@ -2,6 +2,7 @@ import { Component, useCallback, useEffect, useRef, useState, type ReactNode } f
 import {
   AlertTriangle,
   BookOpen,
+  BrainCircuit,
   Command,
   Cpu,
   FileUp,
@@ -20,11 +21,12 @@ import { GraphView } from "./components/GraphView";
 import { WikiView } from "./components/WikiView";
 import { ReviewInboxView } from "./components/ReviewInboxView";
 import { CompileAskView } from "./components/CompileAskView";
+import { AgentMemoryView } from "./components/AgentMemoryView";
 import { McpModal, SettingsModal } from "./components/Modals";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { CommandPalette } from "./components/CommandPalette";
 
-type TabId = "graph" | "wiki" | "inbox" | "compile";
+type TabId = "graph" | "wiki" | "memory" | "inbox" | "compile";
 type ToastTone = "success" | "error" | "info";
 
 class ViewErrorBoundary extends Component<
@@ -540,6 +542,7 @@ export function App() {
           {[
             { id: "graph" as const, label: t("navGraph"), icon: Network },
             { id: "wiki" as const, label: t("navWiki"), icon: BookOpen },
+            { id: "memory" as const, label: t("navMemory"), icon: BrainCircuit },
             {
               id: "inbox" as const,
               label: t("navInbox"),
@@ -753,6 +756,19 @@ export function App() {
                   page={activePage}
                   onNavigate={(slug) => void openPage(slug)}
                   onSave={handleSavePage}
+                />
+              ) : activeTab === "memory" ? (
+                <AgentMemoryView
+                  key={vaultId}
+                  vaultId={vaultId}
+                  pages={state.pages}
+                  runtime={runtime}
+                  onOpenPage={(slug) => void openPage(slug)}
+                  onOpenInbox={() => setActiveTab("inbox")}
+                  onRefreshState={async () => {
+                    await refreshState(vaultId, { refreshActivePage: true });
+                  }}
+                  onNotify={notify}
                 />
               ) : activeTab === "inbox" ? (
                 <ReviewInboxView

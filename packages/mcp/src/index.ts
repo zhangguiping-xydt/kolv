@@ -5,7 +5,13 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { KolvVault } from "@kolv/core";
+import {
+  KolvVault,
+  appendTelemetryEvent,
+  buildContextPack,
+  estimateTokens,
+  estimateVaultRawTokens,
+} from "@kolv/core";
 
 const MAX_NEIGHBORS = 50;
 const MAX_EDGES = 200;
@@ -64,13 +70,18 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
       try {
         vault.refreshIfStale();
         const hits = vault.search(query, limit ?? 8);
+        const text = JSON.stringify({ vault: vault.getConfig().vaultName, hits }, null, 2);
+        const { estimatedRawTokens } = estimateVaultRawTokens(vault);
+        appendTelemetryEvent(vault.rootDir, {
+          source: "mcp",
+          tool: "kolv_search",
+          query,
+          returnedTokens: estimateTokens(text),
+          baselineTokens: estimatedRawTokens,
+          hitSlugs: hits.map((h) => h.slug),
+        });
         return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ vault: vault.getConfig().vaultName, hits }, null, 2),
-            },
-          ],
+          content: [{ type: "text", text }],
         };
       } catch (err) {
         return mcpError(err);
@@ -94,26 +105,31 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
             isError: true,
           };
         }
+        const payloadText = JSON.stringify(
+          {
+            slug: page.slug,
+            title: page.title,
+            category: page.category,
+            tags: page.tags,
+            links: page.links,
+            backlinks: page.backlinks,
+            citations: page.citations,
+            content: page.body,
+          },
+          null,
+          2
+        );
+        const { estimatedRawTokens } = estimateVaultRawTokens(vault);
+        appendTelemetryEvent(vault.rootDir, {
+          source: "mcp",
+          tool: "kolv_read_page",
+          query: page.slug,
+          returnedTokens: estimateTokens(payloadText),
+          baselineTokens: estimatedRawTokens,
+          hitSlugs: [page.slug],
+        });
         return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                {
-                  slug: page.slug,
-                  title: page.title,
-                  category: page.category,
-                  tags: page.tags,
-                  links: page.links,
-                  backlinks: page.backlinks,
-                  citations: page.citations,
-                  content: page.body,
-                },
-                null,
-                2
-              ),
-            },
-          ],
+          content: [{ type: "text", text: payloadText }],
         };
       } catch (err) {
         return mcpError(err);
@@ -220,6 +236,50 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
                   stats: proposal.stats,
                   contradictions: proposal.contradictions,
                   message: "Staged in Kolv Review Inbox for human diff approval.",
+                },
+                null,
+                2
+              ),
+            },
+          ],
+        };
+      } catch (err) {
+        return mcpError(err);
+      }
+    }
+  );
+
+  server.tool(
+    "kolv_get_context_pack",
+    "Compile a token-budgeted, task-scoped Context Pack containing top relevant pages, mandatory Gotchas/ADRs, and active contradiction warnings.",
+    {
+      task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
+      maxTokens: z.number().int().min(600).max(16000).optional().describe("Maximum token budget (default 3000)"),
+      language: z.enum(["en", "zh"]).optional().describe("Output framing language ('en' or 'zh')"),
+      format: z.enum(["markdown", "claude", "cursor", "agents"]).optional().describe("Target agent format"),
+    },
+    async ({ task, maxTokens, language, format }) => {
+      try {
+        const pack = buildContextPack(vault, {
+          task,
+          maxTokens,
+          language,
+          format,
+          source: "mcp",
+        });
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                {
+                  packTokens: pack.packTokens,
+                  baselineTokens: pack.baselineTokens,
+                  tokensSaved: pack.tokensSaved,
+                  compressionPercent: pack.compressionPercent,
+                  includedPages: pack.includedPages,
+                  activeWarnings: pack.activeWarnings,
+                  content: pack.content,
                 },
                 null,
                 2
