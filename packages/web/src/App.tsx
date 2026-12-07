@@ -17,7 +17,7 @@ import { useI18n } from "./i18n";
 import { GraphView } from "./components/GraphView";
 import { WikiView } from "./components/WikiView";
 import { ReviewInboxView } from "./components/ReviewInboxView";
-import { MemoryHubView } from "./components/MemoryHubView";
+import { AutoPilotHomeView } from "./components/AutoPilotHomeView";
 import { McpModal, SettingsModal } from "./components/Modals";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { CommandPalette } from "./components/CommandPalette";
@@ -541,13 +541,11 @@ export function App() {
           {[
             {
               id: "hub" as const,
-              label: isZh ? "AI 记忆总控台" : "Memory Hub",
+              label: isZh ? "自动管家" : "Auto-Pilot",
               icon: Sparkles,
-              badge: pendingCount,
-              alert: contradictionCount > 0,
             },
-            { id: "memory" as const, label: isZh ? "记忆文档" : "Memory Vault", icon: BookOpen },
-          ].map(({ id, label, icon: Icon, badge, alert }) => {
+            { id: "memory" as const, label: isZh ? "全部记忆" : "All Memories", icon: BookOpen },
+          ].map(({ id, label, icon: Icon }) => {
             const active = activeTab === id || (id === "hub" && activeTab === "inbox");
             return (
               <button
@@ -563,15 +561,6 @@ export function App() {
                   <Icon className={`h-4 w-4 ${active ? "text-indigo-400" : "text-zinc-500"}`} />
                   {label}
                 </span>
-                {typeof badge === "number" && badge > 0 && (
-                  <span
-                    className={`flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                      alert ? "bg-amber-500/20 text-amber-300" : "bg-indigo-500/20 text-indigo-300"
-                    }`}
-                  >
-                    {badge}
-                  </span>
-                )}
               </button>
             );
           })}
@@ -670,16 +659,6 @@ export function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2 text-[11px] text-zinc-400">
-            {pendingCount > 0 && activeTab !== "inbox" && (
-              <button
-                onClick={() => setActiveTab("inbox")}
-                className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/20"
-              >
-                <AlertTriangle className="h-3 w-3 text-amber-400" />
-                {isZh ? `${pendingCount} 处冲突待确认` : `${pendingCount} conflict(s)`}
-              </button>
-            )}
-
             <button
               onClick={() => {
                 setShowMcp(false);
@@ -738,7 +717,7 @@ export function App() {
               retryLabel={t("retryBtn")}
             >
               {activeTab === "hub" ? (
-                <MemoryHubView
+                <AutoPilotHomeView
                   key={vaultId}
                   vaultId={vaultId}
                   vaultLabel={activeVaultLabel}
@@ -746,9 +725,11 @@ export function App() {
                   proposals={state.proposals}
                   runtime={runtime}
                   onOpenPage={(slug) => void openPage(slug)}
+                  onOpenAllMemories={() => {
+                    setActiveTab("memory");
+                    setMemoryViewMode("docs");
+                  }}
                   onOpenConflicts={() => setActiveTab("inbox")}
-                  onAcceptProposal={(id) => handleAcceptProposal(id)}
-                  onRejectProposal={(id) => handleRejectProposal(id)}
                   onRefreshState={async () => {
                     await refreshState(vaultId, { refreshActivePage: true });
                   }}
