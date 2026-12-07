@@ -714,6 +714,11 @@ test("Agent Memory Compiler: Context Pack token budget, telemetry, harness sync,
     assert.ok(distillRes.proposal !== null);
     assert.match(distillRes.proposal!.newContent, /Git 实战踩坑与 Agent 避雷规则/);
 
+    // 4. Conversational greeting ("hi" / "你好") responds warmly with vault contents instead of "empty vault" error
+    const hiRes = await vault.ask("hi", { provider: "local-heuristic", language: "zh" });
+    assert.match(hiRes.answer, /你好.*Kolv/);
+    assert.ok(hiRes.referencedPages.length >= 1);
+
     vault.close();
   } finally {
     fs.rmSync(tmpVault, { recursive: true, force: true });

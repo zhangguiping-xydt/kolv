@@ -770,12 +770,13 @@ export class KolvVault {
 
   async ask(question: string, runtime?: LLMRuntimeOptions): Promise<AskResult> {
     this.refreshIfStale();
+    const allVaultPages = this.listPages();
     const { hits, embeddingModel } = await this.getDB().searchHybrid(
       question,
       5,
       this.getConfig(),
       runtime?.embedding,
-      this.listPages()
+      allVaultPages
     );
     const matchModes = new Map<string, string>();
     const seedSlugs = hits.map((h) => {
@@ -800,6 +801,7 @@ export class KolvVault {
     const result = await answerQuestionFromPages(question, pages, this.getConfig(), runtime, {
       matchModes,
       embeddingModel,
+      allVaultPages,
     });
     const usedContextTokens = pages.reduce((sum, p) => sum + estimateTokens(p.body), 0);
     const { estimatedRawTokens } = estimateVaultRawTokens(this);

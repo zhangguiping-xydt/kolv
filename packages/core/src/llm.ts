@@ -1562,19 +1562,163 @@ function collectDeduplicatedCitations(pages: WikiPage[], answerText?: string, li
   return out;
 }
 
+const GREETING_OR_HELP_RE =
+  /^(?:hi+|hello+|hey+|yo+|hola|morning|good\s+(?:morning|afternoon|evening)|help|who\s+are\s+you|what\s+can\s+you\s+do|你好|您好|嗨|哈喽|早安|晚上好|在吗|你是谁|你能做什么|你能干嘛|怎么用|介绍一下|有什么内容|帮我看看)[!?！？。.,\s]*$/i;
+
 export async function answerQuestionFromPages(
   question: string,
   pages: WikiPage[],
   config: KolvConfig,
   runtime?: LLMRuntimeOptions,
-  meta?: { matchModes?: Map<string, string>; embeddingModel?: string }
+  meta?: { matchModes?: Map<string, string>; embeddingModel?: string; allVaultPages?: WikiPage[] }
 ): Promise<AskResult> {
   const isZh = runtime?.language === "zh" || (!runtime?.language && /[\u4e00-\u9fff]/.test(question));
+  const vaultPages = meta?.allVaultPages && meta.allVaultPages.length > 0 ? meta.allVaultPages : pages;
+  const isGreeting = GREETING_OR_HELP_RE.test(question.trim());
+
+  // Handle greetings / casual small-talk warmly instead of returning an empty-search error
+  if (isGreeting) {
+    const overviewPages = vaultPages.slice(0, 5);
+    const resolved = resolveProviderSettings(config, runtime);
+    if (resolved.provider !== "local-heuristic") {
+      try {
+        const toc = overviewPages.map((p) => `- [[${p.slug}|${p.title}]]: ${p.summary}`).join("\n");
+        const reply = await callLLM(
+          config,
+          isZh
+            ? "你是 Kolv 本地 AI 记忆助手。请自然、简短地用简体中文回应用户的问候，并结合当前知识库已有的核心内容，友好地提示他可以怎么开始提问或操作（保留 [[slug|标题]] 链接）。"
+            : "You are Kolv, a friendly local-first AI memory assistant. Respond naturally and concisely to the user's greeting and briefly highlight what is in their current vault using [[slug|title]] links.",
+          `User said: "${question}"\nVault: ${config.vaultName} (${vaultPages.length} pages)\nTop memories:\n${toc || "(empty)"}`,
+          runtime
+        );
+        if (reply?.trim()) {
+          return {
+            answer: reply.trim(),
+            citations: [],
+            referencedPages: overviewPages.map((p) => ({
+              slug: p.slug,
+              title: p.title,
+              category: p.category,
+            })),
+            providerUsed: resolved.provider,
+            embeddingModel: meta?.embeddingModel,
+          };
+        }
+      } catch {
+        // fall through to warm local greeting
+      }
+    }
+
+    const tocLines = overviewPages.map((p) => `- **[[${p.slug}|${p.title}]]**${p.summary ? ` — ${p.summary}` : ""}`);
+    const greetingBody =
+      vaultPages.length > 0
+        ? isZh
+          ? [
+              `你好！我是 **Kolv**，你的本地 AI 记忆助手。`,
+              "",
+              `当前 **「${config.vaultName}」** 已经记住 **${vaultPages.length} 篇**内容，包括：`,
+              "",
+              ...tocLines,
+              "",
+              `你可以直接问我其中任何模块或概念、把文件/网页链接直接丢进输入框让我记住，或者去左侧 **「连接 AI」** 一键同步给 Claude Code / Cursor。`,
+            ].join("\n")
+          : [
+              `Hi! I'm **Kolv**, your local AI memory assistant.`,
+              "",
+              `**${config.vaultName}** currently holds **${vaultPages.length} memories**, including:`,
+              "",
+              ...tocLines,
+              "",
+              `Ask me anything about these topics, drop a file or paste a URL to learn new material, or head to **Connect AI** to sync with Claude Code / Cursor.`,
+            ].join("\n")
+        : isZh
+          ? `你好！我是 **Kolv**，你的本地 AI 记忆助手。当前记忆库还是空的——点左下角 **「+ 添加项目或资料」**，或直接把文件拖进来、粘贴网页链接，我就能帮你整理并记住它们。`
+          : `Hi! I'm **Kolv**, your local AI memory assistant. This vault is empty right now — click **+ Add Folder or Repo**, drop a file, or paste a URL to get started.`;
+
+    return {
+      answer: greetingBody,
+      citations: [],
+      referencedPages: overviewPages.map((p) => ({
+        slug: p.slug,
+        title: p.title,
+        category: p.category,
+      })),
+      providerUsed: "local-heuristic",
+      embeddingModel: meta?.embeddingModel,
+    };
+  }
+
   if (pages.length === 0) {
+    // Truly empty vault
+    if (vaultPages.length === 0) {
+      return {
+        answer: isZh
+          ? "当前记忆库还没有内容——你可以点击左下角 **「+ 添加项目或资料」**，或者直接把 PDF/文档拖进来、粘贴网页链接。"
+          : "This memory vault is empty yet — click **+ Add Folder or Repo**, drag in a file, or paste a URL to learn it.",
+        citations: [],
+        referencedPages: [],
+        providerUsed: "local-heuristic",
+        embeddingModel: meta?.embeddingModel,
+      };
+    }
+
+    // Vault HAS pages, but no exact lexical/vector hit: if LLM is configured, still answer naturally using vault overview
+    const fallbackPages = vaultPages.slice(0, 4);
+    const resolved = resolveProviderSettings(config, runtime);
+    if (resolved.provider !== "local-heuristic") {
+      try {
+        const overviewCtx = fallbackPages
+          .map((p, i) => `[Page ${i + 1}: ${p.title} ([[${p.slug}]])]\n${p.summary}\n${p.body.slice(0, 1200)}`)
+          .join("\n\n---\n\n");
+        const reply = await callLLM(
+          config,
+          isZh
+            ? "你是 Kolv 本地 AI 记忆助手。用户的提问没有精确命中某个特定词条，请基于下面提供的知识库概览自然地回答；如果库里确实没有对应信息，请坦诚说明并引导用户换个关键词或导入相关资料。"
+            : "You are Kolv, a local AI memory assistant. The user's query had no exact search hit; answer helpfully using the vault overview below, and be transparent if the topic isn't covered yet.",
+          `Question: ${question}\n\nVault Overview:\n${overviewCtx}`,
+          runtime
+        );
+        if (reply?.trim()) {
+          return {
+            answer: reply.trim(),
+            citations: [],
+            referencedPages: fallbackPages.map((p) => ({
+              slug: p.slug,
+              title: p.title,
+              category: p.category,
+            })),
+            providerUsed: resolved.provider,
+            embeddingModel: meta?.embeddingModel,
+          };
+        }
+      } catch {
+        // fall through to helpful local guidance
+      }
+    }
+
+    const listLines = vaultPages
+      .slice(0, 6)
+      .map((p) => `- **[[${p.slug}|${p.title}]]**${p.summary ? ` — ${p.summary}` : ""}`);
     return {
       answer: isZh
-        ? "当前知识库中暂未匹配到相关词条，请先导入或编译文档、链接或代码库。"
-        : "No matching knowledge entries were found in this vault yet. Try compiling a document, URL, or codebase first.",
+        ? [
+            `我在 **「${config.vaultName}」** 现有的 ${vaultPages.length} 篇记忆中，没有直接匹配到与「${question}」相关的词条。`,
+            "",
+            `当前库里主要包含以下主题（点击可直接查看，或用其中关键词提问）：`,
+            "",
+            ...listLines,
+            "",
+            `> *提示：目前使用的是零配置本地检索模式；在右上角「设置」中填入大模型 API 或本地 Ollama 后，即可支持自由自然语言对话。*`,
+          ].join("\n")
+        : [
+            `I didn't find an exact match for "${question}" across the ${vaultPages.length} memories in **${config.vaultName}**.`,
+            "",
+            `Here is what's currently in this vault (click any entry to read, or ask using related keywords):`,
+            "",
+            ...listLines,
+            "",
+            `> *Tip: You're in zero-config local search mode. Add an LLM API key or local Ollama in Settings for full conversational answers.*`,
+          ].join("\n"),
       citations: [],
       referencedPages: [],
       providerUsed: "local-heuristic",
