@@ -539,13 +539,15 @@ export const api = {
     ),
   distillGit: (
     vaultId: string,
-    payload: { repoDir: string; maxCommits: number; runtime?: ReturnType<typeof toRuntimePayload> }
+    payload: { repoDir: string; maxCommits: number; autoMergeClean?: boolean; runtime?: ReturnType<typeof toRuntimePayload> }
   ) =>
     req<{
       repoDir: string;
       repoName: string;
       scannedCommits: number;
       selectedLessons: number;
+      autoMerged: boolean;
+      mergedSlug?: string;
       proposal: ReviewProposal | null;
       message: string;
       graph: KnowledgeGraph;
@@ -557,11 +559,13 @@ export const api = {
     req<{ sessions: DiscoveredAgentSession[] }>("/api/memory/sessions", { signal }),
   distillSessions: (
     vaultId: string,
-    payload: { sessionPaths: string[]; runtime?: ReturnType<typeof toRuntimePayload> }
+    payload: { sessionPaths: string[]; autoMergeClean?: boolean; runtime?: ReturnType<typeof toRuntimePayload> }
   ) =>
     req<{
       scannedSessions: number;
       extractedSignals: number;
+      autoMerged: boolean;
+      mergedSlug?: string;
       proposal: ReviewProposal | null;
       message: string;
       graph: KnowledgeGraph;

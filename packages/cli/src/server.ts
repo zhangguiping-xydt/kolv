@@ -945,8 +945,13 @@ async function handleApi(
       throw new HttpError(400, "Missing `repoDir`");
     }
     const maxCommits = typeof body.maxCommits === "number" ? body.maxCommits : 30;
+    const autoMergeClean = body.autoMergeClean === true;
     const runtime = sanitizeRuntimeOptions(body.runtime);
-    const result = await distillGitHistory(vault, body.repoDir.trim(), { maxCommits, runtime });
+    const result = await distillGitHistory(vault, body.repoDir.trim(), {
+      maxCommits,
+      autoMergeClean,
+      runtime,
+    });
     sendJson(res, 200, { ...result, graph: vault.getGraph() });
     return;
   }
@@ -957,8 +962,12 @@ async function handleApi(
     if (!Array.isArray(body.sessionPaths) || body.sessionPaths.some((p) => typeof p !== "string")) {
       throw new HttpError(400, "`sessionPaths` must be a string array");
     }
+    const autoMergeClean = body.autoMergeClean === true;
     const runtime = sanitizeRuntimeOptions(body.runtime);
-    const result = await distillAgentSessions(vault, body.sessionPaths as string[], { runtime });
+    const result = await distillAgentSessions(vault, body.sessionPaths as string[], {
+      autoMergeClean,
+      runtime,
+    });
     sendJson(res, 200, { ...result, graph: vault.getGraph() });
     return;
   }

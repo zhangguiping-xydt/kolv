@@ -23,6 +23,8 @@ export interface GitDistillResult {
   repoName: string;
   scannedCommits: number;
   selectedLessons: number;
+  autoMerged: boolean;
+  mergedSlug?: string;
   proposal: ReviewProposal | null;
   message: string;
 }
@@ -30,6 +32,8 @@ export interface GitDistillResult {
 export interface SessionDistillResult {
   scannedSessions: number;
   extractedSignals: number;
+  autoMerged: boolean;
+  mergedSlug?: string;
   proposal: ReviewProposal | null;
   message: string;
 }
@@ -106,6 +110,7 @@ export async function distillGitHistory(
   repoDirInput: string,
   options?: {
     maxCommits?: number;
+    autoMergeClean?: boolean;
     runtime?: LLMRuntimeOptions;
   }
 ): Promise<GitDistillResult> {
@@ -168,9 +173,10 @@ export async function distillGitHistory(
       repoName,
       scannedCommits: chunks.length,
       selectedLessons: 0,
+      autoMerged: false,
       proposal: null,
       message: isZh
-        ? `已扫描最近 ${chunks.length} 条提交，未发现显著的 fix / security / perf 踩坑提交。`
+        ? `已扫描最近 ${chunks.length} 条提交，未发现显著的修复或踩坑记录。`
         : `Scanned ${chunks.length} recent commit(s); no substantive fix/security/perf lessons detected.`,
     };
   }
@@ -299,23 +305,40 @@ export async function distillGitHistory(
     title: meta.title,
     action: existing ? "update" : "create",
     reason: isZh
-      ? `从 ${repoName} 最近 ${chunks.length} 条 Git 提交中自动蒸馏出 ${commits.length} 条踩坑经验，请审核后合入 Agent 记忆层。`
+      ? `从 ${repoName} 最近 ${chunks.length} 条 Git 提交中自动提炼出 ${commits.length} 条避坑经验。`
       : `Auto-distilled ${commits.length} engineering lessons from the last ${chunks.length} commits of ${repoName}.`,
-    proposedBy: isZh ? "Kolv Git 记忆蒸馏器" : "Kolv Git Memory Distiller",
+    proposedBy: isZh ? "Kolv 自动学习" : "Kolv Auto-Learn",
     newContent: serializeMarkdown(meta, body),
     citations,
     sources: [resolved],
   });
+
+  if (options?.autoMergeClean && proposal.contradictions.length === 0) {
+    const accepted = vault.acceptProposal(proposal.id);
+    return {
+      repoDir: resolved,
+      repoName,
+      scannedCommits: chunks.length,
+      selectedLessons: commits.length,
+      autoMerged: true,
+      mergedSlug: accepted.page.slug,
+      proposal: accepted.proposal,
+      message: isZh
+        ? `已从 ${repoName} 自动吸收 ${commits.length} 条实战避坑经验并存入记忆库。`
+        : `Learned ${commits.length} lessons from ${repoName} and saved directly to your memory.`,
+    };
+  }
 
   return {
     repoDir: resolved,
     repoName,
     scannedCommits: chunks.length,
     selectedLessons: commits.length,
+    autoMerged: false,
     proposal,
     message: isZh
-      ? `已从 ${repoName} 蒸馏 ${commits.length} 条实战踩坑，暂存至 Diff 审核箱等待确认。`
-      : `Distilled ${commits.length} lessons from ${repoName} and staged into Review Inbox.`,
+      ? `已从 ${repoName} 提炼 ${commits.length} 条避坑经验，等待你确认。`
+      : `Distilled ${commits.length} lessons from ${repoName} for your confirmation.`,
   };
 }
 
@@ -488,7 +511,7 @@ const RULE_SIGNAL_RE =
 export async function distillAgentSessions(
   vault: KolvVault,
   sessionPaths: string[],
-  options?: { runtime?: LLMRuntimeOptions }
+  options?: { autoMergeClean?: boolean; runtime?: LLMRuntimeOptions }
 ): Promise<SessionDistillResult> {
   const isZh = options?.runtime?.language === "zh";
   const home = os.homedir();
@@ -509,9 +532,10 @@ export async function distillAgentSessions(
     return {
       scannedSessions: 0,
       extractedSignals: 0,
+      autoMerged: false,
       proposal: null,
       message: isZh
-        ? "未选择有效的本地 Claude Code / Codex 会话文件。"
+        ? "未找到可用的本地 Claude Code / Codex 对话记录。"
         : "No valid local Claude Code / Codex session files selected.",
     };
   }
@@ -556,9 +580,10 @@ export async function distillAgentSessions(
     return {
       scannedSessions: validPaths.length,
       extractedSignals: 0,
+      autoMerged: false,
       proposal: null,
       message: isZh
-        ? `已扫描 ${validPaths.length} 个本地会话，未检测到显式的规则纠正或踩坑指令。`
+        ? `已扫描 ${validPaths.length} 个本地对话，暂未发现明显的偏好或避坑规则。`
         : `Scanned ${validPaths.length} session(s); no explicit user rule corrections or gotcha signals found.`,
     };
   }
@@ -649,20 +674,35 @@ export async function distillAgentSessions(
     title: meta.title,
     action: existing ? "update" : "create",
     reason: isZh
-      ? `从 ${validPaths.length} 个本地 Agent 会话蒸馏出 ${uniqueSignals.length} 条规则与踩坑记忆（已本地脱敏），请审阅后入库。`
+      ? `从 ${validPaths.length} 个本地 AI 对话自动提炼出 ${uniqueSignals.length} 条你的偏好与避坑规则（密钥已脱敏）。`
       : `Distilled ${uniqueSignals.length} rules & gotchas from ${validPaths.length} local agent sessions (secrets redacted).`,
-    proposedBy: isZh ? "Kolv 会话记忆蒸馏器" : "Kolv Session Memory Distiller",
+    proposedBy: isZh ? "Kolv 自动学习" : "Kolv Auto-Learn",
     newContent: serializeMarkdown(meta, body),
     citations,
     sources: validPaths.map((p) => path.basename(p)),
   });
 
+  if (options?.autoMergeClean && proposal.contradictions.length === 0) {
+    const accepted = vault.acceptProposal(proposal.id);
+    return {
+      scannedSessions: validPaths.length,
+      extractedSignals: uniqueSignals.length,
+      autoMerged: true,
+      mergedSlug: accepted.page.slug,
+      proposal: accepted.proposal,
+      message: isZh
+        ? `已从 ${validPaths.length} 个本地 AI 对话自动吸收 ${uniqueSignals.length} 条规则并存入记忆库。`
+        : `Learned ${uniqueSignals.length} rules from ${validPaths.length} local sessions and saved directly to your memory.`,
+    };
+  }
+
   return {
     scannedSessions: validPaths.length,
     extractedSignals: uniqueSignals.length,
+    autoMerged: false,
     proposal,
     message: isZh
-      ? `已从 ${validPaths.length} 个会话中提炼 ${uniqueSignals.length} 条记忆规则，暂存至 Diff 审核箱。`
-      : `Extracted ${uniqueSignals.length} memory rules from ${validPaths.length} sessions into Review Inbox.`,
+      ? `已从 ${validPaths.length} 个对话提炼 ${uniqueSignals.length} 条规则，等待你确认。`
+      : `Extracted ${uniqueSignals.length} memory rules from ${validPaths.length} sessions for confirmation.`,
   };
 }
