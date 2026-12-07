@@ -6,7 +6,6 @@ import {
   Command,
   FileUp,
   Languages,
-  MessageSquare,
   Network,
   Plus,
   Search,
@@ -18,13 +17,12 @@ import { useI18n } from "./i18n";
 import { GraphView } from "./components/GraphView";
 import { WikiView } from "./components/WikiView";
 import { ReviewInboxView } from "./components/ReviewInboxView";
-import { ChatHomeView } from "./components/ChatHomeView";
-import { ConnectAiView } from "./components/ConnectAiView";
+import { MemoryHubView } from "./components/MemoryHubView";
 import { McpModal, SettingsModal } from "./components/Modals";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { CommandPalette } from "./components/CommandPalette";
 
-type TabId = "chat" | "memory" | "connect" | "inbox";
+type TabId = "hub" | "memory" | "inbox";
 type ToastTone = "success" | "error" | "info";
 
 class ViewErrorBoundary extends Component<
@@ -114,7 +112,7 @@ export function App() {
   const [vaultId, setVaultId] = useState<string>("");
   const [state, setState] = useState<VaultState | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<TabId>("chat");
+  const [activeTab, setActiveTab] = useState<TabId>("hub");
   const [memoryViewMode, setMemoryViewMode] = useState<"docs" | "graph">("docs");
   const [activePage, setActivePage] = useState<WikiPage | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -538,20 +536,19 @@ export function App() {
           </select>
         </div>
 
-        {/* 3 Calm Primary Navigation Tabs */}
+        {/* 2 Calm Primary Navigation Tabs */}
         <nav className="space-y-1 px-2.5 pb-3">
           {[
-            { id: "chat" as const, label: isZh ? "对话" : "Chat", icon: MessageSquare },
-            { id: "memory" as const, label: isZh ? "记忆文档" : "Memory", icon: BookOpen },
             {
-              id: "connect" as const,
-              label: isZh ? "连接 AI" : "Connect AI",
+              id: "hub" as const,
+              label: isZh ? "AI 记忆总控台" : "Memory Hub",
               icon: Sparkles,
               badge: pendingCount,
               alert: contradictionCount > 0,
             },
+            { id: "memory" as const, label: isZh ? "记忆文档" : "Memory Vault", icon: BookOpen },
           ].map(({ id, label, icon: Icon, badge, alert }) => {
-            const active = activeTab === id || (id === "connect" && activeTab === "inbox");
+            const active = activeTab === id || (id === "hub" && activeTab === "inbox");
             return (
               <button
                 key={id}
@@ -633,7 +630,7 @@ export function App() {
           <div className="flex min-w-0 items-center gap-3 text-xs">
             {activeTab === "inbox" ? (
               <button
-                onClick={() => setActiveTab("connect")}
+                onClick={() => setActiveTab("hub")}
                 className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-zinc-300 transition hover:bg-white/8 hover:text-white"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
@@ -740,17 +737,18 @@ export function App() {
               fallbackTitle={t("bootError")}
               retryLabel={t("retryBtn")}
             >
-              {activeTab === "chat" ? (
-                <ChatHomeView
+              {activeTab === "hub" ? (
+                <MemoryHubView
                   key={vaultId}
                   vaultId={vaultId}
                   vaultLabel={activeVaultLabel}
                   pages={state.pages}
-                  pendingConflicts={pendingCount}
+                  proposals={state.proposals}
                   runtime={runtime}
                   onOpenPage={(slug) => void openPage(slug)}
                   onOpenConflicts={() => setActiveTab("inbox")}
-                  onOpenConnectAi={() => setActiveTab("connect")}
+                  onAcceptProposal={(id) => handleAcceptProposal(id)}
+                  onRejectProposal={(id) => handleRejectProposal(id)}
                   onRefreshState={async () => {
                     await refreshState(vaultId, { refreshActivePage: true });
                   }}
@@ -771,21 +769,6 @@ export function App() {
                     onSave={handleSavePage}
                   />
                 )
-              ) : activeTab === "connect" ? (
-                <ConnectAiView
-                  key={vaultId}
-                  vaultId={vaultId}
-                  proposals={state.proposals}
-                  runtime={runtime}
-                  onOpenPage={(slug) => void openPage(slug)}
-                  onOpenConflicts={() => setActiveTab("inbox")}
-                  onAcceptProposal={(id) => handleAcceptProposal(id)}
-                  onRejectProposal={(id) => handleRejectProposal(id)}
-                  onRefreshState={async () => {
-                    await refreshState(vaultId, { refreshActivePage: true });
-                  }}
-                  onNotify={notify}
-                />
               ) : (
                 <ReviewInboxView
                   key={vaultId}
@@ -830,7 +813,7 @@ export function App() {
             } else if (tab === "inbox") {
               setActiveTab("inbox");
             } else {
-              setActiveTab("chat");
+              setActiveTab("hub");
             }
           }}
           onCompileUrl={(url) => void handleQuickCompileUrl(url)}
@@ -866,7 +849,7 @@ export function App() {
           onFinished={async ({ targetVaultId, count }) => {
             dismissOnboarding();
             await switchVault(targetVaultId);
-            setActiveTab("chat");
+            setActiveTab("hub");
             notify(t("onboardingToastDone", { n: count }), "success");
           }}
           onClose={dismissOnboarding}
