@@ -1709,15 +1709,21 @@ export async function answerQuestionFromPages(
       picked.push(item);
     }
 
+    const cleanSnippet = (raw: string) =>
+      raw
+        .replace(/^[-*]\s+/, "")
+        .replace(/\s*\[\^\d+\]/g, "")
+        .trim();
+
     if (picked.length === 0) {
-      highlights.push(`- **[[${page.slug}|${page.title}]]**: ${page.summary}`);
+      highlights.push(`- **[[${page.slug}|${page.title}]]**：${page.summary}`);
     } else if (picked.length === 1) {
-      highlights.push(`- **[[${page.slug}|${page.title}]]**: ${picked[0].text.replace(/^[-*]\s+/, "")}`);
+      highlights.push(`- **[[${page.slug}|${page.title}]]**：${cleanSnippet(picked[0].text)}`);
     } else {
-      highlights.push(`- **[[${page.slug}|${page.title}]]**:`);
+      highlights.push(`- **[[${page.slug}|${page.title}]]**`);
       for (const item of picked) {
         const prefix = item.heading ? `*(${item.heading})* ` : "";
-        highlights.push(`  - ${prefix}${item.text.replace(/^[-*]\s+/, "")}`);
+        highlights.push(`  - ${prefix}${cleanSnippet(item.text)}`);
       }
     }
   }

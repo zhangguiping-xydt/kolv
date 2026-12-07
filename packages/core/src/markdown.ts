@@ -82,7 +82,7 @@ export function extractCitations(markdown: string): Citation[] {
   let inSources = false;
 
   for (const rawLine of lines) {
-    if (/^##\s+Sources(?:\s*&\s*Citations)?\s*$/i.test(rawLine.trim())) {
+    if (/^##\s+(?:Sources(?:\s*&\s*Citations)?|原文溯源引用|引用来源)\s*$/i.test(rawLine.trim())) {
       inSources = true;
       continue;
     }

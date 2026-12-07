@@ -57,7 +57,23 @@ export function ConnectAiView({
 
   const [health, setHealth] = useState<MemoryHealthReport | null>(null);
   const [sessions, setSessions] = useState<DiscoveredAgentSession[]>([]);
-  const [harness, setHarness] = useState<"claude" | "cursor" | "agents">("claude");
+  const [harness, setHarnessState] = useState<"claude" | "cursor" | "agents">(() => {
+    try {
+      const saved = window.sessionStorage.getItem("kolv_selected_harness");
+      if (saved === "claude" || saved === "cursor" || saved === "agents") return saved;
+    } catch {
+      // ignore
+    }
+    return "claude";
+  });
+  const setHarness = (next: "claude" | "cursor" | "agents") => {
+    setHarnessState(next);
+    try {
+      window.sessionStorage.setItem("kolv_selected_harness", next);
+    } catch {
+      // ignore
+    }
+  };
   const [targetRepo, setTargetRepo] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [syncSuccess, setSyncSuccess] = useState<{ file: string; savedPct: number; packTokens: number } | null>(null);
@@ -313,7 +329,7 @@ export function ConnectAiView({
               [
                 { id: "claude", name: "Claude Code", sub: "CLAUDE.md" },
                 { id: "cursor", name: "Cursor", sub: ".cursor/rules" },
-                { id: "agents", name: "Codex / 其他", sub: "AGENTS.md" },
+                { id: "agents", name: isZh ? "Codex / 其他" : "Codex / Other", sub: "AGENTS.md" },
               ] as const
             ).map((opt) => (
               <button
@@ -411,21 +427,50 @@ export function ConnectAiView({
 
             {showAdvanced && mcpSnippet && (
               <div className="mt-3 space-y-2 rounded-xl border border-white/8 bg-zinc-950 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <code className="truncate font-mono text-[11px] text-emerald-300">
-                    {mcpSnippet.claudeCodeCmd}
-                  </code>
-                  <button
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(mcpSnippet.claudeCodeCmd);
-                      setCopiedMcp(true);
-                      window.setTimeout(() => setCopiedMcp(false), 1600);
-                    }}
-                    className="shrink-0 rounded-md border border-white/10 px-2 py-1 text-[10px] text-zinc-300 hover:bg-white/8"
-                  >
-                    {copiedMcp ? (isZh ? "已复制" : "Copied") : isZh ? "复制命令" : "Copy"}
-                  </button>
-                </div>
+                {harness === "claude" ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <code className="truncate font-mono text-[11px] text-emerald-300">
+                      {mcpSnippet.claudeCodeCmd}
+                    </code>
+                    <button
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(mcpSnippet.claudeCodeCmd);
+                        setCopiedMcp(true);
+                        window.setTimeout(() => setCopiedMcp(false), 1600);
+                      }}
+                      className="shrink-0 rounded-md border border-white/10 px-2 py-1 text-[10px] text-zinc-300 hover:bg-white/8"
+                    >
+                      {copiedMcp ? (isZh ? "已复制" : "Copied") : isZh ? "复制命令" : "Copy"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                      <span>
+                        {harness === "cursor"
+                          ? isZh
+                            ? "Cursor MCP 配置（.cursor/mcp.json）"
+                            : "Cursor MCP Config (.cursor/mcp.json)"
+                          : isZh
+                            ? "通用 MCP JSON 配置"
+                            : "Generic MCP JSON Config"}
+                      </span>
+                      <button
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(mcpSnippet.jsonConfig);
+                          setCopiedMcp(true);
+                          window.setTimeout(() => setCopiedMcp(false), 1600);
+                        }}
+                        className="shrink-0 rounded-md border border-white/10 px-2 py-1 text-[10px] text-zinc-300 hover:bg-white/8"
+                      >
+                        {copiedMcp ? (isZh ? "已复制" : "Copied") : isZh ? "复制配置" : "Copy JSON"}
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto font-mono text-[11px] text-indigo-300">
+                      {mcpSnippet.jsonConfig}
+                    </pre>
+                  </div>
+                )}
               </div>
             )}
           </div>
