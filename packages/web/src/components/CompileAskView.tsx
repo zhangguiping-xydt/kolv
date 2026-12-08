@@ -15,13 +15,20 @@ import {
   MessageSquare,
   Send,
   Sparkles,
+  Terminal,
   Video,
 } from "lucide-react";
-import { api, toRuntimePayload, type AskResponse, type RuntimeConfig } from "../api";
+import {
+  api,
+  toRuntimePayload,
+  type AskResponse,
+  type DiscoveredAgentSession,
+  type RuntimeConfig,
+} from "../api";
 import { useI18n, type I18nKey } from "../i18n";
 import { MarkdownContent } from "./MarkdownContent";
 
-type InputMode = "file" | "folder" | "url" | "text";
+type InputMode = "file" | "folder" | "url" | "sessions" | "text";
 
 function detectUrlBadge(url: string): { key: I18nKey; color: string } | null {
   const u = url.trim();
@@ -67,6 +74,8 @@ export function CompileAskView({
   const [folderKind, setFolderKind] = useState<"codebase" | "path">("path");
   const [pickingFolder, setPickingFolder] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<{ filename: string; base64: string; sizeKb: number } | null>(null);
+  const [localSessions, setLocalSessions] = useState<DiscoveredAgentSession[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -88,6 +97,16 @@ export function CompileAskView({
   const [answer, setAnswer] = useState<AskResponse | null>(null);
 
   useEffect(() => {
+    if (inputKind !== "sessions" || localSessions.length > 0) return;
+    setLoadingSessions(true);
+    api
+      .listAgentSessions()
+      .then((res) => setLocalSessions(res.sessions))
+      .catch(() => {})
+      .finally(() => setLoadingSessions(false));
+  }, [inputKind, localSessions.length]);
+
+  useEffect(() => {
     return () => {
       compileAbortRef.current?.abort();
       askAbortRef.current?.abort();
@@ -100,6 +119,49 @@ export function CompileAskView({
     override?: Array<{ kind: "path" | "url" | "text" | "codebase" | "file-base64"; value: string; title?: string; filename?: string }>
   ) => {
     let inputs = override;
+    if (!inputs && inputKind === "sessions") {
+      if (localSessions.length === 0) return;
+      setCompiling(true);
+      setCompileError(null);
+      setStagedCount(null);
+      setAutoMergedPages([]);
+      setProgress(25);
+      setLogs([
+        {
+          stage: "scan",
+          message: isZh
+            ? `正在扫描本机 ${localSessions.length} 条 AI 对话并脱敏提炼...`
+            : `Scanning ${localSessions.length} local AI sessions (scrubbing secrets)...`,
+          progress: 25,
+        },
+      ]);
+      try {
+        const res = await api.distillSessions(vaultId, {
+          sessionPaths: localSessions.map((s) => s.path),
+          autoMergeClean: true,
+          runtime: buildRuntimePayload(),
+        });
+        setProgress(100);
+        setLogs((prev) => [
+          ...prev,
+          { stage: "done", message: res.message, progress: 100 },
+          ...(res.llmWarning ? [{ stage: "warn", message: `⚠ ${res.llmWarning}`, progress: 100 }] : []),
+        ]);
+        if (res.autoMerged && res.mergedSlug) {
+          setAutoMergedPages([{ slug: res.mergedSlug, title: res.proposal?.title || res.mergedSlug }]);
+          await onCompiled({ mergedCount: 1, heldCount: 0, targetVaultId: vaultId });
+        } else if (res.proposal) {
+          setStagedCount(1);
+          await onCompiled({ mergedCount: 0, heldCount: 1, targetVaultId: vaultId });
+        }
+      } catch (err) {
+        setCompileError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setCompiling(false);
+      }
+      return;
+    }
+
     if (!inputs) {
       if (inputKind === "file") {
         if (!uploadedFile) return;
@@ -253,7 +315,9 @@ export function CompileAskView({
         ? Boolean(folderPath.trim())
         : inputKind === "url"
           ? Boolean(urlInput.trim())
-          : Boolean(noteText.trim());
+          : inputKind === "sessions"
+            ? localSessions.length > 0
+            : Boolean(noteText.trim());
 
   const latestLog = logs.length > 0 ? logs[logs.length - 1].message : "";
   const folderName = folderPath ? folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath : "";
@@ -273,12 +337,13 @@ export function CompileAskView({
           </p>
         </div>
 
-        {/* 4 Plain-Language Mode Tabs */}
-        <div className="mt-5 grid grid-cols-4 gap-1 rounded-xl border border-white/8 bg-zinc-950 p-1 text-xs">
+        {/* Blueprint's Multi-Source Input Tabs */}
+        <div className="mt-5 grid grid-cols-5 gap-1 rounded-xl border border-white/8 bg-zinc-950 p-1 text-xs">
           {[
-            { id: "file" as const, label: isZh ? "文档 / PDF" : "File / PDF", icon: FileUp },
-            { id: "folder" as const, label: isZh ? "本地文件夹" : "Folder", icon: FolderOpen },
-            { id: "url" as const, label: isZh ? "网页 / 视频" : "Web Link", icon: Globe },
+            { id: "file" as const, label: isZh ? "文档" : "File", icon: FileUp },
+            { id: "folder" as const, label: isZh ? "文件夹" : "Folder", icon: FolderOpen },
+            { id: "url" as const, label: isZh ? "网页" : "URL", icon: Globe },
+            { id: "sessions" as const, label: isZh ? "AI 对话" : "AI Chats", icon: Terminal },
             { id: "text" as const, label: isZh ? "随手记" : "Note", icon: FileText },
           ].map(({ id, label, icon: Icon }) => (
             <button
@@ -426,6 +491,35 @@ export function CompileAskView({
                   <span className="inline-flex items-center gap-1 rounded-md bg-white/[0.04] px-2 py-0.5">
                     <Globe className="h-3 w-3 text-emerald-400" /> {isZh ? "任意网页" : "Web articles"}
                   </span>
+                </div>
+              )}
+            </div>
+          ) : inputKind === "sessions" ? (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 text-center">
+              <Terminal className="mx-auto mb-2.5 h-7 w-7 text-indigo-400" />
+              {loadingSessions ? (
+                <div className="flex items-center justify-center gap-2 text-xs text-zinc-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                  {isZh ? "正在扫描本机 Claude Code / Codex 对话..." : "Scanning local AI sessions..."}
+                </div>
+              ) : localSessions.length > 0 ? (
+                <>
+                  <div className="text-xs font-semibold text-white">
+                    {isZh
+                      ? `已发现本机 ${localSessions.length} 条 Claude Code / Codex 对话`
+                      : `Found ${localSessions.length} local Claude Code / Codex sessions`}
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+                    {isZh
+                      ? "成对提炼历史「问题/纠正 → 根因与解法」入库；所有 API Key 与密钥将在本地自动脱敏。"
+                      : "Extracts paired problem-and-solution lessons into your wiki; all secrets are redacted locally."}
+                  </p>
+                </>
+              ) : (
+                <div className="text-xs text-zinc-500">
+                  {isZh
+                    ? "当前机器未检测到本地 Claude Code 或 Codex 对话记录。"
+                    : "No local Claude Code or Codex sessions found on this machine."}
                 </div>
               )}
             </div>

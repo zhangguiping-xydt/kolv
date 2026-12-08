@@ -10,11 +10,13 @@ import {
   Plus,
   ShieldCheck,
   Sparkles,
+  Terminal,
   X,
 } from "lucide-react";
 import {
   api,
   toRuntimePayload,
+  type DiscoveredAgentSession,
   type DiscoveredSource,
   type RuntimeConfig,
 } from "../api";
@@ -22,12 +24,13 @@ import { localizeSourceHint, useI18n } from "../i18n";
 
 interface CustomSourceItem {
   id: string;
-  kind: "obsidian" | "git-repo" | "docs-folder" | "custom";
+  kind: "obsidian" | "git-repo" | "docs-folder" | "custom" | "ai-sessions";
   name: string;
   path: string;
   approxFiles?: number;
   suggestedSchema: "personal" | "codebase";
   sourceHint: string;
+  sessionPaths?: string[];
 }
 
 export function OnboardingModal({
@@ -71,12 +74,31 @@ export function OnboardingModal({
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    api
-      .discoverSources(controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setItems(res.candidates.map((c: DiscoveredSource) => ({ ...c })));
+    Promise.all([
+      api.discoverSources(controller.signal),
+      api.listAgentSessions(controller.signal).catch(() => ({ sessions: [] as DiscoveredAgentSession[] })),
+    ])
+      .then(([res, sessRes]) => {
+        if (controller.signal.aborted) return;
+        const list: CustomSourceItem[] = res.candidates.map((c: DiscoveredSource) => ({ ...c }));
+        if (sessRes.sessions.length > 0) {
+          const claudeN = sessRes.sessions.filter((s) => s.harness === "claude-code").length;
+          const codexN = sessRes.sessions.filter((s) => s.harness === "codex").length;
+          const parts: string[] = [];
+          if (codexN > 0) parts.push(`Codex (${codexN})`);
+          if (claudeN > 0) parts.push(`Claude Code (${claudeN})`);
+          list.unshift({
+            id: "local-ai-sessions",
+            kind: "ai-sessions",
+            name: locale === "zh" ? "本机 AI 对话记录（避坑与经验）" : "Local AI Coding Sessions",
+            path: parts.join(" · "),
+            approxFiles: sessRes.sessions.length,
+            suggestedSchema: "personal",
+            sourceHint: locale === "zh" ? "本地自动脱敏密钥" : "Locally secret-redacted",
+            sessionPaths: sessRes.sessions.map((s) => s.path),
+          });
         }
+        setItems(list);
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
@@ -87,7 +109,7 @@ export function OnboardingModal({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [locale]);
 
   const handleScanUserFolders = async () => {
     if (scanningUserFolders || running) return;
@@ -96,9 +118,9 @@ export function OnboardingModal({
     try {
       const res = await api.discoverSources(undefined, true);
       setItems((prev) => {
-        const customOnly = prev.filter((p) => p.kind === "custom");
-        const seenPaths = new Set(customOnly.map((c) => c.path));
-        const merged: CustomSourceItem[] = [...customOnly];
+        const preserved = prev.filter((p) => p.kind === "custom" || p.kind === "ai-sessions");
+        const seenPaths = new Set(preserved.map((c) => c.path));
+        const merged: CustomSourceItem[] = [...preserved];
         for (const c of res.candidates) {
           if (!seenPaths.has(c.path)) {
             seenPaths.add(c.path);
@@ -185,6 +207,18 @@ export function OnboardingModal({
       for (let i = 0; i < selectedItems.length; i++) {
         const item = selectedItems[i];
         setProgress({ done: i, total: selectedItems.length, currentName: item.name });
+
+        if (item.kind === "ai-sessions" && item.sessionPaths?.length) {
+          await api.distillSessions(activeVaultId, {
+            sessionPaths: item.sessionPaths,
+            autoMergeClean: true,
+            runtime: toRuntimePayload(runtime, locale),
+          });
+          lastVaultId = activeVaultId;
+          compiledCount++;
+          setProgress({ done: i + 1, total: selectedItems.length, currentName: item.name });
+          continue;
+        }
 
         let targetVaultId = activeVaultId;
         if (mode === "separate") {
@@ -350,6 +384,7 @@ export function OnboardingModal({
                 const isObsidian = item.kind === "obsidian";
                 const isDocs = item.kind === "docs-folder";
                 const isCustom = item.kind === "custom";
+                const isSessions = item.kind === "ai-sessions";
                 return (
                   <button
                     key={item.id}
@@ -374,7 +409,9 @@ export function OnboardingModal({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="flex items-center gap-1.5 font-semibold text-zinc-100">
-                          {isObsidian ? (
+                          {isSessions ? (
+                            <Terminal className="h-3.5 w-3.5 text-indigo-400" />
+                          ) : isObsidian ? (
                             <BookOpen className="h-3.5 w-3.5 text-violet-400" />
                           ) : isDocs ? (
                             <FileText className="h-3.5 w-3.5 text-amber-400" />
@@ -387,27 +424,39 @@ export function OnboardingModal({
                         </span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                            isObsidian
-                              ? "bg-violet-500/15 text-violet-300"
-                              : isDocs
-                                ? "bg-amber-500/15 text-amber-300"
-                                : isCustom
-                                  ? "bg-emerald-500/15 text-emerald-300"
-                                  : "bg-sky-500/15 text-sky-300"
+                            isSessions
+                              ? "bg-indigo-500/15 text-indigo-300"
+                              : isObsidian
+                                ? "bg-violet-500/15 text-violet-300"
+                                : isDocs
+                                  ? "bg-amber-500/15 text-amber-300"
+                                  : isCustom
+                                    ? "bg-emerald-500/15 text-emerald-300"
+                                    : "bg-sky-500/15 text-sky-300"
                           }`}
                         >
-                          {isObsidian
-                            ? t("onboardingBadgeObsidian")
-                            : isDocs
-                              ? t("onboardingBadgeDocs")
-                              : isCustom
-                                ? t("onboardingBadgeFolder")
-                                : t("onboardingBadgeRepo")}
+                          {isSessions
+                            ? locale === "zh"
+                              ? "AI 对话"
+                              : "AI Chats"
+                            : isObsidian
+                              ? t("onboardingBadgeObsidian")
+                              : isDocs
+                                ? t("onboardingBadgeDocs")
+                                : isCustom
+                                  ? t("onboardingBadgeFolder")
+                                  : t("onboardingBadgeRepo")}
                         </span>
                         {item.approxFiles !== undefined && (
                           <span className="font-mono text-[10px] text-zinc-500">
                             {item.approxFiles >= 500 ? "500+" : item.approxFiles}{" "}
-                            {t("onboardingAddFolderBtn") === "添加" ? "个文件" : "files"}
+                            {isSessions
+                              ? locale === "zh"
+                                ? "条对话"
+                                : "sessions"
+                              : t("onboardingAddFolderBtn") === "添加"
+                                ? "个文件"
+                                : "files"}
                           </span>
                         )}
                         <span className="ml-auto font-mono text-[10px] text-zinc-500">
