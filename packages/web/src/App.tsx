@@ -1,12 +1,13 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
   BookOpen,
   Command,
   FileUp,
+  GitPullRequest,
   Languages,
   Network,
+  Plug,
   Plus,
   Search,
   Settings2,
@@ -17,12 +18,12 @@ import { useI18n } from "./i18n";
 import { GraphView } from "./components/GraphView";
 import { WikiView } from "./components/WikiView";
 import { ReviewInboxView } from "./components/ReviewInboxView";
-import { AutoPilotHomeView } from "./components/AutoPilotHomeView";
+import { CompileAskView } from "./components/CompileAskView";
 import { McpModal, SettingsModal } from "./components/Modals";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { CommandPalette } from "./components/CommandPalette";
 
-type TabId = "hub" | "memory" | "inbox";
+type TabId = "graph" | "wiki" | "inbox" | "compile";
 type ToastTone = "success" | "error" | "info";
 
 class ViewErrorBoundary extends Component<
@@ -112,8 +113,7 @@ export function App() {
   const [vaultId, setVaultId] = useState<string>("");
   const [state, setState] = useState<VaultState | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<TabId>("hub");
-  const [memoryViewMode, setMemoryViewMode] = useState<"docs" | "graph">("docs");
+  const [activeTab, setActiveTab] = useState<TabId>("graph");
   const [activePage, setActivePage] = useState<WikiPage | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showMcp, setShowMcp] = useState(false);
@@ -326,8 +326,7 @@ export function App() {
         const { page } = await api.getPage(targetVault, slug);
         if (seq !== pageReqSeqRef.current || activeVaultIdRef.current !== targetVault) return;
         setActivePage(page);
-        setActiveTab("memory");
-        setMemoryViewMode("docs");
+        setActiveTab("wiki");
       } catch {
         if (seq === pageReqSeqRef.current && activeVaultIdRef.current === targetVault) {
           notify(t("toastNotCompiled", { slug }), "error");
@@ -518,6 +517,7 @@ export function App() {
   return (
     <div
       onDragOver={(e) => {
+        if (activeTab === "compile") return;
         if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
           setGlobalDragging(true);
@@ -527,6 +527,7 @@ export function App() {
         if (e.currentTarget === e.target) setGlobalDragging(false);
       }}
       onDrop={(e) => {
+        if (activeTab === "compile") return;
         if (e.dataTransfer.files?.length) {
           e.preventDefault();
           setGlobalDragging(false);
@@ -546,7 +547,7 @@ export function App() {
           />
           <div className="min-w-0">
             <div className="text-sm font-semibold tracking-tight text-white">Kolv</div>
-            <div className="text-[11px] text-zinc-500">{isZh ? "本地 AI 记忆助手" : "Local AI Memory"}</div>
+            <div className="text-[11px] text-zinc-500">{t("brandSubtitle")}</div>
           </div>
         </div>
 
@@ -566,22 +567,26 @@ export function App() {
           </select>
         </div>
 
-        {/* 2 Calm Primary Navigation Tabs */}
+        {/* Blueprint's 4 Core Pillars */}
         <nav className="space-y-1 px-2.5 pb-3">
           {[
+            { id: "graph" as const, label: t("navGraph"), icon: Network },
+            { id: "wiki" as const, label: t("navWiki"), icon: BookOpen },
             {
-              id: "hub" as const,
-              label: isZh ? "自动管家" : "Auto-Pilot",
-              icon: Sparkles,
+              id: "inbox" as const,
+              label: t("navInbox"),
+              icon: GitPullRequest,
+              badge: pendingCount,
+              alert: contradictionCount > 0,
             },
-            { id: "memory" as const, label: isZh ? "全部记忆" : "All Memories", icon: BookOpen },
-          ].map(({ id, label, icon: Icon }) => {
-            const active = activeTab === id || (id === "hub" && activeTab === "inbox");
+            { id: "compile" as const, label: isZh ? "导入与问答" : "Compile & Ask", icon: Sparkles },
+          ].map(({ id, label, icon: Icon, badge, alert }) => {
+            const active = activeTab === id;
             return (
               <button
                 key={id}
                 onClick={() => setActiveTab(id)}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition ${
                   active
                     ? "bg-white/10 text-white"
                     : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
@@ -591,12 +596,22 @@ export function App() {
                   <Icon className={`h-4 w-4 ${active ? "text-indigo-400" : "text-zinc-500"}`} />
                   {label}
                 </span>
+                {typeof badge === "number" && badge > 0 && (
+                  <span
+                    className={`flex items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                      alert ? "bg-rose-500/20 text-rose-300" : "bg-indigo-500/20 text-indigo-300"
+                    }`}
+                  >
+                    {alert && <AlertTriangle className="h-2.5 w-2.5" />}
+                    {badge}
+                  </span>
+                )}
               </button>
             );
           })}
         </nav>
 
-        {/* Clean Memory Page List */}
+        {/* Clean Wiki Page List */}
         <div className="flex flex-1 flex-col overflow-hidden border-t border-white/6 px-2.5 pt-3 pb-2">
           <div className="relative mb-2">
             <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-500" />
@@ -604,14 +619,14 @@ export function App() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={isZh ? "筛选记忆..." : "Filter memories..."}
+              placeholder={t("filterPlaceholder")}
               className="w-full rounded-xl border border-white/8 bg-zinc-950/70 py-1.5 pr-2.5 pl-8 text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-indigo-500/50 focus:outline-none"
             />
           </div>
 
           <div className="flex-1 overflow-y-auto space-y-0.5">
             {filteredPages.map((p) => {
-              const isSelected = activeTab === "memory" && memoryViewMode === "docs" && activePage?.slug === p.slug;
+              const isSelected = activeTab === "wiki" && activePage?.slug === p.slug;
               return (
                 <button
                   key={p.slug}
@@ -629,15 +644,25 @@ export function App() {
           </div>
         </div>
 
-        {/* Single Clean Footer Action */}
-        <div className="border-t border-white/6 p-3">
+        {/* Clean 2-Button Footer: Add Local Sources + 1-Click MCP */}
+        <div className="space-y-1.5 border-t border-white/6 p-3">
           <button
             disabled={!vaultId}
             onClick={() => setShowOnboarding(true)}
             className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] py-2 text-xs font-medium text-zinc-200 transition hover:border-indigo-500/40 hover:bg-indigo-500/15 hover:text-white disabled:opacity-40"
           >
             <Plus className="h-3.5 w-3.5 text-indigo-400" />
-            {isZh ? "添加项目或资料" : "Add Folder or Repo"}
+            {isZh ? "导入本地资料 / 代码库" : "Import Local Sources"}
+          </button>
+          <button
+            disabled={!vaultId}
+            onClick={() => {
+              if (vaultId) setShowMcp(true);
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.08] py-2 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/15 disabled:opacity-40"
+          >
+            <Plug className="h-3.5 w-3.5" />
+            {t("mcpConnect")}
           </button>
         </div>
       </aside>
@@ -647,45 +672,7 @@ export function App() {
         {/* Ultra-Clean Top Header */}
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/6 bg-[#0b0d12]/85 px-5 backdrop-blur-md">
           <div className="flex min-w-0 items-center gap-3 text-xs">
-            {activeTab === "inbox" ? (
-              <button
-                onClick={() => setActiveTab("hub")}
-                className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-zinc-300 transition hover:bg-white/8 hover:text-white"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                {isZh ? "返回" : "Back"}
-              </button>
-            ) : (
-              <span className="truncate text-sm font-medium text-zinc-200">{activeVaultLabel}</span>
-            )}
-
-            {/* Clean Docs / Graph Toggle when in Memory tab */}
-            {activeTab === "memory" && (
-              <div className="flex items-center gap-0.5 rounded-lg border border-white/8 bg-zinc-950 p-0.5 text-[11px]">
-                <button
-                  onClick={() => setMemoryViewMode("docs")}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
-                    memoryViewMode === "docs"
-                      ? "bg-white/12 font-medium text-white"
-                      : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  <BookOpen className="h-3 w-3" />
-                  {isZh ? "阅读" : "Read"}
-                </button>
-                <button
-                  onClick={() => setMemoryViewMode("graph")}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
-                    memoryViewMode === "graph"
-                      ? "bg-white/12 font-medium text-white"
-                      : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  <Network className="h-3 w-3" />
-                  {isZh ? "关系图谱" : "Graph"}
-                </button>
-              </div>
-            )}
+            <span className="truncate text-sm font-medium text-zinc-200">{activeVaultLabel}</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2 text-[11px] text-zinc-400">
@@ -742,45 +729,24 @@ export function App() {
             )
           ) : (
             <ViewErrorBoundary
-              key={`${vaultId}:${activeTab}:${memoryViewMode}`}
+              key={`${vaultId}:${activeTab}`}
               fallbackTitle={t("bootError")}
               retryLabel={t("retryBtn")}
             >
-              {activeTab === "hub" ? (
-                <AutoPilotHomeView
+              {activeTab === "graph" ? (
+                <GraphView
                   key={vaultId}
-                  vaultId={vaultId}
-                  vaultLabel={activeVaultLabel}
-                  pages={state.pages}
-                  proposals={state.proposals}
-                  runtime={runtime}
-                  onOpenPage={(slug) => void openPage(slug)}
-                  onOpenAllMemories={() => {
-                    setActiveTab("memory");
-                    setMemoryViewMode("docs");
-                  }}
-                  onOpenConflicts={() => setActiveTab("inbox")}
-                  onRefreshState={async () => {
-                    await refreshState(vaultId, { refreshActivePage: true });
-                  }}
-                  onNotify={notify}
+                  graph={state.graph}
+                  onSelectPage={(slug) => void openPage(slug)}
+                  onOpenInbox={() => setActiveTab("inbox")}
                 />
-              ) : activeTab === "memory" ? (
-                memoryViewMode === "graph" ? (
-                  <GraphView
-                    key={vaultId}
-                    graph={state.graph}
-                    onSelectPage={(slug) => void openPage(slug)}
-                    onOpenInbox={() => setActiveTab("inbox")}
-                  />
-                ) : (
-                  <WikiView
-                    page={activePage}
-                    onNavigate={(slug) => void openPage(slug)}
-                    onSave={handleSavePage}
-                  />
-                )
-              ) : (
+              ) : activeTab === "wiki" ? (
+                <WikiView
+                  page={activePage}
+                  onNavigate={(slug) => void openPage(slug)}
+                  onSave={handleSavePage}
+                />
+              ) : activeTab === "inbox" ? (
                 <ReviewInboxView
                   key={vaultId}
                   proposals={state.proposals}
@@ -788,6 +754,24 @@ export function App() {
                   onReject={handleRejectProposal}
                   onAcceptAll={handleAcceptAllProposals}
                   onOpenPage={(slug) => void openPage(slug)}
+                />
+              ) : (
+                <CompileAskView
+                  key={vaultId}
+                  vaultId={vaultId}
+                  runtime={runtime}
+                  onCompiled={async ({ mergedCount, heldCount, targetVaultId }) => {
+                    await refreshState(targetVaultId, { refreshActivePage: true });
+                    notify(
+                      mergedCount > 0
+                        ? t("toastAutoMerged", { merged: mergedCount, held: heldCount })
+                        : t("toastCompiled"),
+                      "success"
+                    );
+                  }}
+                  onOpenPage={(slug) => void openPage(slug)}
+                  onOpenInbox={() => setActiveTab("inbox")}
+                  onOpenSettings={() => setShowSettings(true)}
                 />
               )}
             </ViewErrorBoundary>
@@ -814,19 +798,7 @@ export function App() {
         <CommandPalette
           pages={state?.pages ?? []}
           onOpenPage={(slug) => void openPage(slug)}
-          onNavigateTab={(tab) => {
-            if (tab === "graph") {
-              setActiveTab("memory");
-              setMemoryViewMode("graph");
-            } else if (tab === "wiki") {
-              setActiveTab("memory");
-              setMemoryViewMode("docs");
-            } else if (tab === "inbox") {
-              setActiveTab("inbox");
-            } else {
-              setActiveTab("hub");
-            }
-          }}
+          onNavigateTab={(tab) => setActiveTab(tab)}
           onCompileUrl={(url) => void handleQuickCompileUrl(url)}
           onOpenMcp={() => {
             if (vaultId) setShowMcp(true);
@@ -860,7 +832,7 @@ export function App() {
           onFinished={async ({ targetVaultId, count }) => {
             dismissOnboarding();
             await switchVault(targetVaultId);
-            setActiveTab("hub");
+            setActiveTab("graph");
             notify(t("onboardingToastDone", { n: count }), "success");
           }}
           onClose={dismissOnboarding}
