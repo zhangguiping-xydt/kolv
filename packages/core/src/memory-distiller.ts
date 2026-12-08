@@ -50,10 +50,11 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/(Bearer\s+)[A-Za-z0-9._~+/=-]{20,}/gi, "$1[REDACTED_TOKEN]"],
   [/(sshpass\s+-p\s+["']?)[^\s"']+/gi, "$1[REDACTED]"],
   [/((?:api[_-]?key|secret|passwd|password|pwd|token)\s*(?:[:=]|is\s+)\s*["'`]?)[^\s"',;，。]{4,}/gi, "$1[REDACTED]"],
-  [/((?:登录密码|SSH\s*密码|管理密码|密码|口令|密钥|秘钥|访问令牌|令牌)\s*[：:=]?\s*["'`]?)[^\s，,。；;）)》>]{3,}/gi, "$1[REDACTED]"],
+  [/((?:登录密码|SSH\s*密码|管理密码|密码|口令|密钥|秘钥|访问令牌|令牌)\s*[：:=\s]+["'`]?)[^\s，,。；;）)》>]{3,}/gi, "$1[REDACTED]"],
+  [/((?:登录密码|SSH\s*密码|管理密码|密码|口令|密钥|秘钥|访问令牌|令牌))([A-Za-z0-9!@#$%^&*_./+-]{4,})/gi, "$1[REDACTED]"],
 ];
 
-const SERVER_CRED_CONTEXT_RE = /(密码|口令|登录名|root|ssh|端口\s*22|password|passwd|credential)/i;
+const SERVER_CRED_CONTEXT_RE = /(密码|口令|登录名|root|ssh|端口\s*22|防火墙|管理页面|公网访问|password|passwd|credential)/i;
 const PUBLIC_IPV4_RE = /\b(?!127\.0\.0\.1\b)(?!0\.0\.0\.0\b)(?!10\.\d+\.\d+\.\d+\b)(?!192\.168\.\d+\.\d+\b)(?:\d{1,3}\.){3}\d{1,3}\b/g;
 
 /**
