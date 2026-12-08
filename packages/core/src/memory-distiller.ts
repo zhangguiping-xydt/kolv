@@ -437,7 +437,18 @@ function extractTurnFromRecord(obj: Record<string, unknown>, harness: "claude-co
         .trim();
     }
     if (!text) return null;
-    if (role === "user" && (text.startsWith("<command-name>") || text.startsWith("<local-command"))) return null;
+    if (
+      role === "user" &&
+      (text.startsWith("<command-name>") ||
+        text.startsWith("<command-message>") ||
+        text.startsWith("<local-command") ||
+        text.startsWith("<skill>") ||
+        text.startsWith("<send_user_message") ||
+        text.startsWith("This session is being continued") ||
+        text.startsWith("#!/"))
+    ) {
+      return null;
+    }
     return { role, text };
   }
 
@@ -470,7 +481,12 @@ function extractTurnFromRecord(obj: Record<string, unknown>, harness: "claude-co
     (text.startsWith("<environment_context>") ||
       text.startsWith("# AGENTS.md") ||
       text.startsWith("<INSTRUCTIONS>") ||
-      text.startsWith("<turn_aborted>"))
+      text.startsWith("<turn_aborted>") ||
+      text.startsWith("<skill>") ||
+      text.startsWith("<command-message>") ||
+      text.startsWith("<send_user_message") ||
+      text.startsWith("This session is being continued") ||
+      text.startsWith("#!/"))
   ) {
     return null;
   }
@@ -492,7 +508,15 @@ export function discoverAgentSessions(limit = 16): DiscoveredAgentSession[] {
   const claudeRoot = path.join(home, ".claude", "projects");
   for (const fp of walkJsonlFiles(claudeRoot, 3)) {
     const relDir = path.basename(path.dirname(fp));
-    if (relDir.includes("-var-folders-") || relDir.includes("-tmp-")) continue; // skip ephemeral temp test workspaces
+    const baseName = path.basename(fp);
+    if (
+      relDir === "subagents" ||
+      baseName.startsWith("agent-") ||
+      relDir.includes("-var-folders-") ||
+      relDir.includes("-tmp-")
+    ) {
+      continue; // skip internal subagent logs & ephemeral temp test workspaces
+    }
     candidates.push({
       harness: "claude-code",
       filePath: fp,
@@ -731,7 +755,14 @@ export async function distillAgentSessions(
         modelUsed = resolvedProvider.model;
       }
     } catch (err) {
-      llmWarning = redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 180);
+      const rawErr = redactSecrets(err instanceof Error ? err.message : String(err));
+      if (/no credits remaining|insufficient_quota|HTTP 429/i.test(rawErr)) {
+        llmWarning = isZh
+          ? `${resolvedProvider.provider} API 额度不足（HTTP 429），可在右上角设置切换其他模型或本地 Ollama`
+          : `${resolvedProvider.provider} API quota exceeded (HTTP 429) — switch provider or Ollama in Settings`;
+      } else {
+        llmWarning = rawErr.replace(/\s+/g, " ").slice(0, 140);
+      }
     }
   }
 
