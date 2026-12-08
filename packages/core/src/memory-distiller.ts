@@ -6,7 +6,7 @@ import type { KolvVault } from "./vault.js";
 import type { ReviewProposal } from "./types.js";
 import { resolveEffectiveRepoRoot } from "./codebase-analyzer.js";
 import { serializeMarkdown, slugify } from "./markdown.js";
-import { callLLM, resolveProviderSettings, type LLMRuntimeOptions } from "./llm.js";
+import { callLLM, formatFriendlyLlmError, resolveProviderSettings, type LLMRuntimeOptions } from "./llm.js";
 
 export interface DiscoveredAgentSession {
   id: string;
@@ -48,19 +48,81 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\b(gh[pousr]_[A-Za-z0-9]{20,})\b/g, "[REDACTED_GH_TOKEN]"],
   [/\b(xox[baprs]-[A-Za-z0-9-]{16,})\b/g, "[REDACTED_SLACK_TOKEN]"],
   [/(Bearer\s+)[A-Za-z0-9._~+/=-]{20,}/gi, "$1[REDACTED_TOKEN]"],
-  [/((?:api[_-]?key|secret|password|token)\s*[:=]\s*["']?)[^\s"',;]{12,}/gi, "$1[REDACTED]"],
+  [/(sshpass\s+-p\s+["']?)[^\s"']+/gi, "$1[REDACTED]"],
+  [/((?:api[_-]?key|secret|passwd|password|pwd|token)\s*(?:[:=]|is\s+)\s*["'`]?)[^\s"',;，。]{4,}/gi, "$1[REDACTED]"],
+  [/((?:登录密码|SSH\s*密码|管理密码|密码|口令|密钥|秘钥|访问令牌|令牌)\s*[：:=]?\s*["'`]?)[^\s，,。；;）)》>]{3,}/gi, "$1[REDACTED]"],
 ];
 
+const SERVER_CRED_CONTEXT_RE = /(密码|口令|登录名|root|ssh|端口\s*22|password|passwd|credential)/i;
+const PUBLIC_IPV4_RE = /\b(?!127\.0\.0\.1\b)(?!0\.0\.0\.0\b)(?!10\.\d+\.\d+\.\d+\b)(?!192\.168\.\d+\.\d+\b)(?:\d{1,3}\.){3}\d{1,3}\b/g;
+
 /**
- * Scrubs API keys, tokens, and private keys before any distilled text is staged or sent to an LLM.
+ * Scrubs API keys, tokens, private keys, and Chinese/English inline passwords & server login IPs
+ * before any distilled text is staged, saved, or sent to an LLM.
  */
 export function redactSecrets(input: string): string {
   let out = input;
   for (const [re, replacement] of SECRET_PATTERNS) {
     out = out.replace(re, replacement);
   }
+  if (SERVER_CRED_CONTEXT_RE.test(out)) {
+    out = out.replace(PUBLIC_IPV4_RE, "[REDACTED_IP]");
+  }
   return out;
 }
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#x20;|&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+}
+
+function smartTruncate(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  const slice = text.slice(0, maxLen);
+  // Prefer truncating at the last natural sentence/clause boundary after 55% length
+  const minBoundary = Math.floor(maxLen * 0.55);
+  const boundaryIdx = Math.max(
+    slice.lastIndexOf("。"),
+    slice.lastIndexOf("！"),
+    slice.lastIndexOf("？"),
+    slice.lastIndexOf("；"),
+    slice.lastIndexOf(". "),
+    slice.lastIndexOf("; ")
+  );
+  if (boundaryIdx >= minBoundary) {
+    return slice.slice(0, boundaryIdx + 1).trim();
+  }
+  const spaceIdx = slice.lastIndexOf(" ");
+  if (spaceIdx >= Math.floor(maxLen * 0.75)) {
+    return `${slice.slice(0, spaceIdx).trim()}…`;
+  }
+  return `${slice.trim()}…`;
+}
+
+function cleanSessionSnippet(raw: string, maxLen: number): string {
+  let text = redactSecrets(decodeHtmlEntities(raw));
+  // Convert fenced code blocks into clean inline code snippets so single-line bullets never break Markdown
+  text = text.replace(/```[a-zA-Z0-9_-]*\s*([\s\S]*?)```/g, (_m, inner: string) => {
+    const compact = inner.replace(/\s+/g, " ").trim();
+    if (!compact) return "";
+    return compact.length <= 90 ? ` \`${compact.replace(/`/g, "'")}\` ` : ` \`${compact.slice(0, 86).replace(/`/g, "'")}…\` `;
+  });
+  // Strip any leftover unmatched triple backticks
+  text = text.replace(/```+/g, "");
+  // Normalize whitespace
+  text = text.replace(/\s+/g, " ").trim();
+  return smartTruncate(text, maxLen);
+}
+
+const NOISY_USER_PROMPT_RE =
+  /^(?:Review the complete committed|Review scope:|You are a |System:|#\s*Role\b|Act as a )/i;
+const TRIVIAL_REPLY_RE =
+  /^(?:收到|好的|明白|了解|OK)[。！!，,\s]*(?:我(?:继续|这就|马上|先|来)(?:检查|查看|看看|处理|核对).{0,55})?$/i;
 
 interface ParsedCommit {
   sha: string;
@@ -639,15 +701,15 @@ export async function distillAgentSessions(
       let addedForSession = 0;
       for (let i = 0; i < turns.length; i++) {
         if (turns[i].role !== "user") continue;
-        const cleanUser = redactSecrets(turns[i].text.replace(/\s+/g, " ").trim());
-        if (cleanUser.length < 8) continue;
+        const cleanUser = cleanSessionSnippet(turns[i].text, 240);
+        if (cleanUser.length < 8 || NOISY_USER_PROMPT_RE.test(cleanUser)) continue;
 
         // Collect the substantive assistant reply following this user turn (before the next user turn)
         let bestReply = "";
         for (let j = i + 1; j < turns.length; j++) {
           if (turns[j].role === "user") break;
-          const cleanAsst = redactSecrets(turns[j].text.replace(/\s+/g, " ").trim());
-          if (cleanAsst.length >= 20) {
+          const cleanAsst = cleanSessionSnippet(turns[j].text, 400);
+          if (cleanAsst.length >= 25 && !TRIVIAL_REPLY_RE.test(cleanAsst)) {
             bestReply = cleanAsst; // prefer the final conclusive reply before next user turn
           }
         }
@@ -658,8 +720,8 @@ export async function distillAgentSessions(
             harness,
             project,
             file: path.basename(fp),
-            userPrompt: cleanUser.slice(0, 260),
-            resolution: bestReply.slice(0, 420),
+            userPrompt: cleanUser,
+            resolution: bestReply,
             priority: 3,
           });
           addedForSession++;
@@ -669,15 +731,23 @@ export async function distillAgentSessions(
 
       // If no regex signal matched in this session, still capture its primary Q&A pair if substantive
       if (addedForSession === 0 && turns.length >= 2) {
-        const firstUser = turns.find((t) => t.role === "user" && t.text.trim().length >= 10);
-        const lastAsst = [...turns].reverse().find((t) => t.role === "assistant" && t.text.trim().length >= 30);
+        const firstUser = turns.find((t) => {
+          if (t.role !== "user") return false;
+          const c = cleanSessionSnippet(t.text, 220);
+          return c.length >= 10 && !NOISY_USER_PROMPT_RE.test(c);
+        });
+        const lastAsst = [...turns].reverse().find((t) => {
+          if (t.role !== "assistant") return false;
+          const c = cleanSessionSnippet(t.text, 360);
+          return c.length >= 35 && !TRIVIAL_REPLY_RE.test(c);
+        });
         if (firstUser && lastAsst) {
           episodes.push({
             harness,
             project,
             file: path.basename(fp),
-            userPrompt: redactSecrets(firstUser.text.replace(/\s+/g, " ").trim()).slice(0, 240),
-            resolution: redactSecrets(lastAsst.text.replace(/\s+/g, " ").trim()).slice(0, 380),
+            userPrompt: cleanSessionSnippet(firstUser.text, 220),
+            resolution: cleanSessionSnippet(lastAsst.text, 360),
             priority: 1,
           });
         }
@@ -755,14 +825,12 @@ export async function distillAgentSessions(
         modelUsed = resolvedProvider.model;
       }
     } catch (err) {
-      const rawErr = redactSecrets(err instanceof Error ? err.message : String(err));
-      if (/no credits remaining|insufficient_quota|HTTP 429/i.test(rawErr)) {
-        llmWarning = isZh
-          ? `${resolvedProvider.provider} API 额度不足（HTTP 429），可在右上角设置切换其他模型或本地 Ollama`
-          : `${resolvedProvider.provider} API quota exceeded (HTTP 429) — switch provider or Ollama in Settings`;
-      } else {
-        llmWarning = rawErr.replace(/\s+/g, " ").slice(0, 140);
-      }
+      llmWarning = formatFriendlyLlmError(
+        resolvedProvider.provider,
+        err instanceof Error ? err.message : String(err),
+        isZh,
+        resolvedProvider.apiKey
+      );
     }
   }
 
@@ -774,7 +842,7 @@ export async function distillAgentSessions(
     id: String(idx + 1),
     source: `${ep.harness} (${ep.project})`,
     location: ep.file,
-    excerpt: `${ep.userPrompt.slice(0, 75)} → ${ep.resolution.slice(0, 75)}`,
+    excerpt: `${smartTruncate(ep.userPrompt, 70)} → ${smartTruncate(ep.resolution, 80)}`,
   }));
 
   const pairedDigestLines = uniqueEpisodes.slice(0, 12).map((ep, idx) => {
@@ -832,7 +900,7 @@ export async function distillAgentSessions(
       ? `由 ${engineBadge} 扫描 ${validPaths.length} 个本地会话，深度提炼的 ${uniqueEpisodes.length} 组实战排障解法与个人工作规范。`
       : `Deep-distilled ${uniqueEpisodes.length} troubleshooting & workflow lessons from ${validPaths.length} local sessions via ${engineBadge}.`,
     updatedAt: now,
-    sources: Array.from(new Set([...(existing?.sources ?? []), ...validPaths.map((p) => path.basename(p))])),
+    sources: Array.from(new Set(validPaths.map((p) => path.basename(p)))),
   };
 
   const proposal = vault.stageProposal({

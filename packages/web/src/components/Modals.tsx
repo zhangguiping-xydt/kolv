@@ -148,7 +148,8 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
             <div className="rounded-xl border border-white/8 bg-white/[0.02] p-3 text-[11px] text-zinc-400">
               <strong className="text-zinc-200">{t("mcpToolsLabel")}</strong>{" "}
               <code>kolv_search</code>, <code>kolv_read_page</code>, <code>kolv_graph_neighbors</code>,{" "}
-              <code>kolv_list_contradictions</code>, <code>kolv_propose_knowledge</code>.
+              <code>kolv_list_contradictions</code>, <code>kolv_propose_knowledge</code>,{" "}
+              <code>kolv_get_context_pack</code>.
             </div>
           </div>
         )}
@@ -279,9 +280,9 @@ export function SettingsModal({
 
         <div className="mt-5 space-y-4 text-xs">
           {envStatus && envStatus.detected.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-[11px] text-emerald-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/25 bg-indigo-500/8 px-3 py-2 text-[11px] text-indigo-200">
               <span>
-                ✓{" "}
+                {locale === "zh" ? "检测到本机环境变量：" : "Detected env: "}
                 {envStatus.detected
                   .map((d) => (d.envVar ? `${d.provider} (${d.envVar})` : `${d.provider} (${d.model})`))
                   .join(" · ")}
@@ -449,7 +450,7 @@ export function SettingsModal({
 
           <div className="border-t border-white/8 pt-4">
             <label className="mb-1.5 block font-medium text-zinc-300">{t("embeddingSectionLabel")}</label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className={runtime.embeddingProvider === "local-hybrid" ? "grid grid-cols-1" : "grid grid-cols-2 gap-3"}>
               <select
                 value={runtime.embeddingProvider}
                 onChange={(e) => {
@@ -471,14 +472,15 @@ export function SettingsModal({
                 <option value="openai">{t("optEmbedOpenai")}</option>
                 <option value="gemini">{t("optEmbedGemini")}</option>
               </select>
-              <input
-                type="text"
-                value={runtime.embeddingModel}
-                onChange={(e) => onChange({ ...runtime, embeddingModel: e.target.value })}
-                disabled={runtime.embeddingProvider === "local-hybrid"}
-                placeholder="nomic-embed-text / bge-m3"
-                className="rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 disabled:opacity-50 focus:outline-none"
-              />
+              {runtime.embeddingProvider !== "local-hybrid" && (
+                <input
+                  type="text"
+                  value={runtime.embeddingModel}
+                  onChange={(e) => onChange({ ...runtime, embeddingModel: e.target.value })}
+                  placeholder="nomic-embed-text / bge-m3"
+                  className="rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
+                />
+              )}
             </div>
           </div>
 

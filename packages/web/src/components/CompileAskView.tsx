@@ -50,6 +50,7 @@ const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 export function CompileAskView({
   vaultId,
+  pages = [],
   runtime,
   onCompiled,
   onOpenPage,
@@ -57,6 +58,7 @@ export function CompileAskView({
   onOpenSettings,
 }: {
   vaultId: string;
+  pages?: Array<{ slug: string; title: string; category?: string }>;
   runtime: RuntimeConfig;
   onCompiled: (summary: { mergedCount: number; heldCount: number; targetVaultId: string }) => Promise<void>;
   onOpenPage: (slug: string) => void;
@@ -677,9 +679,32 @@ export function CompileAskView({
           </button>
         </form>
 
-        {/* 1-Click Starter Questions */}
+        {/* 1-Click Starter Questions (Vault-Aware!) */}
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {[t("suggestedQ1"), t("suggestedQ2"), t("suggestedQ3")].map((q) => (
+          {(() => {
+            if (vaultId.startsWith("demo-") || pages.length === 0) {
+              return [t("suggestedQ1"), t("suggestedQ2"), t("suggestedQ3")];
+            }
+            const starters: string[] = [];
+            const archPage = pages.find((p) => /architecture|架构/i.test(p.slug) || /架构/.test(p.title));
+            const rulesPage = pages.find((p) => /learned-rules|gotcha|避坑/i.test(p.slug) || /避坑|踩坑/.test(p.title));
+            const guidePage = pages.find((p) => /reading-guide|guide|指南/i.test(p.slug) || /指南/.test(p.title));
+            if (archPage) {
+              starters.push(isZh ? `${archPage.title} 里包含哪些核心模块？` : `What are the core modules in ${archPage.title}?`);
+            }
+            if (rulesPage) {
+              starters.push(isZh ? "我之前排查踩过哪些坑？怎么解决的？" : "What recurring bugs and fixes have I hit?");
+            }
+            if (guidePage) {
+              starters.push(isZh ? `如何快速上手并启动这个项目？` : `How do I get started and run this project?`);
+            }
+            for (const p of pages) {
+              if (starters.length >= 3) break;
+              const q = isZh ? `总结「${p.title}」的核心要点` : `Summarize key takeaways from "${p.title}"`;
+              if (!starters.includes(q)) starters.push(q);
+            }
+            return starters.slice(0, 3);
+          })().map((q) => (
             <button
               key={q}
               type="button"

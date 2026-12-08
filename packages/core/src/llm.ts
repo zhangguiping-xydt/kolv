@@ -69,6 +69,45 @@ function sanitizeErrorMessage(raw: string, apiKey?: string): string {
   return msg;
 }
 
+/**
+ * Formats upstream LLM provider errors into concise, human-readable messages
+ * without leaking API keys or dumping truncated raw JSON payloads.
+ */
+export function formatFriendlyLlmError(
+  provider: LLMProvider | string,
+  raw: string,
+  isZh: boolean,
+  apiKey?: string
+): string {
+  const clean = sanitizeErrorMessage(raw, apiKey).replace(/\s+/g, " ").trim();
+  if (/no credits remaining|insufficient_quota|credit_balance|HTTP 429|rate[_ ]limit/i.test(clean)) {
+    return isZh
+      ? `${provider} API 额度不足或触发限流（HTTP 429），可在右上角「系统设置」切换其他模型或本地 Ollama`
+      : `${provider} API quota exceeded or rate-limited (HTTP 429) — switch provider or local Ollama in Settings`;
+  }
+  if (/invalid_api_key|incorrect api key|authentication|unauthorized|HTTP 401|HTTP 403/i.test(clean)) {
+    return isZh
+      ? `${provider} API Key 无效或无权限（HTTP 401/403），请检查「系统设置」中的密钥`
+      : `${provider} API key is invalid or unauthorized (HTTP 401/403) — check your key in Settings`;
+  }
+  if (/ECONNREFUSED|ENOTFOUND|fetch failed|network error/i.test(clean)) {
+    return isZh
+      ? `无法连接到 ${provider} 服务，请检查网络、代理或确认本地 Ollama 已启动`
+      : `Could not connect to ${provider} — check network/proxy or ensure local Ollama is running`;
+  }
+  if (/TimeoutError|timed out|aborted due to timeout/i.test(clean)) {
+    return isZh
+      ? `${provider} 响应超时，请稍后重试或切换更快的模型`
+      : `${provider} request timed out — please retry or switch to a faster model`;
+  }
+  // Extract JSON "message" field if present instead of dumping raw JSON braces
+  const jsonMsgMatch = clean.match(/"message"\s*:\s*"([^"]{4,160})"/);
+  if (jsonMsgMatch?.[1]) {
+    return `${provider}: ${jsonMsgMatch[1]}`;
+  }
+  return clean.length > 140 ? `${clean.slice(0, 140)}…` : clean;
+}
+
 function parseOptionalHttpUrl(raw?: string): URL | undefined {
   const trimmed = raw?.trim();
   if (!trimmed) return undefined;
@@ -272,7 +311,7 @@ export async function testLLMConnection(
       provider: resolved.provider,
       model: "local-heuristic",
       latencyMs: 1,
-      message: "Offline zero-key compiler ready.",
+      message: runtime?.language === "zh" ? "内置零密钥本地编译引擎已就绪。" : "Offline zero-key compiler ready.",
     };
   }
 
@@ -284,7 +323,10 @@ export async function testLLMConnection(
         provider: resolved.provider,
         model: resolved.model,
         latencyMs: Date.now() - t0,
-        message: `Provider "${resolved.provider}" returned an empty response for model "${resolved.model}".`,
+        message:
+          runtime?.language === "zh"
+            ? `模型 ${resolved.provider} (${resolved.model}) 返回了空内容，请检查模型名是否正确。`
+            : `Provider "${resolved.provider}" returned an empty response for model "${resolved.model}".`,
       };
     }
     return {
@@ -292,7 +334,10 @@ export async function testLLMConnection(
       provider: resolved.provider,
       model: resolved.model,
       latencyMs: Date.now() - t0,
-      message: `Connected (${Date.now() - t0}ms): ${reply.trim().slice(0, 60)}`,
+      message:
+        runtime?.language === "zh"
+          ? `连接成功（${Date.now() - t0}ms）：${reply.trim().slice(0, 60)}`
+          : `Connected (${Date.now() - t0}ms): ${reply.trim().slice(0, 60)}`,
     };
   } catch (err) {
     const cause = err instanceof Error && err.cause ? ` (${String(err.cause)})` : "";
@@ -302,7 +347,7 @@ export async function testLLMConnection(
       provider: resolved.provider,
       model: resolved.model,
       latencyMs: Date.now() - t0,
-      message: sanitizeErrorMessage(rawMsg, resolved.apiKey),
+      message: formatFriendlyLlmError(resolved.provider, rawMsg, runtime?.language === "zh", resolved.apiKey),
     };
   }
 }
@@ -1769,11 +1814,20 @@ export async function answerQuestionFromPages(
       };
     }
     if (resolvedProvider !== "local-heuristic") {
-      llmWarning = `LLM (${resolvedProvider}) returned an empty response — showing local grounded synthesis.`;
+      llmWarning = isZh
+        ? `${resolvedProvider} 返回了空内容，已自动回退为本地词条检索回答。`
+        : `LLM (${resolvedProvider}) returned an empty response — showing local grounded synthesis.`;
     }
   } catch (err) {
-    const cleanMsg = sanitizeErrorMessage(err instanceof Error ? err.message : String(err), apiKeyForScrub);
-    llmWarning = `LLM (${resolvedProvider}) failed: ${cleanMsg} — showing local grounded synthesis.`;
+    const friendly = formatFriendlyLlmError(
+      resolvedProvider,
+      err instanceof Error ? err.message : String(err),
+      isZh,
+      apiKeyForScrub
+    );
+    llmWarning = isZh
+      ? `${friendly}（当前已自动展示本地检索结果）`
+      : `${friendly} — showing local grounded synthesis.`;
   }
 
   const wantsCommands = /(启动|运行|安装|部署|开启|怎么用|命令|start|startup|install|quickstart|onboard|launch|run|cli)/i.test(question);

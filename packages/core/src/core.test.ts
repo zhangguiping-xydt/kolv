@@ -773,3 +773,24 @@ test("Local credentials store: 0600 permissions, key preservation, clear & never
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Self-audit security & UX regressions: Chinese password/IP redaction & friendly LLM errors", async () => {
+  const { redactSecrets, formatFriendlyLlmError } = await import("./index.js");
+
+  const leaked = "我确认了，IP 47.85.84.238 登录名 root 密码 super-secret-1234 端口 22 可以正常登录";
+  const scrubbed = redactSecrets(leaked);
+  assert.ok(!scrubbed.includes("super-secret-1234"), `Password leaked: ${scrubbed}`);
+  assert.ok(!scrubbed.includes("47.85.84.238"), `Server IP leaked: ${scrubbed}`);
+  assert.ok(scrubbed.includes("[REDACTED]"));
+  assert.ok(scrubbed.includes("[REDACTED_IP]"));
+
+  // Local loopback IP without password context stays intact
+  assert.ok(redactSecrets("proxyconnect tcp 127.0.0.1:3067 connection refused").includes("127.0.0.1:3067"));
+
+  // HTTP 429 JSON error becomes clean human-readable message
+  const raw429 = `OpenAI-compat HTTP 429: { "error": { "message": "You have no credits remaining", "code": "credit_bala`;
+  const zhMsg = formatFriendlyLlmError("openai", raw429, true);
+  assert.ok(zhMsg.includes("额度不足") && !zhMsg.includes("credit_bala"), zhMsg);
+  const enMsg = formatFriendlyLlmError("openai", raw429, false);
+  assert.ok(enMsg.includes("quota exceeded") && !enMsg.includes("credit_bala"), enMsg);
+});

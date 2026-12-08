@@ -774,6 +774,7 @@ export function App() {
                 <CompileAskView
                   key={vaultId}
                   vaultId={vaultId}
+                  pages={state.pages}
                   runtime={runtime}
                   onCompiled={async ({ mergedCount, heldCount, targetVaultId }) => {
                     await refreshState(targetVaultId, { refreshActivePage: true });

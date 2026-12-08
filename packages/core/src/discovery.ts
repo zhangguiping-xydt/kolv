@@ -97,10 +97,15 @@ function countRelevantFilesFast(dir: string, maxCount = 500, maxDepth = 4, docsO
 
 function safeRealpath(p: string): string {
   try {
-    return fs.realpathSync(p);
+    return typeof fs.realpathSync.native === "function" ? fs.realpathSync.native(p) : fs.realpathSync(p);
   } catch {
     return path.resolve(p);
   }
+}
+
+function dedupKey(p: string): string {
+  const canon = safeRealpath(p);
+  return process.platform === "darwin" || process.platform === "win32" ? canon.toLowerCase() : canon;
 }
 
 function readObsidianRegisteredVaults(homeDir: string): Array<{ path: string; ts: number }> {
@@ -171,10 +176,11 @@ export function discoverLocalSources(options?: {
 
   const addCandidate = (item: Omit<DiscoveredSource, "id">) => {
     const canon = safeRealpath(item.path);
-    if (seen.has(canon)) return;
-    seen.add(canon);
-    const id = `src-${createHash("sha256").update(canon).digest("hex").slice(0, 10)}`;
-    candidates.push({ ...item, id, path: path.resolve(item.path) });
+    const key = dedupKey(canon);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const id = `src-${createHash("sha256").update(key).digest("hex").slice(0, 10)}`;
+    candidates.push({ ...item, id, path: canon });
   };
 
   // 1. Registered Obsidian vaults (highest signal for personal Markdown knowledge)
@@ -224,12 +230,19 @@ export function discoverLocalSources(options?: {
 
   // 3. Common non-TCC developer roots (1-level shallow scan for Git repos only)
   const devRootNames = ["Projects", "projects", "Code", "code", "workspace", "Workspace", "dev", "src", "github", "repos"];
-  const rootsToScan = Array.from(
-    new Set([
-      ...devRootNames.map((n) => path.join(homeDir, n)),
-      ...(options?.extraRoots ?? []).map((r) => path.resolve(r)),
-    ])
-  );
+  const rawRoots = [
+    ...devRootNames.map((n) => path.join(homeDir, n)),
+    ...(options?.extraRoots ?? []).map((r) => path.resolve(r)),
+  ];
+  const seenRoots = new Set<string>();
+  const rootsToScan: string[] = [];
+  for (const r of rawRoots) {
+    if (!fs.existsSync(r)) continue;
+    const key = dedupKey(r);
+    if (seenRoots.has(key)) continue;
+    seenRoots.add(key);
+    rootsToScan.push(safeRealpath(r));
+  }
 
   const foundRepos: Array<{ dir: string; mtime: number; rootLabel: string }> = [];
   for (const root of rootsToScan) {
@@ -259,8 +272,7 @@ export function discoverLocalSources(options?: {
   let addedRepos = 0;
   for (const repo of foundRepos) {
     if (addedRepos >= maxGitRepos) break;
-    const canon = safeRealpath(repo.dir);
-    if (seen.has(canon)) continue;
+    if (seen.has(dedupKey(repo.dir))) continue;
     const approxFiles = countRelevantFilesFast(repo.dir, 500, 4);
     if (approxFiles === 0) continue;
     addCandidate({
@@ -299,17 +311,20 @@ export function discoverLocalSources(options?: {
     try {
       if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
       if (isGitRepoDir(dir)) continue;
-      const docCount = countRelevantFilesFast(dir, 500, 3, true);
+      const realDir = safeRealpath(dir);
+      if (seen.has(dedupKey(realDir))) continue;
+      const docCount = countRelevantFilesFast(realDir, 500, 3, true);
       if (docCount === 0) continue;
-      scannedRoots.push(dir);
+      const actualName = path.basename(realDir);
+      scannedRoots.push(realDir);
       addCandidate({
         kind: "docs-folder",
-        name,
-        path: dir,
+        name: actualName,
+        path: realDir,
         approxFiles: docCount,
         suggestedSchema: "personal",
-        sourceHint: `~/${name}`,
-        lastModifiedMs: dirMtimeMs(dir),
+        sourceHint: `~/${actualName}`,
+        lastModifiedMs: dirMtimeMs(realDir),
       });
     } catch {
       // skip inaccessible

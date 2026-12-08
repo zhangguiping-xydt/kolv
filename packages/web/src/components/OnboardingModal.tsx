@@ -420,7 +420,10 @@ export function OnboardingModal({
                           ) : (
                             <FolderGit2 className="h-3.5 w-3.5 text-sky-400" />
                           )}
-                          {item.name}
+                          {item.name
+                            .replace(/^Documents \(top-level docs\)$/, locale === "zh" ? "文稿（根目录文档）" : "Documents (top-level docs)")
+                            .replace(/^Desktop \(top-level docs\)$/, locale === "zh" ? "桌面（根目录文档）" : "Desktop (top-level docs)")
+                            .replace(/^Downloads \(top-level docs\)$/, locale === "zh" ? "下载（根目录文档）" : "Downloads (top-level docs)")}
                         </span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
@@ -526,7 +529,7 @@ export function OnboardingModal({
             disabled={running}
             className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-xs text-zinc-400 transition hover:bg-white/[0.07] hover:text-zinc-200 disabled:opacity-40"
           >
-            {t("onboardingSkipBtn")}
+            {activeVaultId.startsWith("demo-") ? t("onboardingSkipBtn") : locale === "zh" ? "关闭" : "Close"}
           </button>
 
           <button
