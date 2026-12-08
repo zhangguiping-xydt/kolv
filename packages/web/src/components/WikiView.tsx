@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Check, Code2, Edit3, FileText, Link2, PanelRight, Quote, Save, X } from "lucide-react";
-import type { WikiPage } from "../api";
+import { BookOpen, Check, Code2, Edit3, ExternalLink, Eye, FileText, FolderOpen, Link2, Loader2, PanelRight, Quote, Save, X } from "lucide-react";
+import { api, type WikiPage } from "../api";
 import { localizeCategory, useI18n } from "../i18n";
 import { MarkdownContent } from "./MarkdownContent";
 
 export function WikiView({
+  vaultId,
   page,
   onNavigate,
   onSave,
 }: {
+  vaultId: string;
   page: WikiPage | null;
   onNavigate: (slug: string) => void;
   onSave: (slug: string, rawMarkdown: string) => Promise<void>;
@@ -22,6 +24,18 @@ export function WikiView({
   const [remoteUpdatePending, setRemoteUpdatePending] = useState(false);
   const [activeCitation, setActiveCitation] = useState<string | null>(null);
   const [railOpen, setRailOpen] = useState(false);
+  const [citationPreview, setCitationPreview] = useState<
+    Record<
+      string,
+      {
+        loading?: boolean;
+        found?: boolean;
+        binary?: boolean;
+        filePath?: string;
+        lines?: Array<{ line: number; text: string; highlight: boolean }>;
+      }
+    >
+  >({});
 
   const prevSlugRef = useRef<string | null>(null);
   const currentSlugRef = useRef<string | null>(page?.slug ?? null);
@@ -46,6 +60,7 @@ export function WikiView({
       setSavedFlash(false);
       setRemoteUpdatePending(false);
       setActiveCitation(null);
+      setCitationPreview({});
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
       return;
     }
@@ -109,6 +124,28 @@ export function WikiView({
     window.requestAnimationFrame(() => {
       citationRefs.current.get(id)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
+  };
+
+  const handleToggleCitationPreview = async (cid: string, source: string, location: string, excerpt?: string) => {
+    const existing = citationPreview[cid];
+    if (existing && !existing.loading) {
+      setCitationPreview((prev) => {
+        const next = { ...prev };
+        delete next[cid];
+        return next;
+      });
+      return;
+    }
+    setCitationPreview((prev) => ({ ...prev, [cid]: { loading: true } }));
+    try {
+      const res = await api.previewCitation(vaultId, { source, location, excerpt });
+      setCitationPreview((prev) => ({
+        ...prev,
+        [cid]: { loading: false, found: res.found, binary: res.binary, filePath: res.filePath, lines: res.lines },
+      }));
+    } catch {
+      setCitationPreview((prev) => ({ ...prev, [cid]: { loading: false, found: false } }));
+    }
   };
 
   const handleSave = async () => {
@@ -249,6 +286,8 @@ export function WikiView({
               </div>
               <MarkdownContent
                 markdown={page.body}
+                citations={page.citations}
+                activeCitationId={activeCitation}
                 onNavigate={safeNavigate}
                 onSelectCitation={handleSelectCitation}
               />
@@ -286,6 +325,12 @@ export function WikiView({
             <div className="space-y-2.5">
               {page.citations.map((c, idx) => {
                 const isActive = activeCitation === c.id;
+                const preview = citationPreview[c.id];
+                const externalUrl = /^https?:\/\//i.test(c.location.trim())
+                  ? c.location.trim()
+                  : /^https?:\/\//i.test(c.source.trim())
+                    ? c.source.trim()
+                    : null;
                 return (
                   <div
                     key={`${c.id}-${idx}`}
@@ -299,7 +344,7 @@ export function WikiView({
                     onClick={() => setActiveCitation(c.id)}
                     className={`cursor-pointer rounded-xl border p-3 text-xs transition ${
                       isActive
-                        ? "border-indigo-500/60 bg-indigo-500/10"
+                        ? "border-indigo-500/70 bg-indigo-500/12 ring-1 ring-indigo-500/40"
                         : "border-white/8 bg-white/[0.02] hover:border-white/15"
                     }`}
                   >
@@ -312,6 +357,89 @@ export function WikiView({
                       <p className="mt-1.5 border-l-2 border-indigo-500/40 pl-2 text-[11px] leading-relaxed text-zinc-400 italic">
                         “{c.excerpt}”
                       </p>
+                    )}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 pt-1">
+                      {externalUrl ? (
+                        <a
+                          href={externalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-300 hover:bg-indigo-500/20"
+                        >
+                          <ExternalLink className="h-2.5 w-2.5" />
+                          {locale === "zh" ? "打开原网页" : "Open URL"}
+                        </a>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleCitationPreview(c.id, c.source, c.location, c.excerpt);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-indigo-500/40 hover:text-white"
+                          >
+                            {preview?.loading ? (
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                            ) : (
+                              <Eye className="h-2.5 w-2.5 text-indigo-400" />
+                            )}
+                            {preview && !preview.loading
+                              ? locale === "zh"
+                                ? "收起原文"
+                                : "Hide source"
+                              : locale === "zh"
+                                ? "查看原文上下文"
+                                : "Peek source"}
+                          </button>
+                          {preview?.found && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void api.revealSource(vaultId, { source: c.source, location: c.location }).catch(() => {});
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-400 hover:text-zinc-200"
+                            >
+                              <FolderOpen className="h-2.5 w-2.5" />
+                              {locale === "zh" ? "定位文件" : "Reveal"}
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    {preview && !preview.loading && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-2 overflow-hidden rounded-lg border border-white/10 bg-black/70"
+                      >
+                        {preview.found && preview.lines && preview.lines.length > 0 ? (
+                          <div className="max-h-44 overflow-auto py-1.5 font-mono text-[10px] leading-4">
+                            {preview.lines.map((ln) => (
+                              <div
+                                key={ln.line}
+                                className={`flex gap-2 px-2 py-0.5 ${
+                                  ln.highlight ? "bg-indigo-500/25 text-white" : "text-zinc-400"
+                                }`}
+                              >
+                                <span className="w-7 shrink-0 select-none text-right text-zinc-600">{ln.line}</span>
+                                <span className="whitespace-pre-wrap break-all">{ln.text || " "}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="px-2.5 py-2 text-[10px] text-zinc-500">
+                            {preview.binary
+                              ? locale === "zh"
+                                ? "二进制文件，可点击「定位文件」在系统中打开。"
+                                : "Binary file — click Reveal to open locally."
+                              : locale === "zh"
+                                ? "未在当前本地工作区找到该原始文件（可能来自演示库或历史会话）。"
+                                : "Source file not found in local workspace (may be a demo or archived source)."}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 );

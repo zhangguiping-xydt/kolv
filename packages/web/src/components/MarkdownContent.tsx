@@ -1,4 +1,5 @@
 import React from "react";
+import type { Citation } from "../api";
 import { MermaidDiagram } from "./MermaidDiagram";
 
 function normalizeWikiSlug(raw: string): string {
@@ -16,15 +17,28 @@ function normalizeWikiSlug(raw: string): string {
 
 export function MarkdownContent({
   markdown,
+  citations,
+  activeCitationId,
   onNavigate,
   onSelectCitation,
   compact = false,
 }: {
   markdown: string;
+  citations?: Citation[];
+  activeCitationId?: string | null;
   onNavigate: (slug: string) => void;
   onSelectCitation?: (id: string) => void;
   compact?: boolean;
 }) {
+  const citationMap = React.useMemo(() => {
+    const m = new Map<string, Citation>();
+    if (citations) {
+      for (const c of citations) m.set(c.id, c);
+    }
+    return m;
+  }, [citations]);
+  const inline = (txt: string) => renderInline(txt, onNavigate, onSelectCitation, 0, citationMap, activeCitationId);
+
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const blocks: React.ReactNode[] = [];
   let i = 0;
@@ -119,7 +133,7 @@ export function MarkdownContent({
           }`}
         >
           {clean.map((l, idx) => (
-            <p key={idx}>{renderInline(l, onNavigate, onSelectCitation)}</p>
+            <p key={idx}>{inline(l)}</p>
           ))}
         </div>
       );
@@ -129,7 +143,7 @@ export function MarkdownContent({
     if (line.startsWith("# ")) {
       blocks.push(
         <h1 key={`h1-${i}`} className={`${compact ? "mb-2 text-base" : "mb-4 text-2xl"} font-bold tracking-tight text-white`}>
-          {renderInline(line.slice(2), onNavigate, onSelectCitation)}
+          {inline(line.slice(2))}
         </h1>
       );
       i++;
@@ -141,7 +155,7 @@ export function MarkdownContent({
           key={`h2-${i}`}
           className={`${compact ? "mt-4 mb-2 text-xs" : "mt-7 mb-3 text-base"} border-b border-white/8 pb-1.5 font-semibold text-zinc-100`}
         >
-          {renderInline(line.slice(3), onNavigate, onSelectCitation)}
+          {inline(line.slice(3))}
         </h2>
       );
       i++;
@@ -150,7 +164,7 @@ export function MarkdownContent({
     if (line.startsWith("### ")) {
       blocks.push(
         <h3 key={`h3-${i}`} className={`${compact ? "mt-3 mb-1.5 text-xs" : "mt-5 mb-2 text-sm"} font-semibold text-zinc-200`}>
-          {renderInline(line.slice(4), onNavigate, onSelectCitation)}
+          {inline(line.slice(4))}
         </h3>
       );
       i++;
@@ -215,7 +229,7 @@ export function MarkdownContent({
         <ol key={`ol-${i}`} className={`my-2.5 space-y-2 pl-5 list-decimal leading-relaxed text-zinc-300 ${compact ? "text-xs" : "text-sm"}`}>
           {items.map((item, idx) => (
             <li key={idx} className="marker:text-indigo-400">
-              {renderInline(item, onNavigate, onSelectCitation)}
+              {inline(item)}
             </li>
           ))}
         </ol>
@@ -240,7 +254,7 @@ export function MarkdownContent({
               key={idx}
               className={item.nested ? "ml-5 list-[circle] text-zinc-300/90 marker:text-zinc-500" : "marker:text-indigo-400"}
             >
-              {renderInline(item.text, onNavigate, onSelectCitation)}
+              {inline(item.text)}
             </li>
           ))}
         </ul>
@@ -250,7 +264,7 @@ export function MarkdownContent({
 
     blocks.push(
       <p key={`p-${i}`} className={`${compact ? "my-2 text-xs leading-6" : "my-3 text-sm leading-7"} text-zinc-300`}>
-        {renderInline(line, onNavigate, onSelectCitation)}
+        {inline(line)}
       </p>
     );
     i++;
@@ -263,7 +277,9 @@ function renderInline(
   text: string,
   onNavigate: (slug: string) => void,
   onSelectCitation?: (id: string) => void,
-  depth = 0
+  depth = 0,
+  citationMap?: Map<string, Citation>,
+  activeCitationId?: string | null
 ): React.ReactNode[] {
   // Match embeds (![[...]]), wikilinks ([[...]]), citations ([^...]), safe http(s) markdown links, inline code, bold, italic
   const tokenRegex = /(!\[\[[^\]\r\n]+\]\]|\[\[[^\]\r\n]+\]\]|\[\^[^\]\r\n]+\]|\[[^\]\r\n]+\]\(https?:\/\/[^\s)\r\n]+\)|`[^`\r\n]+`|\*\*(?:[^*\r\n]|\*(?!\*))+\*\*|\*[^*\r\n]+\*)/g;
@@ -298,14 +314,37 @@ function renderInline(
     }
     if (part.startsWith("[^") && part.endsWith("]") && part.length > 3) {
       const cid = part.slice(2, -1);
+      const cit = citationMap?.get(cid);
+      const isSelected = activeCitationId === cid;
       return (
-        <button
-          key={idx}
-          onClick={() => onSelectCitation?.(cid)}
-          className="mx-0.5 inline-flex align-super rounded bg-emerald-500/18 px-1 py-0 font-mono text-[10px] leading-tight font-semibold text-emerald-300 hover:bg-emerald-500/30"
-        >
-          ^{cid}
-        </button>
+        <span key={idx} className="group/cit relative mx-0.5 inline-flex align-super">
+          <button
+            type="button"
+            onClick={() => onSelectCitation?.(cid)}
+            title={cit ? `[${cid}] ${cit.source} · ${cit.location}` : `Citation ^${cid}`}
+            className={`inline-flex items-center rounded px-1 py-0 font-mono text-[10px] leading-tight font-semibold transition ${
+              isSelected
+                ? "bg-indigo-500 text-white ring-2 ring-indigo-400/50"
+                : "bg-emerald-500/18 text-emerald-300 hover:bg-emerald-500/35"
+            }`}
+          >
+            ^{cid}
+          </button>
+          {cit && (
+            <span className="pointer-events-none invisible absolute bottom-full left-1/2 z-40 mb-1.5 w-64 -translate-x-1/2 rounded-xl border border-white/15 bg-zinc-950/98 p-2.5 text-left font-sans text-[11px] leading-snug text-zinc-200 opacity-0 shadow-2xl shadow-black/80 transition duration-150 group-hover/cit:visible group-hover/cit:opacity-100">
+              <span className="flex items-center justify-between gap-2 font-mono text-[10px] text-indigo-300">
+                <span>[^{cit.id}]</span>
+                <span className="truncate text-zinc-500">{cit.location}</span>
+              </span>
+              <span className="mt-0.5 block font-medium text-white">{cit.source}</span>
+              {cit.excerpt && (
+                <span className="mt-1 block line-clamp-3 border-l-2 border-indigo-500/40 pl-1.5 text-[10px] text-zinc-400 italic">
+                  “{cit.excerpt}”
+                </span>
+              )}
+            </span>
+          )}
+        </span>
       );
     }
     if (part.startsWith("[") && part.endsWith(")") && part.includes("](")) {
@@ -342,7 +381,7 @@ function renderInline(
       const inner = part.slice(2, -2);
       return (
         <strong key={idx} className="font-semibold text-white">
-          {renderInline(inner, onNavigate, onSelectCitation, depth + 1)}
+          {renderInline(inner, onNavigate, onSelectCitation, depth + 1, citationMap, activeCitationId)}
         </strong>
       );
     }

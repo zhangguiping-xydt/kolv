@@ -16,6 +16,7 @@ import {
   distillAgentSessions,
   distillGitHistory,
   loadSavedCredentials,
+  redactSecrets,
   resolveEffectiveRepoRoot,
   saveUserCredentials,
   seedDemoVault,
@@ -552,6 +553,90 @@ export function startKolvServer(options: ServerOptions = {}): Promise<{ url: str
   });
 }
 
+const SENSITIVE_PREVIEW_RE = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|credentials\.json|\.ssh|\.aws|\.gnupg|id_rsa|id_ed25519|\.npmrc|\.netrc)(?:$|[\\/])/i;
+const BINARY_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".tar", ".wasm", ".sqlite", ".db", ".mp4", ".mp3", ".exe", ".dmg"]);
+
+function resolveSafeCitationFile(
+  vaultDir: string,
+  source: string,
+  location: string
+): { filePath: string; line?: number } | null {
+  const candidates: Array<{ raw: string; line?: number }> = [];
+  for (const field of [location, source]) {
+    const trimmed = field.trim();
+    if (!trimmed || /^https?:\/\//i.test(trimmed)) continue;
+    // Match `path/to/file.ts:42` or `path/to/file.ts:42-60` or `path/to/file.ts#L42`
+    const lineMatch = trimmed.match(/^(.+?)(?::(\d+)(?:-\d+)?|#L(\d+)(?:-L?\d+)?)$/);
+    if (lineMatch) {
+      candidates.push({ raw: lineMatch[1].trim(), line: Number(lineMatch[2] || lineMatch[3]) });
+    } else {
+      candidates.push({ raw: trimmed });
+    }
+  }
+
+  const allowedRoots: string[] = [];
+  const pushRoot = (dir: string) => {
+    try {
+      if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+        allowedRoots.push(fs.realpathSync(dir));
+      }
+    } catch {
+      // ignore
+    }
+  };
+  pushRoot(vaultDir);
+  const base = path.basename(vaultDir);
+  if (base === ".wiki" || base === ".kolv-wiki") {
+    pushRoot(path.dirname(vaultDir));
+  }
+  pushRoot(process.cwd());
+
+  for (const cand of candidates) {
+    if (!cand.raw || SENSITIVE_PREVIEW_RE.test(cand.raw)) continue;
+    const probePaths = path.isAbsolute(cand.raw)
+      ? [cand.raw]
+      : allowedRoots.map((root) => path.resolve(root, cand.raw));
+
+    for (const probe of probePaths) {
+      try {
+        if (!fs.existsSync(probe) || !fs.statSync(probe).isFile()) continue;
+        const real = fs.realpathSync(probe);
+        if (SENSITIVE_PREVIEW_RE.test(real)) continue;
+        const inAllowedRoot = allowedRoots.some((root) => real === root || real.startsWith(root + path.sep));
+        if (!inAllowedRoot) continue;
+        return { filePath: real, line: cand.line };
+      } catch {
+        // try next
+      }
+    }
+  }
+  return null;
+}
+
+// Per-vault async FIFO write lock to serialize concurrent mutations (compile, accept/reject, save, distill)
+// so simultaneous HTTP requests or SSE streams never race on Git commits or SQLite updates.
+const vaultWriteLocks = new Map<string, Promise<void>>();
+
+export async function withVaultWriteLock<T>(vaultKey: string, task: () => Promise<T> | T): Promise<T> {
+  const prev = vaultWriteLocks.get(vaultKey) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current);
+  vaultWriteLocks.set(vaultKey, chained);
+
+  await prev;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (vaultWriteLocks.get(vaultKey) === chained) {
+      vaultWriteLocks.delete(vaultKey);
+    }
+  }
+}
+
 async function handleApi(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -810,8 +895,11 @@ async function handleApi(
     if (typeof body.rawMarkdown !== "string") {
       throw new HttpError(400, "Missing rawMarkdown");
     }
-    const page = vault.savePage(slug, body.rawMarkdown, `kolv(edit): update ${slug}`);
-    sendJson(res, 200, { page, graph: vault.getGraph() });
+    const payload = await withVaultWriteLock(active.dir, () => {
+      const page = vault.savePage(slug, body.rawMarkdown as string, `kolv(edit): update ${slug}`);
+      return { page, graph: vault.getGraph() };
+    });
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -828,7 +916,7 @@ async function handleApi(
   if (req.method === "PATCH" && pathname === "/api/config") {
     const raw = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     const patch = sanitizeConfigPatch(raw);
-    const updated = vault.updateConfig(patch);
+    const updated = await withVaultWriteLock(active.dir, () => vault.updateConfig(patch));
     sendJson(res, 200, { config: updated });
     return;
   }
@@ -839,13 +927,16 @@ async function handleApi(
     const inputs = validateCompileInputs(body.inputs);
     const runtime = sanitizeRuntimeOptions(body.runtime);
     const events: unknown[] = [];
-    const result = await vault.compile(inputs, {
-      force: typeof body.force === "boolean" ? body.force : true,
-      autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
-      runtime,
-      onEvent: (ev) => events.push(ev),
+    const payload = await withVaultWriteLock(active.dir, async () => {
+      const result = await vault.compile(inputs, {
+        force: typeof body.force === "boolean" ? body.force : true,
+        autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
+        runtime,
+        onEvent: (ev) => events.push(ev),
+      });
+      return { result, events, graph: vault.getGraph() };
     });
-    sendJson(res, 200, { result, events, graph: vault.getGraph() });
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -883,15 +974,18 @@ async function handleApi(
     };
 
     try {
-      const result = await vault.compile(inputs, {
-        force: typeof body.force === "boolean" ? body.force : true,
-        autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
-        runtime,
-        onEvent: (ev) => {
-          writeSse("progress", { ...ev, timestamp: new Date().toISOString() });
-        },
+      const payload = await withVaultWriteLock(active.dir, async () => {
+        const result = await vault.compile(inputs, {
+          force: typeof body.force === "boolean" ? body.force : true,
+          autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
+          runtime,
+          onEvent: (ev) => {
+            writeSse("progress", { ...ev, timestamp: new Date().toISOString() });
+          },
+        });
+        return { result, graph: vault.getGraph() };
       });
-      writeSse("complete", { result, graph: vault.getGraph() });
+      writeSse("complete", payload);
     } catch (err) {
       writeSse("error", { error: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -906,30 +1000,33 @@ async function handleApi(
   if (req.method === "POST" && pathname === "/api/proposals/accept-all") {
     const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     const onlySafe = Boolean(body.onlySafe);
-    const pending = vault.listProposals("pending");
-    const targets = onlySafe ? pending.filter((p) => p.contradictions.length === 0) : pending;
-    const acceptedSlugs: string[] = [];
-    const failed: Array<{ id: string; targetSlug: string; error: string }> = [];
+    const payload = await withVaultWriteLock(active.dir, () => {
+      const pending = vault.listProposals("pending");
+      const targets = onlySafe ? pending.filter((p) => p.contradictions.length === 0) : pending;
+      const acceptedSlugs: string[] = [];
+      const failed: Array<{ id: string; targetSlug: string; error: string }> = [];
 
-    for (const prop of targets) {
-      try {
-        const { page } = vault.acceptProposal(prop.id);
-        acceptedSlugs.push(page.slug);
-      } catch (err) {
-        failed.push({
-          id: prop.id,
-          targetSlug: prop.targetSlug,
-          error: err instanceof Error ? err.message : String(err),
-        });
+      for (const prop of targets) {
+        try {
+          const { page } = vault.acceptProposal(prop.id);
+          acceptedSlugs.push(page.slug);
+        } catch (err) {
+          failed.push({
+            id: prop.id,
+            targetSlug: prop.targetSlug,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
-    }
-    sendJson(res, 200, {
-      acceptedCount: acceptedSlugs.length,
-      acceptedSlugs,
-      failed,
-      graph: vault.getGraph(),
-      gitHistory: vault.getGitHistory(8),
+      return {
+        acceptedCount: acceptedSlugs.length,
+        acceptedSlugs,
+        failed,
+        graph: vault.getGraph(),
+        gitHistory: vault.getGitHistory(8),
+      };
     });
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -941,10 +1038,13 @@ async function handleApi(
       throw new HttpError(400, "editedContent must be a string");
     }
     try {
-      const outcome = vault.acceptProposal(id, body.editedContent, {
-        force: Boolean(body.force),
+      const payload = await withVaultWriteLock(active.dir, () => {
+        const outcome = vault.acceptProposal(id, body.editedContent as string | undefined, {
+          force: Boolean(body.force),
+        });
+        return { ...outcome, graph: vault.getGraph(), gitHistory: vault.getGitHistory(8) };
       });
-      sendJson(res, 200, { ...outcome, graph: vault.getGraph(), gitHistory: vault.getGitHistory(8) });
+      sendJson(res, 200, payload);
     } catch (err) {
       throw mapProposalError(err);
     }
@@ -955,8 +1055,11 @@ async function handleApi(
   if (req.method === "POST" && /^\/api\/proposals\/[^/]+\/reject$/.test(pathname)) {
     const id = decodePathSegment(pathname.split("/")[3]);
     try {
-      const proposal = vault.rejectProposal(id);
-      sendJson(res, 200, { proposal, graph: vault.getGraph() });
+      const payload = await withVaultWriteLock(active.dir, () => {
+        const proposal = vault.rejectProposal(id);
+        return { proposal, graph: vault.getGraph() };
+      });
+      sendJson(res, 200, payload);
     } catch (err) {
       throw mapProposalError(err);
     }
@@ -1041,12 +1144,15 @@ async function handleApi(
     const maxCommits = typeof body.maxCommits === "number" ? body.maxCommits : 30;
     const autoMergeClean = body.autoMergeClean === true;
     const runtime = sanitizeRuntimeOptions(body.runtime);
-    const result = await distillGitHistory(vault, body.repoDir.trim(), {
-      maxCommits,
-      autoMergeClean,
-      runtime,
+    const payload = await withVaultWriteLock(active.dir, async () => {
+      const result = await distillGitHistory(vault, (body.repoDir as string).trim(), {
+        maxCommits,
+        autoMergeClean,
+        runtime,
+      });
+      return { ...result, graph: vault.getGraph() };
     });
-    sendJson(res, 200, { ...result, graph: vault.getGraph() });
+    sendJson(res, 200, payload);
     return;
   }
 
@@ -1058,11 +1164,89 @@ async function handleApi(
     }
     const autoMergeClean = body.autoMergeClean === true;
     const runtime = sanitizeRuntimeOptions(body.runtime);
-    const result = await distillAgentSessions(vault, body.sessionPaths as string[], {
-      autoMergeClean,
-      runtime,
+    const payload = await withVaultWriteLock(active.dir, async () => {
+      const result = await distillAgentSessions(vault, body.sessionPaths as string[], {
+        autoMergeClean,
+        runtime,
+      });
+      return { ...result, graph: vault.getGraph() };
     });
-    sendJson(res, 200, { ...result, graph: vault.getGraph() });
+    sendJson(res, 200, payload);
+    return;
+  }
+
+  // Citation Pinning: Live bounded line-numbered preview of a verified local source file
+  if (req.method === "POST" && pathname === "/api/citation-preview") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const source = typeof body.source === "string" ? body.source : "";
+    const location = typeof body.location === "string" ? body.location : "";
+    const excerpt = typeof body.excerpt === "string" ? body.excerpt : "";
+    const resolved = resolveSafeCitationFile(active.dir, source, location);
+    if (!resolved) {
+      sendJson(res, 200, { found: false });
+      return;
+    }
+    const ext = path.extname(resolved.filePath).toLowerCase();
+    if (BINARY_EXTS.has(ext)) {
+      sendJson(res, 200, { found: true, binary: true, filePath: resolved.filePath, lines: [] });
+      return;
+    }
+    const stat = fs.statSync(resolved.filePath);
+    const raw =
+      stat.size > 512 * 1024
+        ? fs.readFileSync(resolved.filePath, "utf8").slice(0, 512 * 1024)
+        : fs.readFileSync(resolved.filePath, "utf8");
+    const allLines = raw.split(/\r?\n/);
+
+    let targetLine = resolved.line && resolved.line >= 1 ? Math.min(resolved.line, allLines.length) : 1;
+    if (!resolved.line && excerpt.trim().length >= 8) {
+      const needle = excerpt.trim().slice(0, 32).toLowerCase();
+      const hitIdx = allLines.findIndex((l) => l.toLowerCase().includes(needle));
+      if (hitIdx >= 0) targetLine = hitIdx + 1;
+    }
+
+    const startLine = Math.max(1, targetLine - 4);
+    const endLine = Math.min(allLines.length, startLine + 14);
+    const lines = allLines.slice(startLine - 1, endLine).map((text, idx) => ({
+      line: startLine + idx,
+      text: redactSecrets(text.slice(0, 260)),
+      highlight: startLine + idx === targetLine,
+    }));
+    sendJson(res, 200, {
+      found: true,
+      binary: false,
+      filePath: resolved.filePath,
+      targetLine,
+      totalLines: allLines.length,
+      lines,
+    });
+    return;
+  }
+
+  // Citation Pinning: Reveal local source file in Finder / Explorer (safe execFile, no shell)
+  if (req.method === "POST" && pathname === "/api/reveal-source") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const source = typeof body.source === "string" ? body.source : "";
+    const location = typeof body.location === "string" ? body.location : "";
+    const resolved = resolveSafeCitationFile(active.dir, source, location);
+    if (!resolved) {
+      sendJson(res, 404, { ok: false, error: "Source file not found in local workspace" });
+      return;
+    }
+    await new Promise<void>((resolve, reject) => {
+      const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+      const args =
+        process.platform === "darwin"
+          ? ["-R", resolved.filePath]
+          : process.platform === "win32"
+            ? [`/select,${resolved.filePath}`]
+            : [path.dirname(resolved.filePath)];
+      execFile(cmd, args, { timeout: 5000 }, (err) => {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+    sendJson(res, 200, { ok: true, filePath: resolved.filePath });
     return;
   }
 

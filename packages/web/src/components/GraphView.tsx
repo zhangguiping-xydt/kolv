@@ -91,7 +91,8 @@ function wrapLabel(title: string, maxUnitsPerLine = 22): string[] {
     return true;
   };
 
-  const tokens = title.split(/(\s+)/).filter(Boolean);
+  // Prefer breaking at whitespace, Chinese colon, or hyphen boundaries before character-level splits
+  const tokens = title.split(/(\s+|(?<=：)|(?<=-))/).filter(Boolean);
   for (const tok of tokens) {
     if (/^\s+$/.test(tok)) {
       if (current && currentUnits + 1 <= maxUnitsPerLine) {
@@ -134,10 +135,14 @@ function wrapLabel(title: string, maxUnitsPerLine = 22): string[] {
 
 export function GraphView({
   graph,
+  recentSlugs = [],
+  liveCompileStatus,
   onSelectPage,
   onOpenInbox,
 }: {
   graph: KnowledgeGraph;
+  recentSlugs?: string[];
+  liveCompileStatus?: { message: string; progress: number } | null;
   onSelectPage: (slug: string) => void;
   onOpenInbox: () => void;
 }) {
@@ -157,10 +162,19 @@ export function GraphView({
   // Derive selected node live from current graph so Inspector never shows stale/deleted/wrong-vault metadata
   const selected = selectedId ? graph.nodes.find((n) => n.id === selectedId) ?? null : null;
 
+  const recentKey = recentSlugs.join(",");
+  useEffect(() => {
+    if (recentSlugs.length > 0 && graph.nodes.some((n) => n.id === recentSlugs[0])) {
+      setSelectedId(recentSlugs[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recentKey]);
+
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
+    const recentSet = new Set(recentSlugs);
 
     // Reset interaction refs on graph updates so detached SimNodes are never referenced
     hoverRef.current = null;
@@ -223,7 +237,7 @@ export function GraphView({
     });
     simRef.current = nodes;
     const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-    const hasPulsingNodes = nodes.some((n) => n.hasContradiction || n.hasPendingProposal);
+    const hasPulsingNodes = nodes.some((n) => n.hasContradiction || n.hasPendingProposal || recentSet.has(n.id));
 
     let animId = 0;
     let running = false;
@@ -351,17 +365,20 @@ export function GraphView({
           const b = nodeMap.get(e.target);
           if (!a || !b) continue;
           const isHot = hovered && (e.source === hovered.id || e.target === hovered.id);
+          const isRecentEdge = recentSet.has(e.source) || recentSet.has(e.target);
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           const mx = (a.x + b.x) / 2 + (b.y - a.y) * 0.07;
           const my = (a.y + b.y) / 2 - (b.x - a.x) * 0.07;
           ctx.quadraticCurveTo(mx, my, b.x, b.y);
           ctx.strokeStyle = isHot
-            ? "rgba(129, 140, 248, 0.8)"
-            : hovered
-              ? "rgba(255, 255, 255, 0.05)"
-              : "rgba(161, 161, 170, 0.26)";
-          ctx.lineWidth = isHot ? 2 : 1.15;
+            ? "rgba(129, 140, 248, 0.85)"
+            : isRecentEdge
+              ? "rgba(52, 211, 153, 0.65)"
+              : hovered
+                ? "rgba(255, 255, 255, 0.05)"
+                : "rgba(161, 161, 170, 0.26)";
+          ctx.lineWidth = isHot || isRecentEdge ? 2 : 1.15;
           ctx.stroke();
         }
 
@@ -370,14 +387,17 @@ export function GraphView({
           const color = colorFor(n.category);
           const dimmed = hovered && !connectedToHover.has(n.id);
           const isHovered = hovered?.id === n.id;
+          const isRecent = recentSet.has(n.id);
 
-          if (n.hasContradiction || n.hasPendingProposal) {
+          if (n.hasContradiction || n.hasPendingProposal || isRecent) {
             ctx.beginPath();
-            ctx.arc(n.x, n.y, n.radius + 7 + pulse * 6, 0, Math.PI * 2);
+            ctx.arc(n.x, n.y, n.radius + 7 + pulse * 7, 0, Math.PI * 2);
             ctx.strokeStyle = n.hasContradiction
               ? `rgba(244, 63, 94, ${0.4 + pulse * 0.48})`
-              : `rgba(251, 191, 36, ${0.3 + pulse * 0.38})`;
-            ctx.lineWidth = 2;
+              : isRecent
+                ? `rgba(52, 211, 153, ${0.45 + pulse * 0.48})`
+                : `rgba(251, 191, 36, ${0.3 + pulse * 0.38})`;
+            ctx.lineWidth = isRecent ? 2.4 : 2;
             ctx.stroke();
           }
 
@@ -509,7 +529,8 @@ export function GraphView({
       hoverRef.current = null;
       dragRef.current = { node: null, moved: false, startX: 0, startY: 0 };
     };
-  }, [graph]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graph, recentKey]);
 
   const categories = Array.from(new Set(graph.nodes.map((n) => n.category)));
   const contraLabel =
@@ -554,6 +575,14 @@ export function GraphView({
             <AlertTriangle className="h-3.5 w-3.5" />
             {contraLabel}
           </button>
+        )}
+
+        {liveCompileStatus && (
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-200 backdrop-blur-md">
+            <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
+            <span className="max-w-[260px] truncate">{liveCompileStatus.message}</span>
+            <span className="font-mono text-[11px] text-emerald-300">{liveCompileStatus.progress}%</span>
+          </div>
         )}
       </div>
 

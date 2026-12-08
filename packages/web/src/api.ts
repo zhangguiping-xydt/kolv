@@ -604,6 +604,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  previewCitation: (vaultId: string, payload: { source: string; location: string; excerpt?: string }) =>
+    req<{
+      found: boolean;
+      binary?: boolean;
+      filePath?: string;
+      targetLine?: number;
+      totalLines?: number;
+      lines?: Array<{ line: number; text: string; highlight: boolean }>;
+    }>(`/api/citation-preview?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  revealSource: (vaultId: string, payload: { source: string; location: string }) =>
+    req<{ ok: boolean; filePath?: string }>(`/api/reveal-source?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   getMcpConfig: (vaultId: string, signal?: AbortSignal) =>
     req<{ vaultDir: string; claudeCodeCmd: string; jsonConfig: string }>(
       `/api/mcp-config?vault=${encodeURIComponent(vaultId)}`,

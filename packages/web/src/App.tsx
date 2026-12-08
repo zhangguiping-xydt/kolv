@@ -121,6 +121,8 @@ export function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showCmdK, setShowCmdK] = useState(false);
   const [globalDragging, setGlobalDragging] = useState(false);
+  const [recentCompiledSlugs, setRecentCompiledSlugs] = useState<string[]>([]);
+  const [liveCompileStatus, setLiveCompileStatus] = useState<{ message: string; progress: number } | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: ToastTone } | null>(null);
   const [runtime, setRuntimeState] = useState<RuntimeConfig>(loadSavedRuntime);
 
@@ -129,6 +131,17 @@ export function App() {
   const stateReqSeqRef = useRef(0);
   const pageReqSeqRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const pulseTimerRef = useRef<number | null>(null);
+
+  const highlightGrownNodes = useCallback((slugs: string[]) => {
+    if (slugs.length === 0) return;
+    setRecentCompiledSlugs(slugs);
+    if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = window.setTimeout(() => {
+      setRecentCompiledSlugs([]);
+      pulseTimerRef.current = null;
+    }, 10000);
+  }, []);
 
   useEffect(() => {
     activeVaultIdRef.current = vaultId;
@@ -141,6 +154,7 @@ export function App() {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
     };
   }, []);
 
@@ -371,23 +385,31 @@ export function App() {
         notify(t("fileEmpty", { name: file.name }), "error");
         return;
       }
+      setLiveCompileStatus({ message: t("toastCompiling"), progress: 10 });
       try {
         const res = await api.compileStream(
           targetVault,
           [{ kind: "file-base64", value: base64, filename: file.name, title: file.name.replace(/\.[^.]+$/, "") }],
           toRuntimePayload(runtime, locale),
-          () => {},
+          (ev) => {
+            if (activeVaultIdRef.current === targetVault) {
+              setLiveCompileStatus({ message: ev.message, progress: ev.progress });
+            }
+          },
           true
         );
         if (activeVaultIdRef.current !== targetVault) return;
         await refreshState(targetVault, { refreshActivePage: true });
         const merged = res.result.autoMerged ?? [];
         const held = res.result.heldForReview?.length ?? 0;
+        if (merged.length > 0) highlightGrownNodes(merged.map((m) => m.slug));
         notify(t("toastAutoMerged", { merged: merged.length, held }), "success");
         if (held > 0) setActiveTab("inbox");
-        else if (merged[0]) void openPage(merged[0].slug, targetVault);
+        else if (activeTab !== "graph" && merged[0]) void openPage(merged[0].slug, targetVault);
       } catch (err) {
         notify(err instanceof Error ? err.message : String(err), "error");
+      } finally {
+        setLiveCompileStatus(null);
       }
     };
     reader.onerror = () => {
@@ -403,23 +425,31 @@ export function App() {
     const targetVault = activeVaultIdRef.current;
     if (!targetVault) return;
     notify(t("toastCompiling"), "info");
+    setLiveCompileStatus({ message: t("toastCompiling"), progress: 10 });
     try {
       const res = await api.compileStream(
         targetVault,
         [{ kind: "url", value: url }],
         toRuntimePayload(runtime, locale),
-        () => {},
+        (ev) => {
+          if (activeVaultIdRef.current === targetVault) {
+            setLiveCompileStatus({ message: ev.message, progress: ev.progress });
+          }
+        },
         true
       );
       if (activeVaultIdRef.current !== targetVault) return;
       await refreshState(targetVault, { refreshActivePage: true });
       const merged = res.result.autoMerged ?? [];
       const held = res.result.heldForReview?.length ?? 0;
+      if (merged.length > 0) highlightGrownNodes(merged.map((m) => m.slug));
       notify(t("toastAutoMerged", { merged: merged.length, held }), "success");
       if (held > 0) setActiveTab("inbox");
-      else if (merged[0]) void openPage(merged[0].slug, targetVault);
+      else if (activeTab !== "graph" && merged[0]) void openPage(merged[0].slug, targetVault);
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setLiveCompileStatus(null);
     }
   };
 
@@ -752,11 +782,14 @@ export function App() {
                 <GraphView
                   key={vaultId}
                   graph={state.graph}
+                  recentSlugs={recentCompiledSlugs}
+                  liveCompileStatus={liveCompileStatus}
                   onSelectPage={(slug) => void openPage(slug)}
                   onOpenInbox={() => setActiveTab("inbox")}
                 />
               ) : activeTab === "wiki" ? (
                 <WikiView
+                  vaultId={vaultId}
                   page={activePage}
                   onNavigate={(slug) => void openPage(slug)}
                   onSave={handleSavePage}

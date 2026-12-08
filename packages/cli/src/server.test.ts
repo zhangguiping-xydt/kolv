@@ -297,3 +297,28 @@ test("CLI attach wires MCP + idempotent CLAUDE.md & drift detects git changes", 
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });
+
+test("Per-vault write lock serializes concurrent mutations in FIFO order without interleaving", async () => {
+  const { withVaultWriteLock } = await import("./server.js");
+  const events: string[] = [];
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  await Promise.all([
+    withVaultWriteLock("vault-A", async () => {
+      events.push("A1-start");
+      await wait(25);
+      events.push("A1-end");
+    }),
+    withVaultWriteLock("vault-A", async () => {
+      events.push("A2-start");
+      await wait(10);
+      events.push("A2-end");
+    }),
+    withVaultWriteLock("vault-A", async () => {
+      events.push("A3-start");
+      events.push("A3-end");
+    }),
+  ]);
+
+  assert.deepEqual(events, ["A1-start", "A1-end", "A2-start", "A2-end", "A3-start", "A3-end"]);
+});
