@@ -725,3 +725,51 @@ test("Agent Memory Compiler: Context Pack token budget, telemetry, harness sync,
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });
+
+test("Local credentials store: 0600 permissions, key preservation, clear & never leaks plaintext", async () => {
+  const { loadSavedCredentials, saveUserCredentials, toPublicSavedCredentials } = await import("./index.js");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-creds-test-"));
+  const credFile = path.join(tmpDir, "credentials.json");
+  try {
+    const secret = "sk-test-super-secret-key-9876543210";
+    saveUserCredentials(
+      {
+        provider: "openai",
+        model: "gpt-4o-mini",
+        baseUrl: "https://api.example.com/v1",
+        apiKey: secret,
+        embeddingProvider: "local-hybrid",
+      },
+      credFile
+    );
+
+    // File must be owner-only (0600) on POSIX
+    if (process.platform !== "win32") {
+      const mode = fs.statSync(credFile).mode & 0o777;
+      assert.equal(mode, 0o600, "credentials.json must have 0600 permissions");
+    }
+
+    // Public DTO must NEVER contain plaintext key
+    const loaded = loadSavedCredentials(credFile);
+    assert.equal(loaded?.apiKey, secret);
+    const pub = toPublicSavedCredentials(loaded, credFile);
+    assert.equal(pub.configured, true);
+    assert.equal(pub.hasApiKey, true);
+    assert.ok(!JSON.stringify(pub).includes(secret));
+    assert.match(pub.apiKeyPreview ?? "", /^sk-.*3210$/);
+
+    // Updating model without resending apiKey must preserve saved key
+    saveUserCredentials({ provider: "openai", model: "gpt-4o" }, credFile);
+    const afterModelEdit = loadSavedCredentials(credFile);
+    assert.equal(afterModelEdit?.model, "gpt-4o");
+    assert.equal(afterModelEdit?.apiKey, secret);
+
+    // Explicit clearApiKey removes key cleanly
+    saveUserCredentials({ provider: "openai", model: "gpt-4o", clearApiKey: true }, credFile);
+    const afterClear = loadSavedCredentials(credFile);
+    assert.equal(afterClear?.apiKey, undefined);
+    assert.equal(toPublicSavedCredentials(afterClear, credFile).hasApiKey, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

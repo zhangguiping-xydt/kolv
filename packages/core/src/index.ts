@@ -11,3 +11,4 @@ export * from "./vault.js";
 export * from "./demo.js";
 export * from "./memory-compiler.js";
 export * from "./memory-distiller.js";
+export * from "./credentials.js";

@@ -238,6 +238,19 @@ export interface EnvironmentProviderStatus {
   ollamaModels: string[];
 }
 
+export interface PublicSavedCredentials {
+  configured: boolean;
+  provider?: string;
+  model?: string;
+  baseUrl?: string;
+  hasApiKey: boolean;
+  apiKeyPreview?: string;
+  embeddingProvider?: "local-hybrid" | "openai" | "gemini" | "ollama";
+  embeddingModel?: string;
+  updatedAt?: string;
+  filePath: string;
+}
+
 export interface DiscoveredSource {
   id: string;
   kind: "obsidian" | "git-repo" | "docs-folder";
@@ -337,6 +350,21 @@ export interface DiscoveredAgentSession {
 export const api = {
   getEnvStatus: (signal?: AbortSignal) =>
     req<EnvironmentProviderStatus>("/api/env-status", { signal }),
+  getSavedCredentials: (signal?: AbortSignal) =>
+    req<PublicSavedCredentials>("/api/credentials", { signal }),
+  saveCredentials: (payload: {
+    provider: string;
+    model?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    clearApiKey?: boolean;
+    embeddingProvider?: "local-hybrid" | "openai" | "gemini" | "ollama";
+    embeddingModel?: string;
+  }) =>
+    req<PublicSavedCredentials>("/api/credentials", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   discoverSources: (signal?: AbortSignal, includeUserFolders = false) =>
     req<LocalDiscoveryResult>(
       `/api/discover${includeUserFolders ? "?includeUserFolders=1" : ""}`,

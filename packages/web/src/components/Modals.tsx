@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, FolderOpen, Plug, Settings2, Terminal, Wifi, X } from "lucide-react";
-import { api, toRuntimePayload, type EnvironmentProviderStatus, type RuntimeConfig } from "../api";
+import {
+  api,
+  toRuntimePayload,
+  type EnvironmentProviderStatus,
+  type PublicSavedCredentials,
+  type RuntimeConfig,
+} from "../api";
 import { useI18n } from "../i18n";
 
 const DEFAULT_LLM_MODEL_BY_PROVIDER: Record<string, string> = {
@@ -175,20 +181,23 @@ export function SettingsModal({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [envStatus, setEnvStatus] = useState<EnvironmentProviderStatus | null>(null);
+  const [savedCreds, setSavedCreds] = useState<PublicSavedCredentials | null>(null);
+  const [savingCreds, setSavingCreds] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const testAbortRef = useRef<AbortController | null>(null);
 
   useEscapeClose(onClose);
 
   useEffect(() => {
     const controller = new AbortController();
-    api
-      .getEnvStatus(controller.signal)
-      .then((st) => {
-        if (!controller.signal.aborted) setEnvStatus(st);
-      })
-      .catch(() => {
-        // non-fatal
-      });
+    Promise.all([
+      api.getEnvStatus(controller.signal).catch(() => null),
+      api.getSavedCredentials(controller.signal).catch(() => null),
+    ]).then(([st, creds]) => {
+      if (controller.signal.aborted) return;
+      if (st) setEnvStatus(st);
+      if (creds) setSavedCreds(creds);
+    });
     return () => controller.abort();
   }, []);
 
@@ -334,7 +343,7 @@ export function SettingsModal({
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <label className="font-medium text-zinc-300">{t("apiKeyLabel")}</label>
-                  {runtime.apiKey && (
+                  {runtime.apiKey ? (
                     <button
                       type="button"
                       onClick={() => onChange({ ...runtime, apiKey: "" })}
@@ -342,15 +351,51 @@ export function SettingsModal({
                     >
                       {t("clearKeyBtn")}
                     </button>
-                  )}
+                  ) : savedCreds?.hasApiKey && savedCreds.provider === runtime.provider ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const updated = await api.saveCredentials({
+                            provider: runtime.provider,
+                            model: runtime.model,
+                            baseUrl: runtime.baseUrl,
+                            clearApiKey: true,
+                            embeddingProvider: runtime.embeddingProvider,
+                            embeddingModel: runtime.embeddingModel,
+                          });
+                          setSavedCreds(updated);
+                        } catch (err) {
+                          setSaveError(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                      className="text-[10px] text-rose-400 hover:text-rose-300"
+                    >
+                      {locale === "zh" ? "清除已存密钥" : "Clear saved key"}
+                    </button>
+                  ) : null}
                 </div>
                 <input
                   type="password"
                   value={runtime.apiKey}
                   onChange={(e) => onChange({ ...runtime, apiKey: e.target.value })}
-                  placeholder={needsApiKey ? "sk-..." : t("apiKeyNotNeeded")}
+                  placeholder={
+                    savedCreds?.hasApiKey && savedCreds.provider === runtime.provider
+                      ? `${savedCreds.apiKeyPreview || "••••"} (${locale === "zh" ? "已安全保存在本机" : "saved locally"})`
+                      : needsApiKey
+                        ? "sk-..."
+                        : t("apiKeyNotNeeded")
+                  }
                   className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 font-mono text-zinc-100 focus:outline-none"
                 />
+                {savedCreds?.hasApiKey && savedCreds.provider === runtime.provider && !runtime.apiKey && (
+                  <p className="mt-1 text-[10px] text-emerald-400/90">
+                    ✓{" "}
+                    {locale === "zh"
+                      ? "已以 0600 权限保存在 ~/.kolv/credentials.json，重启浏览器不丢失"
+                      : "Stored securely at ~/.kolv/credentials.json (0600), persists across restarts"}
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -496,18 +541,48 @@ export function SettingsModal({
             </button>
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-white/8 pt-4">
+          {saveError && (
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+              {saveError}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 border-t border-white/8 pt-4">
+            <span className="text-[10px] text-zinc-500">
+              {locale === "zh"
+                ? "保存至本机 ~/.kolv/credentials.json (0600)，绝不进 Git"
+                : "Saves locally to ~/.kolv/credentials.json (0600), never in Git"}
+            </span>
             <button
               type="button"
-              onClick={() => {
-                onChange(runtime);
-                onSaved?.();
-                onClose();
+              disabled={savingCreds}
+              onClick={async () => {
+                setSavingCreds(true);
+                setSaveError(null);
+                try {
+                  const updated = await api.saveCredentials({
+                    provider: runtime.provider,
+                    model: runtime.model.trim() || undefined,
+                    baseUrl: runtime.baseUrl.trim() || undefined,
+                    apiKey: runtime.apiKey.trim() || undefined,
+                    embeddingProvider: runtime.embeddingProvider,
+                    embeddingModel: runtime.embeddingModel.trim() || undefined,
+                  });
+                  setSavedCreds(updated);
+                  // Once securely persisted on disk (0600), clear plaintext apiKey from browser memory/sessionStorage
+                  onChange({ ...runtime, apiKey: "" });
+                  onSaved?.();
+                  onClose();
+                } catch (err) {
+                  setSaveError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setSavingCreds(false);
+                }
               }}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+              className="flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
-              {t("saveSettingsBtn")}
+              {savingCreds ? (locale === "zh" ? "保存中..." : "Saving...") : t("saveSettingsBtn")}
             </button>
           </div>
         </div>

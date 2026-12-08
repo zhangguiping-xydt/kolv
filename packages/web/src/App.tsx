@@ -165,28 +165,43 @@ export function App() {
     }
   };
 
-  // Auto-detect & enable server-side env LLM provider (e.g. OPENAI_API_KEY / Ollama) when user hasn't manually pinned another provider
+  // Restore persisted local credentials (~/.kolv/credentials.json, 0600) first;
+  // fall back to server env provider detection (e.g. OPENAI_API_KEY / Ollama) only if none saved.
   useEffect(() => {
     let cancelled = false;
-    let userExplicit = false;
-    try {
-      userExplicit = window.localStorage.getItem("kolv_runtime_user_chosen_v1") === "1";
-    } catch {
-      // ignore
-    }
-    if (userExplicit) return;
     api
-      .getEnvStatus()
-      .then((status) => {
+      .getSavedCredentials()
+      .then((creds) => {
         if (cancelled) return;
-        const rec = status.recommended;
-        if (rec && rec.provider && rec.provider !== "local-heuristic") {
-          setRuntimeState((prev) =>
-            prev.provider === "local-heuristic"
-              ? { ...prev, provider: rec.provider, model: rec.model || prev.model }
-              : prev
-          );
+        if (creds.configured && creds.provider) {
+          setRuntimeState((prev) => ({
+            ...prev,
+            provider: creds.provider!,
+            model: creds.model ?? prev.model,
+            baseUrl: creds.baseUrl ?? "",
+            embeddingProvider: creds.embeddingProvider ?? prev.embeddingProvider,
+            embeddingModel: creds.embeddingModel ?? prev.embeddingModel,
+          }));
+          return;
         }
+        let userExplicit = false;
+        try {
+          userExplicit = window.localStorage.getItem("kolv_runtime_user_chosen_v1") === "1";
+        } catch {
+          // ignore
+        }
+        if (userExplicit) return;
+        return api.getEnvStatus().then((status) => {
+          if (cancelled) return;
+          const rec = status.recommended;
+          if (rec && rec.provider && rec.provider !== "local-heuristic") {
+            setRuntimeState((prev) =>
+              prev.provider === "local-heuristic"
+                ? { ...prev, provider: rec.provider, model: rec.model || prev.model }
+                : prev
+            );
+          }
+        });
       })
       .catch(() => {});
     return () => {

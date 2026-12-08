@@ -15,14 +15,18 @@ import {
   discoverLocalSources,
   distillAgentSessions,
   distillGitHistory,
+  loadSavedCredentials,
   resolveEffectiveRepoRoot,
+  saveUserCredentials,
   seedDemoVault,
   syncDemoVaultLanguage,
   syncHarnessRules,
   testLLMConnection,
+  toPublicSavedCredentials,
   type CompileInput,
   type DemoVaultLang,
   type HarnessFormat,
+  type SavedEmbeddingProvider,
   type KolvConfig,
   type LLMProvider,
   type LLMRuntimeOptions,
@@ -324,6 +328,37 @@ function sanitizeRuntimeOptions(raw: unknown): LLMRuntimeOptions | undefined {
     }
     out.embedding = emb;
   }
+
+  // Server-side merge of locally persisted 0600 credentials (~/.kolv/credentials.json)
+  // Never exposes saved keys to the browser; only injects when provider + baseUrl origin match.
+  const saved = loadSavedCredentials();
+  if (saved) {
+    const sameOrigin = (a?: string, b?: string): boolean => {
+      if (!a && !b) return true;
+      if (!a || !b) return false;
+      try {
+        return new URL(a).origin === new URL(b).origin;
+      } catch {
+        return false;
+      }
+    };
+    const effectiveProvider = out.provider ?? saved.provider;
+    if (!out.provider) out.provider = saved.provider;
+    if (effectiveProvider === saved.provider) {
+      if (!out.model && saved.model) out.model = saved.model;
+      if (!out.baseUrl && saved.baseUrl) out.baseUrl = saved.baseUrl;
+      if (!out.apiKey && saved.apiKey && sameOrigin(out.baseUrl, saved.baseUrl)) {
+        out.apiKey = saved.apiKey;
+      }
+    }
+    if (out.embedding && out.embedding.provider === saved.provider) {
+      if (!out.embedding.baseUrl && saved.baseUrl) out.embedding.baseUrl = saved.baseUrl;
+      if (!out.embedding.apiKey && saved.apiKey && sameOrigin(out.embedding.baseUrl, saved.baseUrl)) {
+        out.embedding.apiKey = saved.apiKey;
+      }
+    }
+  }
+
   return out;
 }
 
@@ -530,6 +565,65 @@ async function handleApi(
   if (req.method === "GET" && pathname === "/api/env-status") {
     const status = await detectLocalEnvironmentProviders();
     sendJson(res, 200, status);
+    return;
+  }
+
+  // Persisted local credentials metadata (~/.kolv/credentials.json, 0600 — NEVER returns plaintext API key)
+  if (req.method === "GET" && pathname === "/api/credentials") {
+    sendJson(res, 200, toPublicSavedCredentials(loadSavedCredentials()));
+    return;
+  }
+
+  if (req.method === "PUT" && pathname === "/api/credentials") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof body.provider !== "string" || !VALID_PROVIDERS.has(body.provider as LLMProvider)) {
+      throw new HttpError(400, `Invalid provider: ${String(body.provider)}`);
+    }
+    let cleanBaseUrl: string | undefined;
+    if (body.baseUrl !== undefined) {
+      if (typeof body.baseUrl !== "string") throw new HttpError(400, "baseUrl must be a string");
+      const trimmed = body.baseUrl.trim();
+      if (trimmed) {
+        let parsed: URL;
+        try {
+          parsed = new URL(trimmed);
+        } catch {
+          throw new HttpError(400, `Invalid baseUrl: ${trimmed}`);
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          throw new HttpError(400, `Unsupported baseUrl protocol: ${parsed.protocol}`);
+        }
+        cleanBaseUrl = trimmed;
+      }
+    }
+    if (body.model !== undefined && typeof body.model !== "string") {
+      throw new HttpError(400, "model must be a string");
+    }
+    if (body.apiKey !== undefined && typeof body.apiKey !== "string") {
+      throw new HttpError(400, "apiKey must be a string");
+    }
+    if (body.embeddingProvider !== undefined) {
+      if (
+        typeof body.embeddingProvider !== "string" ||
+        !VALID_EMBEDDING_PROVIDERS.has(body.embeddingProvider)
+      ) {
+        throw new HttpError(400, `Invalid embeddingProvider: ${String(body.embeddingProvider)}`);
+      }
+    }
+    if (body.embeddingModel !== undefined && typeof body.embeddingModel !== "string") {
+      throw new HttpError(400, "embeddingModel must be a string");
+    }
+
+    const saved = saveUserCredentials({
+      provider: body.provider as LLMProvider,
+      model: typeof body.model === "string" ? body.model : undefined,
+      baseUrl: cleanBaseUrl,
+      apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+      clearApiKey: body.clearApiKey === true,
+      embeddingProvider: body.embeddingProvider as SavedEmbeddingProvider | undefined,
+      embeddingModel: typeof body.embeddingModel === "string" ? body.embeddingModel : undefined,
+    });
+    sendJson(res, 200, toPublicSavedCredentials(saved));
     return;
   }
 
