@@ -564,6 +564,9 @@ export const api = {
     req<{
       scannedSessions: number;
       extractedSignals: number;
+      providerUsed: string;
+      modelUsed?: string;
+      llmWarning?: string;
       autoMerged: boolean;
       mergedSlug?: string;
       proposal: ReviewProposal | null;

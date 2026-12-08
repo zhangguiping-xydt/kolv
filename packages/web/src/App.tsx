@@ -165,9 +165,39 @@ export function App() {
     }
   };
 
+  // Auto-detect & enable server-side env LLM provider (e.g. OPENAI_API_KEY / Ollama) when user hasn't manually pinned another provider
+  useEffect(() => {
+    let cancelled = false;
+    let userExplicit = false;
+    try {
+      userExplicit = window.localStorage.getItem("kolv_runtime_user_chosen_v1") === "1";
+    } catch {
+      // ignore
+    }
+    if (userExplicit) return;
+    api
+      .getEnvStatus()
+      .then((status) => {
+        if (cancelled) return;
+        const rec = status.recommended;
+        if (rec && rec.provider && rec.provider !== "local-heuristic") {
+          setRuntimeState((prev) =>
+            prev.provider === "local-heuristic"
+              ? { ...prev, provider: rec.provider, model: rec.model || prev.model }
+              : prev
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const setRuntime = (next: RuntimeConfig) => {
     setRuntimeState(next);
     try {
+      window.localStorage.setItem("kolv_runtime_user_chosen_v1", "1");
       // Never write apiKey into persistent localStorage; keep it in tab-scoped sessionStorage so Cmd+R doesn't wipe it
       const { apiKey, ...persistable } = next;
       window.localStorage.setItem("kolv_runtime_v1", JSON.stringify(persistable));

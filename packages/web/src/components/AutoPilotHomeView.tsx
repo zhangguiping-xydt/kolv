@@ -126,8 +126,8 @@ export function AutoPilotHomeView({
       {
         id: "harvest",
         label: isZh
-          ? "从本机 AI 对话与代码提交中提炼避坑经验"
-          : "Extract lessons from local AI chats & Git fixes",
+          ? `深度分析全部 ${sessions.length} 条本机 AI 对话${runtime.provider !== "local-heuristic" ? `（${runtime.provider} · ${runtime.model || "默认模型"}）` : ""}`
+          : `Deep-analyze all ${sessions.length} local AI sessions`,
         status: "running",
       },
       {
@@ -175,13 +175,29 @@ export function AutoPilotHomeView({
       if (sessions.length > 0) {
         try {
           const s = await api.distillSessions(vaultId, {
-            sessionPaths: sessions.slice(0, 3).map((x) => x.path),
+            sessionPaths: sessions.map((x) => x.path),
             autoMergeClean: true,
             runtime: toRuntimePayload(runtime, locale),
           });
           if (s.extractedSignals > 0) {
-            harvestNotes.push(isZh ? `对话提炼 ${s.extractedSignals} 条规则` : `${s.extractedSignals} chat rules`);
+            const engineTag =
+              s.providerUsed && s.providerUsed !== "local-heuristic"
+                ? `${s.providerUsed}${s.modelUsed ? `/${s.modelUsed}` : ""}`
+                : isZh
+                  ? "本地模式"
+                  : "local";
+            harvestNotes.push(
+              isZh
+                ? `${engineTag} 扫描 ${s.scannedSessions} 条对话，提炼 ${s.extractedSignals} 组问题与解法`
+                : `${engineTag}: ${s.extractedSignals} paired lessons from ${s.scannedSessions} chats`
+            );
             if (s.mergedSlug) learnedSlugs.push(s.mergedSlug);
+          }
+          if (s.llmWarning) {
+            onNotify(
+              isZh ? `大模型调用异常，已回退本地成对提取：${s.llmWarning}` : `LLM fallback: ${s.llmWarning}`,
+              "info"
+            );
           }
         } catch {
           // non-fatal
@@ -418,6 +434,16 @@ export function AutoPilotHomeView({
                     ? "一键帮我全部搞定"
                     : "Handle Everything for Me"}
             </button>
+
+            {completedOnce && lastSummary?.learnedSlugs[0] && (
+              <button
+                onClick={() => onOpenPage(lastSummary.learnedSlugs[0])}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-indigo-400/35 bg-indigo-500/15 px-5 py-3.5 text-sm font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+              >
+                <BookOpen className="h-4 w-4" />
+                {isZh ? "查看刚生成的避坑手册 →" : "Read Generated Playbook →"}
+              </button>
+            )}
 
             {completedOnce && (
               <button

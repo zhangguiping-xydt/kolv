@@ -32,6 +32,9 @@ export interface GitDistillResult {
 export interface SessionDistillResult {
   scannedSessions: number;
   extractedSignals: number;
+  providerUsed: string;
+  modelUsed?: string;
+  llmWarning?: string;
   autoMerged: boolean;
   mergedSlug?: string;
   proposal: ReviewProposal | null;
@@ -408,43 +411,75 @@ function extractSessionPreview(filePath: string, harness: "claude-code" | "codex
   }
 }
 
-function extractUserTextFromRecord(obj: Record<string, unknown>, harness: "claude-code" | "codex"): string | null {
+interface SessionTurn {
+  role: "user" | "assistant";
+  text: string;
+}
+
+function extractTurnFromRecord(obj: Record<string, unknown>, harness: "claude-code" | "codex"): SessionTurn | null {
   if (harness === "claude-code") {
-    if (obj.type !== "user" || obj.isMeta === true) return null;
+    if (obj.isMeta === true) return null;
+    if (obj.type !== "user" && obj.type !== "assistant") return null;
+    const role: "user" | "assistant" = obj.type === "user" ? "user" : "assistant";
     const msg = obj.message as Record<string, unknown> | undefined;
     if (!msg) return null;
-    if (typeof msg.content === "string") return msg.content;
-    if (Array.isArray(msg.content)) {
-      const texts = msg.content
-        .filter((b): b is { type: string; text: string } => Boolean(b && typeof b === "object" && (b as { type?: string }).type === "text" && typeof (b as { text?: string }).text === "string"))
-        .map((b) => b.text);
-      return texts.join("\n").trim() || null;
+    let text = "";
+    if (typeof msg.content === "string") {
+      text = msg.content.trim();
+    } else if (Array.isArray(msg.content)) {
+      text = msg.content
+        .filter(
+          (b): b is { type: string; text: string } =>
+            Boolean(b && typeof b === "object" && (b as { type?: string }).type === "text" && typeof (b as { text?: string }).text === "string")
+        )
+        .map((b) => b.text)
+        .join("\n")
+        .trim();
     }
-    return null;
+    if (!text) return null;
+    if (role === "user" && (text.startsWith("<command-name>") || text.startsWith("<local-command"))) return null;
+    return { role, text };
   }
 
   // Codex CLI format
   if (obj.type !== "response_item" || !obj.payload || typeof obj.payload !== "object") return null;
   const payload = obj.payload as Record<string, unknown>;
-  if (payload.type !== "message" || payload.role !== "user") return null;
-  if (Array.isArray(payload.content)) {
-    const texts = payload.content
-      .filter(
-        (b): b is { type: string; text: string } =>
-          Boolean(
-            b &&
-              typeof b === "object" &&
-              typeof (b as { text?: string }).text === "string" &&
-              ((b as { type?: string }).type === "input_text" || (b as { type?: string }).type === "text")
-          )
-      )
-      .map((b) => b.text);
-    const joined = texts.join("\n").trim();
-    // Skip Codex boilerplate environment tags
-    if (!joined || joined.startsWith("<environment_context>") || joined.startsWith("# AGENTS.md")) return null;
-    return joined;
+  if (payload.type !== "message") return null;
+  if (payload.role !== "user" && payload.role !== "assistant") return null;
+  const role: "user" | "assistant" = payload.role === "user" ? "user" : "assistant";
+  if (!Array.isArray(payload.content)) return null;
+
+  const allowedBlockTypes = role === "user" ? new Set(["input_text", "text"]) : new Set(["output_text", "text"]);
+  const text = payload.content
+    .filter(
+      (b): b is { type: string; text: string } =>
+        Boolean(
+          b &&
+            typeof b === "object" &&
+            typeof (b as { text?: string }).text === "string" &&
+            allowedBlockTypes.has(String((b as { type?: string }).type || ""))
+        )
+    )
+    .map((b) => b.text)
+    .join("\n")
+    .trim();
+
+  if (!text) return null;
+  if (
+    role === "user" &&
+    (text.startsWith("<environment_context>") ||
+      text.startsWith("# AGENTS.md") ||
+      text.startsWith("<INSTRUCTIONS>") ||
+      text.startsWith("<turn_aborted>"))
+  ) {
+    return null;
   }
-  return null;
+  return { role, text };
+}
+
+function extractUserTextFromRecord(obj: Record<string, unknown>, harness: "claude-code" | "codex"): string | null {
+  const turn = extractTurnFromRecord(obj, harness);
+  return turn?.role === "user" ? turn.text : null;
 }
 
 /**
@@ -502,11 +537,20 @@ export function discoverAgentSessions(limit = 16): DiscoveredAgentSession[] {
 }
 
 const RULE_SIGNAL_RE =
-  /(不要|别再|不要用|必须|一定要|记住|以后都|注意|坑|报错|原因|解决|改成|不要改|原则|规范|never\b|always\b|must\b|don't\b|do not\b|remember\b|root cause|gotcha|workaround|fix(ed)?\s+by|avoid\b|prefer\b)/i;
+  /(不要|别再|不要用|必须|一定要|记住|以后都|注意|坑|报错|失败|原因|解决|修复|改成|不要改|原则|规范|怎么回事|为什么|代理|端口|超时|权限|配置|安装|部署|never\b|always\b|must\b|don't\b|do not\b|remember\b|root cause|gotcha|workaround|fix(ed)?\b|avoid\b|prefer\b|error\b|failed\b|refused\b|timeout\b|bug\b)/i;
+
+interface PairedSessionEpisode {
+  harness: string;
+  project: string;
+  file: string;
+  userPrompt: string;
+  resolution: string;
+  priority: number;
+}
 
 /**
- * Distills explicit user corrections, rules, and debugging lessons from user-selected local
- * Claude Code / Codex session logs, scrubbing all secrets and staging a Review Inbox proposal.
+ * Distills paired [user problem / correction -> assistant root cause & fix] lessons from local
+ * Claude Code & Codex session logs, scrubbing all secrets and synthesizing structured rules via LLM when available.
  */
 export async function distillAgentSessions(
   vault: KolvVault,
@@ -526,12 +570,13 @@ export async function distillAgentSessions(
       if (!resolved.endsWith(".jsonl") || !fs.existsSync(resolved)) return false;
       return allowedRoots.some((root) => resolved.startsWith(root + path.sep));
     })
-    .slice(0, 6);
+    .slice(0, 30);
 
   if (validPaths.length === 0) {
     return {
       scannedSessions: 0,
       extractedSignals: 0,
+      providerUsed: "local-heuristic",
       autoMerged: false,
       proposal: null,
       message: isZh
@@ -540,7 +585,7 @@ export async function distillAgentSessions(
     };
   }
 
-  const signals: Array<{ harness: string; project: string; file: string; text: string }> = [];
+  const episodes: PairedSessionEpisode[] = [];
 
   for (const fp of validPaths) {
     const harness: "claude-code" | "codex" = fp.includes(`${path.sep}.claude${path.sep}`) ? "claude-code" : "codex";
@@ -549,26 +594,68 @@ export async function distillAgentSessions(
       info.project || (harness === "claude-code" ? decodeClaudeProjectName(path.basename(path.dirname(fp))) : "codex");
 
     try {
-      const raw = fs.readFileSync(fp, "utf8").slice(0, 2 * 1024 * 1024);
+      const stat = fs.statSync(fp);
+      // Read safely up to 12 MB per session file so end-of-session fixes are never truncated
+      const raw =
+        stat.size > 12 * 1024 * 1024
+          ? fs.readFileSync(fp, "utf8").slice(-12 * 1024 * 1024)
+          : fs.readFileSync(fp, "utf8");
       const lines = raw.split("\n").filter(Boolean);
+      const turns: SessionTurn[] = [];
       for (const line of lines) {
-        if (signals.length >= 40) break;
         try {
           const obj = JSON.parse(line) as Record<string, unknown>;
-          const userText = extractUserTextFromRecord(obj, harness);
-          if (!userText) continue;
-          const clean = redactSecrets(userText.replace(/\s+/g, " ").trim());
-          if (clean.length < 12 || clean.length > 900) continue;
-          if (RULE_SIGNAL_RE.test(clean)) {
-            signals.push({
-              harness,
-              project,
-              file: path.basename(fp),
-              text: clean.slice(0, 280),
-            });
-          }
+          const turn = extractTurnFromRecord(obj, harness);
+          if (turn) turns.push(turn);
         } catch {
-          // ignore invalid JSONL line
+          // ignore malformed line
+        }
+      }
+
+      let addedForSession = 0;
+      for (let i = 0; i < turns.length; i++) {
+        if (turns[i].role !== "user") continue;
+        const cleanUser = redactSecrets(turns[i].text.replace(/\s+/g, " ").trim());
+        if (cleanUser.length < 8) continue;
+
+        // Collect the substantive assistant reply following this user turn (before the next user turn)
+        let bestReply = "";
+        for (let j = i + 1; j < turns.length; j++) {
+          if (turns[j].role === "user") break;
+          const cleanAsst = redactSecrets(turns[j].text.replace(/\s+/g, " ").trim());
+          if (cleanAsst.length >= 20) {
+            bestReply = cleanAsst; // prefer the final conclusive reply before next user turn
+          }
+        }
+
+        const matchedSignal = RULE_SIGNAL_RE.test(cleanUser);
+        if (matchedSignal && bestReply) {
+          episodes.push({
+            harness,
+            project,
+            file: path.basename(fp),
+            userPrompt: cleanUser.slice(0, 260),
+            resolution: bestReply.slice(0, 420),
+            priority: 3,
+          });
+          addedForSession++;
+          if (addedForSession >= 3) break;
+        }
+      }
+
+      // If no regex signal matched in this session, still capture its primary Q&A pair if substantive
+      if (addedForSession === 0 && turns.length >= 2) {
+        const firstUser = turns.find((t) => t.role === "user" && t.text.trim().length >= 10);
+        const lastAsst = [...turns].reverse().find((t) => t.role === "assistant" && t.text.trim().length >= 30);
+        if (firstUser && lastAsst) {
+          episodes.push({
+            harness,
+            project,
+            file: path.basename(fp),
+            userPrompt: redactSecrets(firstUser.text.replace(/\s+/g, " ").trim()).slice(0, 240),
+            resolution: redactSecrets(lastAsst.text.replace(/\s+/g, " ").trim()).slice(0, 380),
+            priority: 1,
+          });
         }
       }
     } catch {
@@ -576,42 +663,75 @@ export async function distillAgentSessions(
     }
   }
 
-  if (signals.length === 0) {
+  if (episodes.length === 0) {
     return {
       scannedSessions: validPaths.length,
       extractedSignals: 0,
+      providerUsed: "local-heuristic",
       autoMerged: false,
       proposal: null,
       message: isZh
-        ? `已扫描 ${validPaths.length} 个本地对话，暂未发现明显的偏好或避坑规则。`
-        : `Scanned ${validPaths.length} session(s); no explicit user rule corrections or gotcha signals found.`,
+        ? `已深度扫描 ${validPaths.length} 个本地对话，暂未发现可提炼的有效问答记录。`
+        : `Scanned ${validPaths.length} session(s); no substantive problem/solution pairs found.`,
     };
   }
 
-  // Deduplicate similar signals
-  const uniqueSignals = Array.from(
-    new Map(signals.map((s) => [s.text.slice(0, 60).toLowerCase(), s])).values()
-  ).slice(0, 14);
+  // Deduplicate and rank highest-signal episodes first
+  const uniqueEpisodes = Array.from(
+    new Map(
+      episodes
+        .sort((a, b) => b.priority - a.priority)
+        .map((ep) => [ep.userPrompt.slice(0, 55).toLowerCase(), ep])
+    ).values()
+  ).slice(0, 24);
 
-  let llmRules = "";
+  let llmSynthesis = "";
+  let providerUsed = "local-heuristic";
+  let modelUsed: string | undefined;
+  let llmWarning: string | undefined;
+
   const cfg = vault.getConfig();
   const resolvedProvider = resolveProviderSettings(cfg, options?.runtime);
   if (resolvedProvider.provider !== "local-heuristic") {
     try {
-      const promptBody = uniqueSignals
-        .map((s, i) => `${i + 1}. [${s.harness} · ${s.project}] ${s.text}`)
-        .join("\n");
+      const promptBody = uniqueEpisodes
+        .map(
+          (ep, i) =>
+            `### 片段 ${i + 1} [${ep.harness} · 项目: ${ep.project}]\n- 用户提问/纠正：${ep.userPrompt}\n- AI 排查结论/解法：${ep.resolution}`
+        )
+        .join("\n\n");
+
       const reply = await callLLM(
         cfg,
         isZh
-          ? "你是 AI Agent 记忆编译器。请把下面用户在 Claude Code / Codex 会话中的纠正与踩坑原话，提炼成 4-8 条清晰、通用的团队/个人 Agent 永久规则（每条说明「禁止/必须做什么」与原因）。不要输出 H1 标题，严格保密脱敏。"
-          : "You are an AI Agent Memory Compiler. Distill the following user corrections and debugging instructions from Claude Code / Codex sessions into 4-8 clean, reusable permanent rules for future coding agents. No H1 header.",
+          ? [
+              "你是一位顶级 Staff Engineer 与 AI Agent 记忆编译器。",
+              "请深度分析下面从用户本机所有 Claude Code / Codex 历史会话中提取的「问题/纠正 + AI 解法」成对记录，提炼出一份极其干货、可直接喂给后续 AI 编程助手的《实战避坑与永久工作规范》。",
+              "严格按以下 3 个二级标题组织（不要输出 H1 标题）：",
+              "## 1. 用户明确偏好与行为红线（DO / DON'T）",
+              "## 2. 高频报错与根因速查（症状 → 根因 → 验证解法）",
+              "## 3. 工程架构与工具链经验沉淀",
+              "要求：合并重复项、去除寒暄废话、保留具体端口/命令/报错信息/文件路径、严禁编造记录里不存在的细节、保持脱敏。",
+            ].join("\n")
+          : [
+              "You are a Staff Engineer and AI Agent Memory Compiler.",
+              "Synthesize the following paired [User Problem/Correction -> Assistant Resolution] episodes from local Claude Code & Codex sessions into a high-signal playbook for future coding agents.",
+              "Structure under exactly 3 H2 sections (no H1 header):",
+              "## 1. User Preferences & Guardrails (DO / DON'T)",
+              "## 2. Troubleshooting & Root-Cause Playbook (Symptom -> Cause -> Fix)",
+              "## 3. Reusable Engineering & Workflow Takeaways",
+              "Deduplicate, keep exact commands/ports/error messages, never invent facts, keep secrets redacted.",
+            ].join("\n"),
         promptBody,
         options?.runtime
       );
-      if (reply?.trim()) llmRules = redactSecrets(reply.trim());
-    } catch {
-      // fall back to heuristic bullets
+      if (reply?.trim()) {
+        llmSynthesis = redactSecrets(reply.trim());
+        providerUsed = resolvedProvider.provider;
+        modelUsed = resolvedProvider.model;
+      }
+    } catch (err) {
+      llmWarning = redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 180);
     }
   }
 
@@ -619,36 +739,51 @@ export async function distillAgentSessions(
   const existing = vault.getPage(slug);
   const now = new Date().toISOString();
 
-  const citations = uniqueSignals.slice(0, 5).map((s, idx) => ({
+  const citations = uniqueEpisodes.slice(0, 6).map((ep, idx) => ({
     id: String(idx + 1),
-    source: `${s.harness} (${s.project})`,
-    location: s.file,
-    excerpt: s.text.slice(0, 140),
+    source: `${ep.harness} (${ep.project})`,
+    location: ep.file,
+    excerpt: `${ep.userPrompt.slice(0, 75)} → ${ep.resolution.slice(0, 75)}`,
   }));
+
+  const pairedDigestLines = uniqueEpisodes.slice(0, 12).map((ep, idx) => {
+    const ref = idx < 6 ? ` [^${idx + 1}]` : "";
+    return [
+      `- **[${ep.harness} · \`${ep.project}\`]** ${isZh ? "问题/要求" : "Issue"}：${ep.userPrompt}${ref}`,
+      `  - **${isZh ? "排查结论与解法" : "Resolution"}**：${ep.resolution}`,
+    ].join("\n");
+  });
+
+  const engineBadge =
+    providerUsed !== "local-heuristic"
+      ? `${providerUsed}${modelUsed ? ` (${modelUsed})` : ""}`
+      : isZh
+        ? "本地快速提炼模式"
+        : "local-heuristic";
 
   const body = [
     isZh
-      ? "# Agent 会话蒸馏规则与偏好记忆"
-      : "# Distilled Agent Session Rules & Preferences",
+      ? "# 个人 AI 避坑手册与工作规范（全量会话提炼）"
+      : "# Personal AI Gotchas & Playbook (Full Session Synthesis)",
     "",
     isZh
-      ? `从本地 **${validPaths.length} 个编程 Agent 会话**（Claude Code / Codex）自动提炼出 **${uniqueSignals.length} 条**用户纠正、工程约束与踩坑经验（所有敏感密钥已在本地脱敏）。审批入库后，所有接入 Kolv MCP 的 Agent 都会自动继承这些规则。[^1]`
-      : `Distilled **${uniqueSignals.length} user corrections, constraints, and debugging lessons** from **${validPaths.length} local coding agent session(s)** (all secrets locally redacted). Once accepted, every MCP-connected agent inherits these rules automatically. [^1]`,
-    "",
-    ...(llmRules
+      ? `由 **${engineBadge}** 深度扫描本机全部 **${validPaths.length} 个编程 Agent 会话**（Claude Code / Codex），成对提取 **${uniqueEpisodes.length} 组**「问题/纠正 → 根因与解法」（所有敏感密钥已在本地脱敏）。[^1]`
+      : `Synthesized by **${engineBadge}** across **${validPaths.length} local coding agent sessions** (Claude Code / Codex), pairing **${uniqueEpisodes.length} problem-and-resolution episodes** (all secrets locally redacted). [^1]`,
+    ...(llmWarning
       ? [
-          isZh ? "## 提炼后的永久执行规范" : "## Synthesized Permanent Rules",
           "",
-          llmRules,
-          "",
+          isZh
+            ? `> ⚠️ 大模型调用失败（${llmWarning}），当前展示本地成对提取结果。`
+            : `> ⚠️ LLM synthesis failed (${llmWarning}); showing local paired extraction.`,
         ]
       : []),
-    isZh ? "## 原始纠正与踩坑信号（脱敏摘录）" : "## Raw Correction & Gotcha Signals (Redacted)",
     "",
-    ...uniqueSignals.map(
-      (s, idx) =>
-        `- **[${s.harness} · \`${s.project}\`]** ${s.text}${idx < 5 ? ` [^${idx + 1}]` : ""}`
-    ),
+    ...(llmSynthesis
+      ? [llmSynthesis, ""]
+      : []),
+    isZh ? "## 原始问答与解法摘录（已脱敏）" : "## Paired Problem & Resolution Excerpts (Redacted)",
+    "",
+    ...pairedDigestLines,
     "",
     isZh ? "## 原文溯源引用" : "## Sources & Citations",
     "",
@@ -659,12 +794,12 @@ export async function distillAgentSessions(
 
   const meta = {
     slug,
-    title: isZh ? "Agent 会话蒸馏规则与偏好记忆" : "Distilled Agent Session Rules & Preferences",
+    title: isZh ? "个人 AI 避坑手册与工作规范" : "Personal AI Gotchas & Playbook",
     category: isZh ? "踩坑记录" : "Gotchas",
     tags: ["agent-rules", "gotchas", "session-memory", "claude-code", "codex"],
     summary: isZh
-      ? `从 ${validPaths.length} 个本地 Claude Code / Codex 会话中自动提取的 ${uniqueSignals.length} 条永久规则与防踩坑记忆。`
-      : `Extracted ${uniqueSignals.length} permanent agent rules and gotchas from ${validPaths.length} local Claude Code / Codex sessions.`,
+      ? `由 ${engineBadge} 扫描 ${validPaths.length} 个本地会话，深度提炼的 ${uniqueEpisodes.length} 组实战排障解法与个人工作规范。`
+      : `Deep-distilled ${uniqueEpisodes.length} troubleshooting & workflow lessons from ${validPaths.length} local sessions via ${engineBadge}.`,
     updatedAt: now,
     sources: Array.from(new Set([...(existing?.sources ?? []), ...validPaths.map((p) => path.basename(p))])),
   };
@@ -674,9 +809,9 @@ export async function distillAgentSessions(
     title: meta.title,
     action: existing ? "update" : "create",
     reason: isZh
-      ? `从 ${validPaths.length} 个本地 AI 对话自动提炼出 ${uniqueSignals.length} 条你的偏好与避坑规则（密钥已脱敏）。`
-      : `Distilled ${uniqueSignals.length} rules & gotchas from ${validPaths.length} local agent sessions (secrets redacted).`,
-    proposedBy: isZh ? "Kolv 自动学习" : "Kolv Auto-Learn",
+      ? `由 ${engineBadge} 扫描全部 ${validPaths.length} 个本地 AI 对话，成对提炼出 ${uniqueEpisodes.length} 组实战避坑经验。`
+      : `Distilled ${uniqueEpisodes.length} paired lessons from ${validPaths.length} local AI sessions via ${engineBadge}.`,
+    proposedBy: isZh ? `Kolv 深度蒸馏 (${engineBadge})` : `Kolv Deep Distiller (${engineBadge})`,
     newContent: serializeMarkdown(meta, body),
     citations,
     sources: validPaths.map((p) => path.basename(p)),
@@ -686,23 +821,29 @@ export async function distillAgentSessions(
     const accepted = vault.acceptProposal(proposal.id);
     return {
       scannedSessions: validPaths.length,
-      extractedSignals: uniqueSignals.length,
+      extractedSignals: uniqueEpisodes.length,
+      providerUsed,
+      modelUsed,
+      llmWarning,
       autoMerged: true,
       mergedSlug: accepted.page.slug,
       proposal: accepted.proposal,
       message: isZh
-        ? `已从 ${validPaths.length} 个本地 AI 对话自动吸收 ${uniqueSignals.length} 条规则并存入记忆库。`
-        : `Learned ${uniqueSignals.length} rules from ${validPaths.length} local sessions and saved directly to your memory.`,
+        ? `已用 ${engineBadge} 深度扫描全部 ${validPaths.length} 条本地对话，提炼出 ${uniqueEpisodes.length} 组问题与解法并存入记忆库。`
+        : `Deep-scanned ${validPaths.length} sessions via ${engineBadge} and saved ${uniqueEpisodes.length} paired lessons.`,
     };
   }
 
   return {
     scannedSessions: validPaths.length,
-    extractedSignals: uniqueSignals.length,
+    extractedSignals: uniqueEpisodes.length,
+    providerUsed,
+    modelUsed,
+    llmWarning,
     autoMerged: false,
     proposal,
     message: isZh
-      ? `已从 ${validPaths.length} 个对话提炼 ${uniqueSignals.length} 条规则，等待你确认。`
-      : `Extracted ${uniqueSignals.length} memory rules from ${validPaths.length} sessions for confirmation.`,
+      ? `已用 ${engineBadge} 扫描 ${validPaths.length} 条对话提炼 ${uniqueEpisodes.length} 组经验，等待确认。`
+      : `Extracted ${uniqueEpisodes.length} paired lessons from ${validPaths.length} sessions via ${engineBadge}.`,
   };
 }

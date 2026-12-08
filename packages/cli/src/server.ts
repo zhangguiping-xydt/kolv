@@ -543,7 +543,7 @@ async function handleApi(
 
   // Discover local Claude Code & Codex CLI sessions (metadata-only, opt-in)
   if (req.method === "GET" && pathname === "/api/memory/sessions") {
-    const sessions = discoverAgentSessions(20);
+    const sessions = discoverAgentSessions(30);
     sendJson(res, 200, { sessions });
     return;
   }
