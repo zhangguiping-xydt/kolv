@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   FileText,
   FileUp,
   FolderOpen,
@@ -97,6 +99,7 @@ export function CompileAskView({
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [answer, setAnswer] = useState<AskResponse | null>(null);
+  const [copiedAnswer, setCopiedAnswer] = useState(false);
 
   useEffect(() => {
     if (inputKind !== "sessions" || localSessions.length > 0) return;
@@ -745,6 +748,38 @@ export function CompileAskView({
                   )}
                 </div>
               )}
+
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const citLines = answer.citations
+                      .slice(0, 6)
+                      .map((c, idx) => `[${idx + 1}] ${c.source} (${c.location})${c.excerpt ? `: "${c.excerpt}"` : ""}`);
+                    const text =
+                      citLines.length > 0
+                        ? `${answer.answer}\n\n${isZh ? "原文出处" : "Sources"}:\n${citLines.join("\n")}`
+                        : answer.answer;
+                    try {
+                      await navigator.clipboard?.writeText(text);
+                      setCopiedAnswer(true);
+                      window.setTimeout(() => setCopiedAnswer(false), 1800);
+                    } catch {
+                      // ignore clipboard error
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-indigo-500/40 hover:text-white"
+                >
+                  {copiedAnswer ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3 text-indigo-400" />}
+                  {copiedAnswer
+                    ? isZh
+                      ? "已复制（含出处）"
+                      : "Copied with sources"
+                    : isZh
+                      ? "复制回答（含出处）"
+                      : "Copy with sources"}
+                </button>
+              </div>
 
               <MarkdownContent markdown={answer.answer} onNavigate={onOpenPage} compact />
 

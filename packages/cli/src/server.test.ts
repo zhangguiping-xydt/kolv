@@ -322,3 +322,52 @@ test("Per-vault write lock serializes concurrent mutations in FIFO order without
 
   assert.deepEqual(events, ["A1-start", "A1-end", "A2-start", "A2-end", "A3-start", "A3-end"]);
 });
+
+test("HTTP /api/attach-project safely writes MCP & managed AI rules and blocks home root", async () => {
+  const { startKolvServer } = await import("./server.js");
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-attach-api-vault-"));
+  const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-attach-api-proj-"));
+  const { url, server } = await startKolvServer({ port: 0, vaultDir: tmpVault });
+  try {
+    // 1. Refuse home directory root
+    const blocked = await fetch(`${url}/api/attach-project`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetDir: os.homedir(), targets: ["claude"] }),
+    });
+    assert.equal(blocked.status, 400);
+
+    // 2. Preserve existing user prose & other MCP servers in target project
+    fs.writeFileSync(
+      path.join(tmpProject, ".mcp.json"),
+      JSON.stringify({ mcpServers: { existing: { command: "echo", args: ["hi"] } } }, null, 2),
+      "utf8"
+    );
+    fs.writeFileSync(path.join(tmpProject, "CLAUDE.md"), "# User Rules\nKeep it simple.\n", "utf8");
+
+    const ok = await fetch(`${url}/api/attach-project`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetDir: tmpProject, targets: ["claude", "cursor", "agents"], language: "zh" }),
+    });
+    assert.equal(ok.status, 200);
+    const data = (await ok.json()) as { ok: boolean; writtenFiles: string[] };
+    assert.equal(data.ok, true);
+    assert.ok(data.writtenFiles.includes(".mcp.json"));
+    assert.ok(data.writtenFiles.includes("CLAUDE.md"));
+    assert.ok(data.writtenFiles.includes("AGENTS.md"));
+
+    const mcpJson = JSON.parse(fs.readFileSync(path.join(tmpProject, ".mcp.json"), "utf8")) as {
+      mcpServers: Record<string, unknown>;
+    };
+    assert.ok(mcpJson.mcpServers.existing, "Existing MCP servers must be preserved");
+    assert.ok(mcpJson.mcpServers.kolv, "Kolv MCP server must be added");
+    const claudeMd = fs.readFileSync(path.join(tmpProject, "CLAUDE.md"), "utf8");
+    assert.ok(claudeMd.includes("# User Rules"), "User prose must be preserved");
+    assert.ok(claudeMd.includes("<!-- KOLV-MEMORY:START -->"), "Managed block must be inserted");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(tmpVault, { recursive: true, force: true });
+    fs.rmSync(tmpProject, { recursive: true, force: true });
+  }
+});

@@ -621,6 +621,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  attachProject: (
+    vaultId: string,
+    payload: { targetDir: string; targets?: Array<"claude" | "cursor" | "agents">; language?: "zh" | "en" }
+  ) =>
+    req<{
+      ok: boolean;
+      targetDir: string;
+      vaultDir: string;
+      writtenFiles: string[];
+      includedPages: number;
+    }>(`/api/attach-project?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   getMcpConfig: (vaultId: string, signal?: AbortSignal) =>
     req<{ vaultDir: string; claudeCodeCmd: string; jsonConfig: string }>(
       `/api/mcp-config?vault=${encodeURIComponent(vaultId)}`,

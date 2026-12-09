@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, FolderOpen, Plug, Settings2, Terminal, Wifi, X } from "lucide-react";
+import { Check, Copy, FolderOpen, Loader2, Plug, Settings2, Sparkles, Terminal, Wifi, X } from "lucide-react";
 import {
   api,
   toRuntimePayload,
+  type ContextPackResult,
   type EnvironmentProviderStatus,
   type PublicSavedCredentials,
   type RuntimeConfig,
@@ -28,14 +29,56 @@ function useEscapeClose(onClose: () => void) {
 }
 
 export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale === "zh";
+  const [tab, setTab] = useState<"pack" | "mcp">("pack");
+
+  // Tab 1: Context Pack for ANY AI (ChatGPT, Claude, Gemini, Doubao, docs, writing)
+  const [packTask, setPackTask] = useState("");
+  const [packBudget, setPackBudget] = useState<1500 | 3000 | 6000>(3000);
+  const [packData, setPackData] = useState<ContextPackResult | null>(null);
+  const [packing, setPacking] = useState(false);
+  const [packError, setPackError] = useState<string | null>(null);
+
+  // Tab 2: One-Click Auto-Attach + Manual MCP snippets for Coding Agents
   const [data, setData] = useState<{ vaultDir: string; claudeCodeCmd: string; jsonConfig: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [attachDir, setAttachDir] = useState("");
+  const [pickingAttachDir, setPickingAttachDir] = useState(false);
+  const [attachTargets, setAttachTargets] = useState<Record<"claude" | "cursor" | "agents", boolean>>({
+    claude: true,
+    cursor: true,
+    agents: true,
+  });
+  const [attaching, setAttaching] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [attachResult, setAttachResult] = useState<{ writtenFiles: string[]; includedPages: number } | null>(null);
+
   const [copied, setCopied] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEscapeClose(onClose);
+
+  const generatePack = async (taskText: string, budget: number) => {
+    setPacking(true);
+    setPackError(null);
+    try {
+      const res = await api.buildContextPack(vaultId, {
+        task:
+          taskText.trim() ||
+          (isZh ? "项目核心架构、重要结论与历史避坑规范" : "core architecture, key findings, and gotchas"),
+        maxTokens: budget,
+        language: locale,
+        format: "markdown",
+      });
+      setPackData(res);
+    } catch (err) {
+      setPackError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPacking(false);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,11 +94,13 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
           setLoadError(err instanceof Error ? err.message : t("mcpLoadError"));
         }
       });
+    void generatePack("", 3000);
     return () => {
       controller.abort();
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
-  }, [vaultId, t]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vaultId, locale]);
 
   const copy = async (label: string, text: string) => {
     setCopyError(null);
@@ -64,11 +109,51 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
       await navigator.clipboard.writeText(text);
       setCopied(label);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => setCopied(null), 1600);
+      copyTimerRef.current = window.setTimeout(() => setCopied(null), 1800);
     } catch {
       setCopyError(t("clipboardFailed"));
     }
   };
+
+  const handlePickAttachDir = async () => {
+    setPickingAttachDir(true);
+    setAttachError(null);
+    try {
+      const res = await api.pickFolder();
+      if (res.path && !res.cancelled) {
+        setAttachDir(res.path);
+        setAttachResult(null);
+      }
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPickingAttachDir(false);
+    }
+  };
+
+  const handleAttachProject = async () => {
+    const selected = (["claude", "cursor", "agents"] as const).filter((k) => attachTargets[k]);
+    if (!attachDir.trim() || selected.length === 0) return;
+    setAttaching(true);
+    setAttachError(null);
+    setAttachResult(null);
+    try {
+      const res = await api.attachProject(vaultId, {
+        targetDir: attachDir.trim(),
+        targets: selected,
+        language: locale,
+      });
+      setAttachResult({ writtenFiles: res.writtenFiles, includedPages: res.includedPages });
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  const starterTasks = isZh
+    ? ["梳理核心架构与模块职责", "总结历史踩坑与排查解法", "整理写作/汇报用的核心论据"]
+    : ["Architecture & core modules", "Recurring bugs & gotchas", "Key evidence for writing / review"];
 
   return (
     <div
@@ -89,11 +174,29 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
         </div>
         <p className="mt-1.5 text-xs text-zinc-400">{t("mcpModalDesc")}</p>
 
-        {loadError && (
-          <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-            {loadError}
-          </div>
-        )}
+        {/* Clean 2-Mode Switcher: Any AI (Context Pack) vs Coding AI (Auto-Attach MCP) */}
+        <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-zinc-900/70 p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setTab("pack")}
+            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition ${
+              tab === "pack" ? "bg-indigo-500/20 text-indigo-200" : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {isZh ? "打包给任意 AI 用（写作 / 研究 / 网页 AI）" : "Context Pack (Any Chat AI)"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("mcp")}
+            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition ${
+              tab === "mcp" ? "bg-indigo-500/20 text-indigo-200" : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            {isZh ? "自动接入编程 AI（Claude Code / Cursor / Codex）" : "Auto-Connect Coding AI (MCP)"}
+          </button>
+        </div>
 
         {copyError && (
           <div className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
@@ -101,56 +204,269 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
           </div>
         )}
 
-        {!data && !loadError && (
-          <div className="mt-5 text-xs text-zinc-500">{t("loading")}</div>
-        )}
+        {tab === "pack" ? (
+          <div className="mt-4 space-y-3.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void generatePack(packTask, packBudget);
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={packTask}
+                onChange={(e) => setPackTask(e.target.value)}
+                placeholder={
+                  isZh
+                    ? "输入你准备做的事（如：写一份架构评审、梳理论文分歧、排查报错...）"
+                    : "What are you working on? (e.g. architecture review, paper synthesis, bug fix...)"
+                }
+                className="flex-1 rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500/60 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={packing}
+                className="flex shrink-0 items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-40"
+              >
+                {packing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-indigo-400" />}
+                {isZh ? "重新打包" : "Pack"}
+              </button>
+            </form>
 
-        {data && (
-          <div className="mt-5 space-y-4">
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-300">
-                <span className="flex items-center gap-1.5">
-                  <Terminal className="h-3.5 w-3.5 text-emerald-400" />
-                  {t("claudeCodeCli")}
-                </span>
-                <button
-                  onClick={() => void copy("cli", data.claudeCodeCmd)}
-                  className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"
-                >
-                  {copied === "cli" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                  {copied === "cli" ? t("copied") : t("copy")}
-                </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {starterTasks.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => {
+                      setPackTask(st);
+                      void generatePack(st, packBudget);
+                    }}
+                    className="rounded-lg border border-white/8 bg-white/[0.03] px-2.5 py-1 text-[11px] text-zinc-400 hover:border-white/15 hover:text-zinc-200"
+                  >
+                    {st}
+                  </button>
+                ))}
               </div>
-              <pre className="whitespace-pre-wrap break-all rounded-xl border border-white/8 bg-black/60 p-3 font-mono text-[11px] text-emerald-300">
-                {data.claudeCodeCmd}
-              </pre>
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-300">
-                <span className="flex items-center gap-1.5">
-                  {t("genericMcpConfig")}
-                  <code className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-indigo-300">mcp.json</code>
-                </span>
-                <button
-                  onClick={() => void copy("json", data.jsonConfig)}
-                  className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"
-                >
-                  {copied === "json" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                  {copied === "json" ? t("copied") : t("copy")}
-                </button>
+              <div className="flex items-center gap-1 rounded-lg border border-white/8 bg-zinc-900 p-0.5 text-[10px]">
+                {([1500, 3000, 6000] as const).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => {
+                      setPackBudget(b);
+                      void generatePack(packTask, b);
+                    }}
+                    className={`rounded-md px-2 py-0.5 font-medium transition ${
+                      packBudget === b ? "bg-indigo-500/25 text-indigo-200" : "text-zinc-500 hover:text-zinc-300"
+                    }`}
+                  >
+                    {b === 1500 ? (isZh ? "精炼" : "Compact") : b === 3000 ? (isZh ? "标准" : "Balanced") : isZh ? "完整" : "Full"}
+                  </button>
+                ))}
               </div>
-              <pre className="overflow-x-auto rounded-xl border border-white/8 bg-black/60 p-3 font-mono text-[11px] text-indigo-200">
-                {data.jsonConfig}
-              </pre>
             </div>
 
-            <div className="rounded-xl border border-white/8 bg-white/[0.02] p-3 text-[11px] text-zinc-400">
-              <strong className="text-zinc-200">{t("mcpToolsLabel")}</strong>{" "}
-              <code>kolv_search</code>, <code>kolv_read_page</code>, <code>kolv_graph_neighbors</code>,{" "}
-              <code>kolv_list_contradictions</code>, <code>kolv_propose_knowledge</code>,{" "}
-              <code>kolv_get_context_pack</code>.
+            {packError && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {packError}
+              </div>
+            )}
+
+            {packData && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-white/[0.025] px-3.5 py-2 text-[11px] text-zinc-300">
+                  <span>
+                    {isZh
+                      ? `已精选 ${packData.includedPages.length} 篇最相关词条 · 约 ${packData.packTokens.toLocaleString()} tokens`
+                      : `Packed ${packData.includedPages.length} relevant pages · ~${packData.packTokens.toLocaleString()} tokens`}
+                  </span>
+                  {packData.tokensSaved > 0 && (
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      {isZh
+                        ? `比全库直塞节省 ${packData.compressionPercent}% 上下文`
+                        : `${packData.compressionPercent}% smaller than full vault`}
+                    </span>
+                  )}
+                </div>
+
+                <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-white/8 bg-black/60 p-3.5 font-mono text-[11px] leading-relaxed text-zinc-300">
+                  {packData.content}
+                </pre>
+
+                <button
+                  type="button"
+                  onClick={() => void copy("pack", packData.content)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500"
+                >
+                  {copied === "pack" ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}
+                  {copied === "pack"
+                    ? isZh
+                      ? "已复制！直接去 ChatGPT / Claude / 豆包 / Gemini 粘贴即可"
+                      : "Copied! Paste directly into ChatGPT, Claude, or Gemini"
+                    : isZh
+                      ? "一键复制知识包（粘贴给任意 AI 直接用）"
+                      : "Copy Context Pack for Any AI"}
+                </button>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 space-y-4">
+            {/* One-Click Auto-Attach to Project Folder */}
+            <div className="rounded-2xl border border-indigo-500/25 bg-indigo-500/[0.05] p-4 space-y-3">
+              <div>
+                <div className="text-xs font-semibold text-white">
+                  {isZh ? "一键自动写入项目配置（免手改 JSON）" : "1-Click Project Auto-Attach"}
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  {isZh
+                    ? "选一个本地项目目录，自动写入 MCP 配置与精炼记忆规则；已有配置与手写规则绝不被覆盖。"
+                    : "Pick a local project folder to safely upsert MCP config & managed rule blocks without overwriting your own notes."}
+                </p>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={pickingAttachDir || attaching}
+                  onClick={() => void handlePickAttachDir()}
+                  className="flex shrink-0 items-center gap-1.5 rounded-xl border border-white/12 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-indigo-500/50 hover:text-white disabled:opacity-40"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-indigo-400" />
+                  {pickingAttachDir ? (isZh ? "选择中..." : "Picking...") : isZh ? "选择项目文件夹" : "Pick Project"}
+                </button>
+                <input
+                  type="text"
+                  value={attachDir}
+                  onChange={(e) => {
+                    setAttachDir(e.target.value);
+                    setAttachResult(null);
+                  }}
+                  placeholder={isZh ? "/Users/you/my-project" : "/path/to/your-project"}
+                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-3 text-[11px] text-zinc-300">
+                {(
+                  [
+                    { id: "claude", label: "Claude Code (.mcp.json + CLAUDE.md)" },
+                    { id: "cursor", label: "Cursor (.cursor/mcp.json + rules)" },
+                    { id: "agents", label: "Codex (AGENTS.md)" },
+                  ] as const
+                ).map((item) => (
+                  <label key={item.id} className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={attachTargets[item.id]}
+                      onChange={(e) =>
+                        setAttachTargets((prev) => ({ ...prev, [item.id]: e.target.checked }))
+                      }
+                      className="accent-indigo-500"
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={
+                  attaching ||
+                  !attachDir.trim() ||
+                  (!attachTargets.claude && !attachTargets.cursor && !attachTargets.agents)
+                }
+                onClick={() => void handleAttachProject()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-40"
+              >
+                {attaching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}
+                {attaching ? (isZh ? "正在写入配置..." : "Attaching...") : isZh ? "一键自动接入该项目" : "Auto-Attach Project"}
+              </button>
+
+              {attachError && (
+                <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+                  ✕ {attachError}
+                </div>
+              )}
+
+              {attachResult && (
+                <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2.5 text-[11px] text-emerald-200">
+                  <div className="font-medium">
+                    ✓ {isZh ? "接入成功！下次在该目录启动 AI 编程助手即自动生效：" : "Attached! Active on your next agent session:"}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {attachResult.writtenFiles.map((f) => (
+                      <code key={f} className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                        {f}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {loadError && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {loadError}
+              </div>
+            )}
+
+            {data && (
+              <details className="rounded-xl border border-white/8 bg-white/[0.02] p-3.5 text-xs">
+                <summary className="cursor-pointer font-medium text-zinc-300 hover:text-white">
+                  {isZh ? "或手动复制 CLI 命令与 mcp.json 配置" : "Or copy CLI command & mcp.json manually"}
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-300">
+                      <span className="flex items-center gap-1.5">
+                        <Terminal className="h-3.5 w-3.5 text-emerald-400" />
+                        {t("claudeCodeCli")}
+                      </span>
+                      <button
+                        onClick={() => void copy("cli", data.claudeCodeCmd)}
+                        className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"
+                      >
+                        {copied === "cli" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                        {copied === "cli" ? t("copied") : t("copy")}
+                      </button>
+                    </div>
+                    <pre className="whitespace-pre-wrap break-all rounded-xl border border-white/8 bg-black/60 p-3 font-mono text-[11px] text-emerald-300">
+                      {data.claudeCodeCmd}
+                    </pre>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-300">
+                      <span className="flex items-center gap-1.5">
+                        {t("genericMcpConfig")}
+                        <code className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-indigo-300">mcp.json</code>
+                      </span>
+                      <button
+                        onClick={() => void copy("json", data.jsonConfig)}
+                        className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"
+                      >
+                        {copied === "json" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                        {copied === "json" ? t("copied") : t("copy")}
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border border-white/8 bg-black/60 p-3 font-mono text-[11px] text-indigo-200">
+                      {data.jsonConfig}
+                    </pre>
+                  </div>
+
+                  <div className="rounded-xl border border-white/8 bg-white/[0.02] p-2.5 text-[11px] text-zinc-400">
+                    <strong className="text-zinc-200">{t("mcpToolsLabel")}</strong>{" "}
+                    <code>kolv_search</code>, <code>kolv_read_page</code>, <code>kolv_graph_neighbors</code>,{" "}
+                    <code>kolv_list_contradictions</code>, <code>kolv_propose_knowledge</code>,{" "}
+                    <code>kolv_get_context_pack</code>.
+                  </div>
+                </div>
+              </details>
+            )}
           </div>
         )}
       </div>

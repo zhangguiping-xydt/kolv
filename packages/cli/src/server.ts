@@ -1250,6 +1250,98 @@ async function handleApi(
     return;
   }
 
+  // One-Click Project Auto-Attach: writes MCP config (.mcp.json / .cursor/mcp.json) + managed AI rule files
+  if (req.method === "POST" && pathname === "/api/attach-project") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof body.targetDir !== "string" || !body.targetDir.trim()) {
+      throw new HttpError(400, "Missing `targetDir`");
+    }
+    const targetDir = path.resolve(body.targetDir.trim());
+    if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
+      throw new HttpError(400, `Target directory not found: ${targetDir}`);
+    }
+    const realTarget = fs.realpathSync(targetDir);
+    const homeReal = fs.realpathSync(os.homedir());
+    if (realTarget === path.parse(realTarget).root || realTarget === homeReal) {
+      throw new HttpError(400, "Please choose a specific project or workspace folder (not filesystem root or home directory).");
+    }
+
+    type AttachHarness = "claude" | "cursor" | "agents";
+    const validTargets = new Set<AttachHarness>(["claude", "cursor", "agents"]);
+    const requestedTargets: AttachHarness[] =
+      Array.isArray(body.targets) && body.targets.length > 0
+        ? body.targets.filter((x): x is AttachHarness => typeof x === "string" && validTargets.has(x as AttachHarness))
+        : ["claude", "cursor", "agents"];
+    if (requestedTargets.length === 0) {
+      throw new HttpError(400, "At least one target harness (`claude`, `cursor`, `agents`) is required.");
+    }
+    const language = body.language === "zh" ? "zh" : "en";
+
+    const mcpEntry = {
+      command: "npx",
+      args: ["-y", "kolv", "mcp", active.dir],
+    };
+
+    const writtenFiles: string[] = [];
+    const upsertMcpJson = (cfgPath: string) => {
+      fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+      let existing: Record<string, unknown> = {};
+      if (fs.existsSync(cfgPath)) {
+        const raw = fs.readFileSync(cfgPath, "utf8");
+        let parsedCfg: unknown;
+        try {
+          parsedCfg = JSON.parse(raw);
+        } catch (err) {
+          throw new HttpError(
+            400,
+            `Refusing to overwrite malformed JSON in ${path.basename(cfgPath)}: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+        if (!parsedCfg || typeof parsedCfg !== "object" || Array.isArray(parsedCfg)) {
+          throw new HttpError(400, `Refusing to overwrite ${path.basename(cfgPath)}: root JSON must be an object`);
+        }
+        existing = parsedCfg as Record<string, unknown>;
+      }
+      const prevServers =
+        existing.mcpServers && typeof existing.mcpServers === "object" && !Array.isArray(existing.mcpServers)
+          ? (existing.mcpServers as Record<string, unknown>)
+          : {};
+      existing.mcpServers = { ...prevServers, kolv: mcpEntry };
+      fs.writeFileSync(cfgPath, JSON.stringify(existing, null, 2) + "\n", "utf8");
+      writtenFiles.push(path.relative(realTarget, cfgPath));
+    };
+
+    if (requestedTargets.includes("claude")) {
+      upsertMcpJson(path.join(realTarget, ".mcp.json"));
+    }
+    if (requestedTargets.includes("cursor")) {
+      upsertMcpJson(path.join(realTarget, ".cursor", "mcp.json"));
+    }
+
+    // Generate concise managed rules block pointing agents to Kolv's live MCP brain
+    const pack = buildContextPack(vault, {
+      task: language === "zh" ? "项目架构、核心模块与历史避坑规范" : "project architecture, core modules & gotchas",
+      maxTokens: 1600,
+      language,
+      format: "claude",
+      source: "context-pack",
+    });
+
+    for (const harness of requestedTargets) {
+      const synced = syncHarnessRules(realTarget, harness, pack.content);
+      writtenFiles.push(path.relative(realTarget, synced.targetFile));
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      targetDir: realTarget,
+      vaultDir: active.dir,
+      writtenFiles: Array.from(new Set(writtenFiles)),
+      includedPages: pack.includedPages.length,
+    });
+    return;
+  }
+
   // MCP config snippet generator
   if (req.method === "GET" && pathname === "/api/mcp-config") {
     const mcpSnippet = {
