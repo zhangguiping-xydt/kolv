@@ -1,7 +1,16 @@
 {
   "name": "@kolv/core",
   "version": "0.1.0",
-  "description": "Core compiler engine, multi-source ingestors, SQLite FTS5+vector RRF index, and Git diff gate for Kolv.",
+  "description": "Core compiler engine, multi-source ingestors, SQLite FTS5+vector RRF index, Context Pack compiler, and Git diff gate for Kolv.",
+  "homepage": "https://github.com/zhangguiping-xydt/kolv#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhangguiping-xydt/kolv.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/zhangguiping-xydt/kolv/issues"
+  },
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

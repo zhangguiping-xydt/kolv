@@ -2,7 +2,15 @@
   "name": "kolv-monorepo",
   "version": "0.1.0",
   "private": true,
-  "description": "Kolv — The local-first AI Knowledge Compiler. Turn messy docs, URLs, and codebases into a self-evolving, Obsidian-compatible Markdown Wiki & MCP Brain.",
+  "description": "Kolv — The local-first AI Knowledge Compiler. Turn messy docs, URLs, AI sessions, and codebases into a self-evolving, Obsidian-compatible Markdown Wiki & MCP Brain.",
+  "homepage": "https://github.com/zhangguiping-xydt/kolv#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhangguiping-xydt/kolv.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zhangguiping-xydt/kolv/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.13.0"

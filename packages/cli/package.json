@@ -1,7 +1,16 @@
 {
   "name": "kolv",
   "version": "0.1.0",
-  "description": "Kolv — The local-first AI Knowledge Compiler. Turn messy PDFs, URLs, and Git codebases into a self-evolving Markdown Wiki & MCP Brain.",
+  "description": "Kolv — The local-first AI Knowledge Compiler. Turn messy PDFs, URLs, AI sessions, and Git codebases into a self-evolving Markdown Wiki & MCP Brain.",
+  "homepage": "https://github.com/zhangguiping-xydt/kolv#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhangguiping-xydt/kolv.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/zhangguiping-xydt/kolv/issues"
+  },
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
