@@ -488,7 +488,8 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                     <strong className="text-zinc-200">{t("mcpToolsLabel")}</strong>{" "}
                     <code>kolv_search</code>, <code>kolv_read_page</code>, <code>kolv_graph_neighbors</code>,{" "}
                     <code>kolv_list_contradictions</code>, <code>kolv_propose_knowledge</code>,{" "}
-                    <code>kolv_get_context_pack</code>.
+                    <code>kolv_get_context_pack</code>, <code>kolv_mine_hotspots</code>,{" "}
+                    <code>kolv_inspect_subsystem</code>.
                   </div>
                 </div>
               </details>

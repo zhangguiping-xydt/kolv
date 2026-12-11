@@ -42,13 +42,15 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
   try {
     await client.connect(transport);
 
-    // 1. Verify all 6 tools are exposed with accurate MCP ToolAnnotations (required by Codex/strict clients)
+    // 1. Verify all 8 tools are exposed with accurate MCP ToolAnnotations (required by Codex/strict clients)
     const listed = await client.listTools();
     const names = listed.tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
       "kolv_get_context_pack",
       "kolv_graph_neighbors",
+      "kolv_inspect_subsystem",
       "kolv_list_contradictions",
+      "kolv_mine_hotspots",
       "kolv_propose_knowledge",
       "kolv_read_page",
       "kolv_search",
@@ -60,6 +62,8 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
       "kolv_graph_neighbors",
       "kolv_list_contradictions",
       "kolv_get_context_pack",
+      "kolv_mine_hotspots",
+      "kolv_inspect_subsystem",
     ]) {
       const ann = toolByName.get(roName)?.annotations;
       assert.equal(ann?.readOnlyHint, true, `${roName} must declare readOnlyHint: true`);

@@ -18,11 +18,50 @@ export interface DiscoveredAgentSession {
   preview: string;
 }
 
+export interface GitAreaHotspot {
+  area: string;
+  fixCount: number;
+  securityCount: number;
+  totalChurnCommits: number;
+  topProdFiles: Array<{ file: string; touches: number }>;
+  sampleShas: string[];
+}
+
+export interface GitBugPatternCluster {
+  id: string;
+  labelEn: string;
+  labelZh: string;
+  count: number;
+  areas: string[];
+  commits: Array<{ sha: string; date: string; subject: string; files: string[] }>;
+}
+
+export interface GitHotspotReport {
+  repoDir: string;
+  repoName: string;
+  scannedCommits: number;
+  matchedLessons: number;
+  areaHotspots: GitAreaHotspot[];
+  fileHotspots: Array<{ file: string; area: string; touches: number; kinds: string[] }>;
+  patternClusters: GitBugPatternCluster[];
+  commits: Array<{
+    sha: string;
+    date: string;
+    subject: string;
+    body: string;
+    files: string[];
+    prodFiles: string[];
+    kind: "fix" | "perf" | "security" | "refactor" | "decision";
+  }>;
+}
+
 export interface GitDistillResult {
   repoDir: string;
   repoName: string;
   scannedCommits: number;
   selectedLessons: number;
+  hotspotAreas?: number;
+  patternClusters?: number;
   autoMerged: boolean;
   mergedSlug?: string;
   proposal: ReviewProposal | null;
@@ -131,8 +170,102 @@ interface ParsedCommit {
   subject: string;
   body: string;
   files: string[];
+  prodFiles: string[];
   kind: "fix" | "perf" | "security" | "refactor" | "decision";
 }
+
+function isTestOrDocFile(relPath: string): boolean {
+  const lower = relPath.toLowerCase();
+  const base = path.basename(lower);
+  if (
+    lower.endsWith(".md") ||
+    lower.endsWith(".mdx") ||
+    lower.endsWith(".mdc") ||
+    lower.endsWith(".txt") ||
+    lower.endsWith(".lock") ||
+    lower.startsWith(".cursor/") ||
+    lower.startsWith(".github/") ||
+    lower.startsWith(".vscode/") ||
+    base === "pnpm-lock.yaml" ||
+    base === "package-lock.json" ||
+    base === "yarn.lock" ||
+    base === "changelog.md"
+  ) {
+    return true;
+  }
+  if (
+    /(^|\/)(__tests__|tests?|fixtures|testdata|__mocks__|e2e|docs|assets)\//.test(lower) ||
+    /\.(test|spec)\.[a-z0-9]+$/.test(base) ||
+    /_test\.(go|py|rs)$/.test(base)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const BUG_PATTERN_RULES: Array<{
+  id: string;
+  labelEn: string;
+  labelZh: string;
+  pattern: RegExp;
+}> = [
+  {
+    id: "lifecycle-race-timeout",
+    labelEn: "Lifecycle, Race Conditions, Timeouts & Shutdown",
+    labelZh: "生命周期、竞态条件、超时与中止清理",
+    pattern:
+      /\b(race|deadlock|timeout|timed out|abort|cancel|shutdown|stop|stopped|hang|hanging|lease|expir|stale|retry|reconnect|cleanup|leak|zombie|concurrent|lock|busy)\b|竞态|死锁|超时|卡死|中止|停止|租约|清理|泄露|并发/,
+  },
+  {
+    id: "config-precedence-defaults",
+    labelEn: "Config Parsing, Precedence, Defaults & Schema Migration",
+    labelZh: "配置解析、优先级、默认值与迁移兼容",
+    pattern:
+      /\b(config|env|default|fallback|precedence|override|schema|validate|validation|migrat|setting|option|profile|inherit|resolve)\b|配置|默认|兜底|优先级|校验|迁移/,
+  },
+  {
+    id: "path-url-encoding",
+    labelEn: "Path Normalization, URL/IPv6 Parsing & Escaping",
+    labelZh: "路径规范化、URL/IPv6 解析与转义编码",
+    pattern:
+      /\b(path|relative|symlink|traversal|ipv6|bracket|url|uri|host|port|encode|decode|escape|quote|whitespace|utf-?8|slash|windows|posix|archive|tar|zip)\b|路径|相对路径|符号链接|编码|转义|方括号/,
+  },
+  {
+    id: "state-cache-persistence",
+    labelEn: "State Persistence, Cache Invalidation & Reopen/Duplicate Stores",
+    labelZh: "状态持久化、缓存失效与重复打开存储",
+    pattern:
+      /\b(cache|state|persist|store|db|sqlite|wal|reopen|transcript|session|cursor|offset|checkpoint|idempoten|dedup|claim|receipt|queue|flush|sync)\b|缓存|持久化|状态|会话|数据库|重复|队列|落盘/,
+  },
+  {
+    id: "cli-exit-output",
+    labelEn: "CLI Flags, Subcommands, Exit Codes & Terminal Output",
+    labelZh: "CLI 参数解析、子命令路由、退出码与终端输出",
+    pattern:
+      /\b(cli|command|subcommand|flag|arg|argv|exit code|stdout|stderr|tty|prompt|help|usage|daemon|service|start|restart|status|doctor)\b|命令行|退出码|子命令|参数|守护进程/,
+  },
+  {
+    id: "auth-permission-boundary",
+    labelEn: "Auth, Credentials, Permissions & Sandbox Boundaries",
+    labelZh: "认证凭证、权限边界与沙箱安全",
+    pattern:
+      /\b(auth|token|bearer|iam|aws|credential|secret|redact|permission|approval|sandbox|ssrf|xss|csrf|origin|cors|trust|policy|allowlist|denylist)\b|认证|凭证|权限|脱敏|沙箱|安全/,
+  },
+  {
+    id: "ui-render-sync",
+    labelEn: "Web UI State Sync, Streaming & Rendering",
+    labelZh: "Web UI 状态同步、流式推送与渲染交互",
+    pattern:
+      /\b(ui|control ui|render|modal|focus|scroll|sse|websocket|ws|push|toast|badge|theme|i18n|translat|markdown|mermaid|layout|button|click|preview)\b|界面|渲染|弹窗|翻译|流式|预览/,
+  },
+  {
+    id: "error-fallback-recovery",
+    labelEn: "Error Handling, Silent Swallows & Malformed Input Crashes",
+    labelZh: "错误处理、静默吞错与畸形输入崩溃",
+    pattern:
+      /\b(error|exception|throw|catch|crash|panic|null|undefined|nan|empty|malformed|invalid|json|parse|reject|status code|400|404|409|500|silent)\b|报错|崩溃|异常|吞错|空值|畸形/,
+  },
+];
 
 function classifyCommit(subject: string, body: string): ParsedCommit["kind"] | null {
   const hay = `${subject}\n${body}`.toLowerCase();
@@ -157,8 +290,8 @@ function deriveAreaFromFiles(files: string[]): string {
   for (const f of files) {
     const parts = f.split("/").filter(Boolean);
     const area =
-      parts[0] === "packages" && parts[1]
-        ? `packages/${parts[1]}`
+      ["packages", "extensions", "apps", "crates", "services"].includes(parts[0] ?? "") && parts[1]
+        ? `${parts[0]}/${parts[1]}`
         : parts[0] === "src" && parts[1]
           ? `src/${parts[1]}`
           : parts[0] || "root";
@@ -167,23 +300,7 @@ function deriveAreaFromFiles(files: string[]): string {
   return Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "core";
 }
 
-/**
- * Distills recent Git bug fixes, security patches, and architectural refactors into a structured
- * Engineering Gotchas & Lessons proposal staged in Kolv's Diff Review Inbox.
- */
-export async function distillGitHistory(
-  vault: KolvVault,
-  repoDirInput: string,
-  options?: {
-    maxCommits?: number;
-    autoMergeClean?: boolean;
-    runtime?: LLMRuntimeOptions;
-  }
-): Promise<GitDistillResult> {
-  const resolved = resolveEffectiveRepoRoot(path.resolve(repoDirInput));
-  if (!fs.existsSync(path.join(resolved, ".git"))) {
-    throw new Error(`Not a Git repository: ${resolved}`);
-  }
+function deriveRepoDisplayName(resolved: string): string {
   let repoName = path.basename(resolved);
   if (/^(?:repository|repo|src|worktree|code)$/i.test(repoName)) {
     try {
@@ -198,32 +315,57 @@ export async function distillGitHistory(
       // keep folder basename
     }
   }
-  const maxCommits = Math.max(5, Math.min(80, Math.round(options?.maxCommits ?? 30)));
-  const isZh = options?.runtime?.language === "zh";
+  return repoName;
+}
+
+/**
+ * Fast quantitative Git hotspot & recurring bug-pattern miner.
+ * Scans up to 300 non-merge commits (optionally scoped to a subsystem path prefix) to surface:
+ * - Fragile production areas ranked by fix/security churn
+ * - Highest-churn individual production source files
+ * - Recurring root-cause bug-pattern clusters with sibling-bug clues
+ */
+export function mineGitHotspots(
+  repoDirInput: string,
+  options?: {
+    maxCommits?: number;
+    pathPrefix?: string;
+  }
+): GitHotspotReport {
+  const resolved = resolveEffectiveRepoRoot(path.resolve(repoDirInput));
+  if (!fs.existsSync(path.join(resolved, ".git"))) {
+    throw new Error(`Not a Git repository: ${resolved}`);
+  }
+  const repoName = deriveRepoDisplayName(resolved);
+  const maxCommits = Math.max(5, Math.min(300, Math.round(options?.maxCommits ?? 200)));
+  const cleanPrefix = options?.pathPrefix
+    ? options.pathPrefix.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+    : "";
 
   const sep = "\x1e";
   const fieldSep = "\x1f";
-  const rawLog = execFileSync(
-    "git",
-    [
-      "-C",
-      resolved,
-      "log",
-      "-n",
-      String(maxCommits),
-      "--no-merges",
-      `--pretty=format:${sep}%h${fieldSep}%ad${fieldSep}%s${fieldSep}%b${fieldSep}`,
-      "--date=short",
-      "--name-only",
-    ],
-    {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 8_000,
-      maxBuffer: 4 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    }
-  );
+  const gitArgs = [
+    "-C",
+    resolved,
+    "log",
+    "-n",
+    String(maxCommits),
+    "--no-merges",
+    `--pretty=format:${sep}%h${fieldSep}%ad${fieldSep}%s${fieldSep}%b${fieldSep}`,
+    "--date=short",
+    "--name-only",
+  ];
+  if (cleanPrefix) {
+    gitArgs.push("--", cleanPrefix);
+  }
+
+  const rawLog = execFileSync("git", gitArgs, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 15_000,
+    maxBuffer: 12 * 1024 * 1024,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
 
   const chunks = rawLog.split(sep).filter((c) => c.trim());
   const commits: ParsedCommit[] = [];
@@ -242,21 +384,157 @@ export async function distillGitHistory(
     if (!sha || !subject) continue;
     const kind = classifyCommit(subject, body);
     if (kind) {
-      commits.push({ sha, date, subject, body, files, kind });
+      const prodFiles = files.filter((f) => !isTestOrDocFile(f));
+      commits.push({ sha, date, subject, body, files, prodFiles, kind });
     }
   }
+
+  // 1. Aggregate production module & file hotspots (weighted toward bug fixes & security fixes)
+  const areaMap = new Map<
+    string,
+    { fixCount: number; securityCount: number; totalChurnCommits: number; files: Map<string, number>; shas: string[] }
+  >();
+  const fileMap = new Map<string, { area: string; touches: number; kinds: Set<string> }>();
+
+  for (const c of commits) {
+    const targetFiles = c.prodFiles.length > 0 ? c.prodFiles : c.files;
+    const touchedAreas = new Set<string>();
+    for (const f of targetFiles) {
+      const area = deriveAreaFromFiles([f]);
+      touchedAreas.add(area);
+      if (!isTestOrDocFile(f)) {
+        const prev = fileMap.get(f) ?? { area, touches: 0, kinds: new Set<string>() };
+        prev.touches += 1;
+        prev.kinds.add(c.kind);
+        fileMap.set(f, prev);
+      }
+    }
+    for (const area of touchedAreas) {
+      const entry = areaMap.get(area) ?? {
+        fixCount: 0,
+        securityCount: 0,
+        totalChurnCommits: 0,
+        files: new Map<string, number>(),
+        shas: [],
+      };
+      entry.totalChurnCommits += 1;
+      if (c.kind === "fix") entry.fixCount += 1;
+      if (c.kind === "security") entry.securityCount += 1;
+      if (entry.shas.length < 8) entry.shas.push(c.sha);
+      for (const f of c.prodFiles) {
+        if (deriveAreaFromFiles([f]) === area) {
+          entry.files.set(f, (entry.files.get(f) ?? 0) + 1);
+        }
+      }
+      areaMap.set(area, entry);
+    }
+  }
+
+  const areaHotspots: GitAreaHotspot[] = Array.from(areaMap.entries())
+    .map(([area, info]) => ({
+      area,
+      fixCount: info.fixCount,
+      securityCount: info.securityCount,
+      totalChurnCommits: info.totalChurnCommits,
+      topProdFiles: Array.from(info.files.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([file, touches]) => ({ file, touches })),
+      sampleShas: info.shas,
+    }))
+    .sort(
+      (a, b) =>
+        b.fixCount + b.securityCount * 2 - (a.fixCount + a.securityCount * 2) ||
+        b.totalChurnCommits - a.totalChurnCommits
+    )
+    .slice(0, 15);
+
+  const fileHotspots = Array.from(fileMap.entries())
+    .map(([file, info]) => ({
+      file,
+      area: info.area,
+      touches: info.touches,
+      kinds: Array.from(info.kinds),
+    }))
+    .sort((a, b) => b.touches - a.touches)
+    .slice(0, 20);
+
+  // 2. Cluster recurring bug patterns across fix/security/perf commits
+  const patternClusters: GitBugPatternCluster[] = [];
+  for (const rule of BUG_PATTERN_RULES) {
+    const matched = commits.filter((c) => {
+      if (c.kind !== "fix" && c.kind !== "security" && c.kind !== "perf") return false;
+      return rule.pattern.test(`${c.subject}\n${c.body.slice(0, 300)}`);
+    });
+    if (matched.length === 0) continue;
+    const areaCounts = new Map<string, number>();
+    for (const c of matched) {
+      const area = deriveAreaFromFiles(c.prodFiles.length > 0 ? c.prodFiles : c.files);
+      areaCounts.set(area, (areaCounts.get(area) ?? 0) + 1);
+    }
+    patternClusters.push({
+      id: rule.id,
+      labelEn: rule.labelEn,
+      labelZh: rule.labelZh,
+      count: matched.length,
+      areas: Array.from(areaCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([a]) => a),
+      commits: matched.slice(0, 8).map((c) => ({
+        sha: c.sha,
+        date: c.date,
+        subject: c.subject,
+        files: (c.prodFiles.length > 0 ? c.prodFiles : c.files).slice(0, 4),
+      })),
+    });
+  }
+  patternClusters.sort((a, b) => b.count - a.count);
+
+  return {
+    repoDir: resolved,
+    repoName,
+    scannedCommits: chunks.length,
+    matchedLessons: commits.length,
+    areaHotspots,
+    fileHotspots,
+    patternClusters,
+    commits,
+  };
+}
+
+/**
+ * Distills recent Git bug fixes, security patches, and architectural refactors (default up to 200 commits)
+ * into a structured Bug-Pattern Radar, Fragile Hotspot Map, and Engineering Gotchas page staged in
+ * Kolv's Diff Review Inbox.
+ */
+export async function distillGitHistory(
+  vault: KolvVault,
+  repoDirInput: string,
+  options?: {
+    maxCommits?: number;
+    autoMergeClean?: boolean;
+    runtime?: LLMRuntimeOptions;
+  }
+): Promise<GitDistillResult> {
+  const maxCommits = Math.max(5, Math.min(300, Math.round(options?.maxCommits ?? 200)));
+  const isZh = options?.runtime?.language === "zh";
+  const report = mineGitHotspots(repoDirInput, { maxCommits });
+  const { repoDir: resolved, repoName, scannedCommits, commits, areaHotspots, fileHotspots, patternClusters } = report;
 
   if (commits.length === 0) {
     return {
       repoDir: resolved,
       repoName,
-      scannedCommits: chunks.length,
+      scannedCommits,
       selectedLessons: 0,
+      hotspotAreas: 0,
+      patternClusters: 0,
       autoMerged: false,
       proposal: null,
       message: isZh
-        ? `已扫描最近 ${chunks.length} 条提交，未发现显著的修复或踩坑记录。`
-        : `Scanned ${chunks.length} recent commit(s); no substantive fix/security/perf lessons detected.`,
+        ? `已扫描最近 ${scannedCommits} 条提交，未发现显著的修复或踩坑记录。`
+        : `Scanned ${scannedCommits} recent commit(s); no substantive fix/security/perf lessons detected.`,
     };
   }
 
@@ -264,13 +542,19 @@ export async function distillGitHistory(
   const existing = vault.getPage(slug);
   const now = new Date().toISOString();
 
-  // Group commits by module/area
+  // Group top representative commits by module/area (prioritizing fix/security commits)
+  const sortedLessons = [...commits].sort((a, b) => {
+    const rank = (k: ParsedCommit["kind"]) => (k === "security" ? 0 : k === "fix" ? 1 : k === "perf" ? 2 : 3);
+    return rank(a.kind) - rank(b.kind);
+  });
   const byArea = new Map<string, ParsedCommit[]>();
-  for (const c of commits.slice(0, 18)) {
-    const area = deriveAreaFromFiles(c.files);
+  for (const c of sortedLessons.slice(0, 36)) {
+    const area = deriveAreaFromFiles(c.prodFiles.length > 0 ? c.prodFiles : c.files);
     const list = byArea.get(area) ?? [];
-    list.push(c);
-    byArea.set(area, list);
+    if (list.length < 5) {
+      list.push(c);
+      byArea.set(area, list);
+    }
   }
 
   const kindLabel = (k: ParsedCommit["kind"]) =>
@@ -295,19 +579,40 @@ export async function distillGitHistory(
   const resolvedProvider = resolveProviderSettings(cfg, options?.runtime);
   if (resolvedProvider.provider !== "local-heuristic") {
     try {
-      const digest = commits
-        .slice(0, 15)
+      const hotspotDigest = areaHotspots
+        .slice(0, 10)
+        .map(
+          (h) =>
+            `- ${h.area}: ${h.fixCount} fixes, ${h.securityCount} security, top files=[${h.topProdFiles
+              .slice(0, 3)
+              .map((f) => `${f.file}(${f.touches})`)
+              .join(", ")}]`
+        )
+        .join("\n");
+      const clusterDigest = patternClusters
+        .slice(0, 6)
+        .map(
+          (cl) =>
+            `- ${isZh ? cl.labelZh : cl.labelEn} (${cl.count} commits, areas: ${cl.areas.join(", ")}):\n` +
+            cl.commits
+              .slice(0, 4)
+              .map((c) => `  * [${c.sha}] (${c.date}) ${c.subject} | files: ${c.files.slice(0, 3).join(", ")}`)
+              .join("\n")
+        )
+        .join("\n");
+      const commitDigest = sortedLessons
+        .slice(0, 24)
         .map(
           (c) =>
-            `- [${c.sha}] (${c.date}, ${c.kind}) ${c.subject}${c.body ? ` | ${c.body.slice(0, 220)}` : ""} | files: ${c.files.slice(0, 4).join(", ")}`
+            `- [${c.sha}] (${c.date}, ${c.kind}) ${c.subject}${c.body ? ` | ${c.body.slice(0, 180)}` : ""} | files: ${(c.prodFiles.length > 0 ? c.prodFiles : c.files).slice(0, 3).join(", ")}`
         )
         .join("\n");
       const reply = await callLLM(
         cfg,
         isZh
-          ? "你是资深架构师，正在把 Git 历史中的修复与重构提交蒸馏成 AI Coding Agent（Claude Code / Cursor）必须遵守的工程避坑规则。请用简体中文输出 4-7 条极简、可执行的硬性约束（每条带对应 commit hash），不要输出 H1 标题。"
-          : "You are a staff engineer distilling Git bug fixes and refactors into concrete, enforceable guardrails for AI coding agents (Claude Code / Cursor). Output 4-7 crisp, actionable rules citing commit hashes. No H1 header.",
-        `Repository: ${repoName}\nRecent fix/security/perf commits:\n${digest}`,
+          ? "你是顶尖系统工程师，正在把大样本 Git 修复历史提炼成 AI Coding Agent（Codex / Claude Code / Cursor）找 Bug 与改代码的「实战故障雷达」。请用简体中文输出两部分（不要输出 H1 标题）：\n1) **高频根因模式与必守不变量**（5-8 条，每条必须点明根因模式、对应 commit hash、涉及文件/模块，以及改代码时绝不能打破的不变量）；\n2) **同类漏修风险排查线索（Sibling-Bug Radar）**（3-5 条：指出某模式已在 A 入口修过，排查同模块或相邻入口 B/C 时应重点核查什么边界条件）。要求极度精炼、直指工程事实、杜绝空话。"
+          : "You are a staff engineer distilling large-scale Git fix history into a battle-ready Bug-Pattern Radar for AI coding agents (Codex / Claude Code / Cursor). Output two concise sections (no H1 header):\n1) **Recurring Root-Cause Invariants** (5-8 crisp enforceable rules citing commit hashes and exact modules/files);\n2) **Sibling-Bug Audit Radar** (3-5 concrete clues noting patterns fixed in one handler/module that agents should audit across sibling entrypoints). Be maximally concrete; zero fluff.",
+        `Repository: ${repoName} (scanned ${scannedCommits} commits, ${commits.length} fix/security/perf/refactor matches)\n\nTop Fragile Production Hotspots:\n${hotspotDigest}\n\nRecurring Bug-Pattern Clusters:\n${clusterDigest}\n\nRepresentative Recent Fix/Security Commits:\n${commitDigest}`,
         options?.runtime
       );
       if (reply?.trim()) llmNarrative = redactSecrets(reply.trim());
@@ -316,10 +621,11 @@ export async function distillGitHistory(
     }
   }
 
-  const citations = commits.slice(0, 6).map((c, idx) => ({
+  const citationCommits = sortedLessons.filter((c) => c.prodFiles.length > 0).slice(0, 8);
+  const citations = (citationCommits.length > 0 ? citationCommits : sortedLessons.slice(0, 8)).map((c, idx) => ({
     id: String(idx + 1),
-    source: `${repoName} (${c.sha})`,
-    location: `${c.date} · ${c.files[0] ?? "git-log"}`,
+    source: c.prodFiles[0] ?? c.files[0] ?? `${repoName} (${c.sha})`,
+    location: `${c.sha} · ${c.date}`,
     excerpt: c.subject,
   }));
 
@@ -328,27 +634,91 @@ export async function distillGitHistory(
   const archLink = existingPages.find((p) => p.slug === `${repoPrefix}-architecture` || p.slug.endsWith("-architecture"));
   const relatedAreaLinks = new Set<string>();
   if (archLink) relatedAreaLinks.add(`[[${archLink.slug}|${archLink.title}]]`);
-  for (const area of byArea.keys()) {
-    const areaSlug = slugify(`${repoPrefix}-${area}`);
-    const match = existingPages.find((p) => p.slug === areaSlug || p.slug.endsWith(`-${slugify(area)}`));
+  for (const h of areaHotspots.slice(0, 8)) {
+    const areaSlug = slugify(`${repoPrefix}-${h.area}`);
+    const deepSlug = slugify(`${repoPrefix}-deep-${h.area}`);
+    const match = existingPages.find(
+      (p) => p.slug === deepSlug || p.slug === areaSlug || p.slug.endsWith(`-${slugify(h.area)}`)
+    );
     if (match) relatedAreaLinks.add(`[[${match.slug}|${match.title}]]`);
+  }
+
+  // Quantitative Hotspot Table
+  const hotspotTableLines: string[] = [];
+  if (areaHotspots.length > 0) {
+    hotspotTableLines.push(
+      isZh ? "## 高频出事模块热力榜（Fix / Security Churn）" : "## Fragile Production Hotspots (Fix / Security Churn)",
+      "",
+      isZh
+        ? "| 排名 | 模块 | Bug 修复 | 安全修复 | 高频改动生产文件 |"
+        : "| Rank | Module | Bug Fixes | Security | Top Churn Production Files |",
+      "|---:|---|---:|---:|---|"
+    );
+    areaHotspots.slice(0, 10).forEach((h, idx) => {
+      const topFilesStr =
+        h.topProdFiles
+          .slice(0, 3)
+          .map((f) => `\`${f.file}\` (${f.touches})`)
+          .join(", ") || "—";
+      hotspotTableLines.push(`| ${idx + 1} | \`${h.area}\` | ${h.fixCount} | ${h.securityCount} | ${topFilesStr} |`);
+    });
+    hotspotTableLines.push("");
+  }
+
+  // Top individual fragile files
+  if (fileHotspots.length > 0) {
+    const multiTouch = fileHotspots.filter((f) => f.touches >= 2).slice(0, 10);
+    if (multiTouch.length > 0) {
+      hotspotTableLines.push(
+        isZh ? "### 反复被修的高危生产文件（≥2 次修复）" : "### Repeatedly Patched Production Files (≥2 fixes)",
+        "",
+        ...multiTouch.map(
+          (f) =>
+            `- \`${f.file}\` — **${f.touches} ${isZh ? "次修复" : "fixes"}** (\`${f.area}\`, ${f.kinds.join("/")})`
+        ),
+        ""
+      );
+    }
+  }
+
+  // Recurring Bug-Pattern Clusters section
+  const clusterLines: string[] = [];
+  const activeClusters = patternClusters.filter((cl) => cl.count >= 2).slice(0, 6);
+  if (activeClusters.length > 0) {
+    clusterLines.push(
+      isZh ? "## 重复出现的根因 Bug 模式聚类" : "## Recurring Root-Cause Bug-Pattern Clusters",
+      ""
+    );
+    for (const cl of activeClusters) {
+      clusterLines.push(
+        `### ${isZh ? cl.labelZh : cl.labelEn}（${cl.count} ${isZh ? "次" : "hits"} · ${cl.areas
+          .slice(0, 4)
+          .map((a) => `\`${a}\``)
+          .join(", ")}）`
+      );
+      for (const c of cl.commits.slice(0, 4)) {
+        const fHint = c.files.slice(0, 2).map((f) => `\`${f}\``).join(", ");
+        clusterLines.push(`- \`${c.sha}\` (${c.date}) — ${c.subject}${fHint ? `（${fHint}）` : ""}`);
+      }
+      clusterLines.push("");
+    }
   }
 
   const areaSections: string[] = [];
   if (relatedAreaLinks.size > 0) {
     areaSections.push(
       isZh
-        ? `> 关联架构词条：${Array.from(relatedAreaLinks).join(" · ")}`
-        : `> Related architecture entries: ${Array.from(relatedAreaLinks).join(" · ")}`,
+        ? `> 关联架构与深潜词条：${Array.from(relatedAreaLinks).join(" · ")}`
+        : `> Related architecture & deep-dive entries: ${Array.from(relatedAreaLinks).join(" · ")}`,
       ""
     );
   }
-  for (const [area, items] of byArea.entries()) {
+  for (const [area, items] of Array.from(byArea.entries()).slice(0, 10)) {
     areaSections.push(`### \`${area}\``);
-    for (const c of items.slice(0, 5)) {
-      const fileHint = c.files.slice(0, 3).map((f) => `\`${f}\``).join(", ");
-      const citeIdx = commits.indexOf(c);
-      const citeRef = citeIdx >= 0 && citeIdx < 6 ? ` [^${citeIdx + 1}]` : "";
+    for (const c of items.slice(0, 4)) {
+      const fileHint = (c.prodFiles.length > 0 ? c.prodFiles : c.files).slice(0, 3).map((f) => `\`${f}\``).join(", ");
+      const citeIdx = citationCommits.indexOf(c);
+      const citeRef = citeIdx >= 0 && citeIdx < citations.length ? ` [^${citeIdx + 1}]` : "";
       areaSections.push(
         `- **[${kindLabel(c.kind)}]** \`${c.sha}\` (${c.date}) — ${c.subject}${fileHint ? `（涉及 ${fileHint}）` : ""}${citeRef}`
       );
@@ -361,22 +731,24 @@ export async function distillGitHistory(
 
   const body = [
     isZh
-      ? `# ${repoName} — Git 实战踩坑与 Agent 避雷规则`
-      : `# ${repoName} — Distilled Git Gotchas & Agent Guardrails`,
+      ? `# ${repoName} — Git 实战故障雷达、热点与避坑规则`
+      : `# ${repoName} — Git Bug-Pattern Radar, Hotspots & Guardrails`,
     "",
     isZh
-      ? `自动从 \`${repoName}\` 最近 **${chunks.length} 条 Git 提交**中蒸馏出 **${commits.length} 条**高价值修复、安全与架构教训${hasArchPage ? `（关联 [[${archSlug}|${repoName} 架构总览]]）` : ""}。通过 MCP 同步给 Claude Code / Cursor 后，Agent 在修改以下模块前会自动规避历史同类错误。[^1]`
-      : `Automatically distilled **${commits.length} high-signal bug fixes, security guardrails, and architectural lessons** from the last **${chunks.length} Git commits** in \`${repoName}\`${hasArchPage ? ` (linked to [[${archSlug}|${repoName} Architecture]])` : ""}. Synced via MCP so coding agents avoid repeating past regressions. [^1]`,
+      ? `自动扫描 \`${repoName}\` 最近 **${scannedCommits} 条非合并提交**，提炼出 **${commits.length} 条**真实修复/安全/性能记录、**${areaHotspots.length} 个高频出事模块**与 **${activeClusters.length} 类重复根因模式**${hasArchPage ? `（关联 [[${archSlug}|${repoName} 架构总览]]）` : ""}。通过 MCP 接入 Codex / Claude Code / Cursor 后，Agent 可直奔脆弱边界排查同类 Bug 并避开历史雷区。[^1]`
+      : `Automatically mined the last **${scannedCommits} non-merge commits** in \`${repoName}\`, extracting **${commits.length} fix/security/perf lessons**, **${areaHotspots.length} fragile production hotspots**, and **${activeClusters.length} recurring root-cause bug clusters**${hasArchPage ? ` (linked to [[${archSlug}|${repoName} Architecture]])` : ""}. Synced via MCP so Codex / Claude Code / Cursor can target fragile boundaries and avoid regressions. [^1]`,
     "",
     ...(llmNarrative
       ? [
-          isZh ? "## 核心 Agent 执行守则" : "## Core Agent Guardrails",
+          isZh ? "## 实战故障雷达与必守不变量" : "## Battle-Ready Bug Radar & Core Invariants",
           "",
           llmNarrative,
           "",
         ]
       : []),
-    isZh ? "## 按模块归类的历史踩坑记录" : "## Module-Scoped Fix & Regression History",
+    ...hotspotTableLines,
+    ...clusterLines,
+    isZh ? "## 按模块归类的典型历史修复" : "## Representative Module-Scoped Fix History",
     "",
     ...areaSections,
     isZh ? "## 原文溯源引用" : "## Sources & Citations",
@@ -388,12 +760,12 @@ export async function distillGitHistory(
 
   const meta = {
     slug,
-    title: isZh ? `${repoName} Git 踩坑与避雷规则` : `${repoName} Git Gotchas & Guardrails`,
+    title: isZh ? `${repoName} Git 故障雷达与避坑规则` : `${repoName} Git Bug Radar & Guardrails`,
     category: isZh ? "踩坑记录" : "Gotchas",
-    tags: ["gotchas", "git-distilled", "agent-rules", slugify(repoName)],
+    tags: ["gotchas", "bug-patterns", "hotspots", "git-distilled", "agent-rules", slugify(repoName)],
     summary: isZh
-      ? `从 ${repoName} 最近 ${chunks.length} 条 Git 提交蒸馏出的 ${commits.length} 条安全、稳定性与架构避坑规则。`
-      : `Distilled ${commits.length} bug-fix, security, and stability guardrails from the last ${chunks.length} commits of ${repoName}.`,
+      ? `从 ${repoName} 最近 ${scannedCommits} 条提交挖掘出 ${commits.length} 条修复教训、${areaHotspots.length} 个高危模块热力榜与 ${activeClusters.length} 类重复 Bug 模式。`
+      : `Mined ${commits.length} fix lessons, ${areaHotspots.length} fragile hotspots, and ${activeClusters.length} recurring bug-pattern clusters from ${scannedCommits} commits of ${repoName}.`,
     updatedAt: now,
     sources: Array.from(new Set([...(existing?.sources ?? []), resolved])),
   };
@@ -403,9 +775,9 @@ export async function distillGitHistory(
     title: meta.title,
     action: existing ? "update" : "create",
     reason: isZh
-      ? `从 ${repoName} 最近 ${chunks.length} 条 Git 提交中自动提炼出 ${commits.length} 条避坑经验。`
-      : `Auto-distilled ${commits.length} engineering lessons from the last ${chunks.length} commits of ${repoName}.`,
-    proposedBy: isZh ? "Kolv 自动学习" : "Kolv Auto-Learn",
+      ? `从 ${repoName} 最近 ${scannedCommits} 条提交中挖掘出 ${areaHotspots.length} 个高频出事模块、${activeClusters.length} 类重复根因模式与 ${commits.length} 条修复教训。`
+      : `Mined ${areaHotspots.length} hotspot modules, ${activeClusters.length} recurring bug-pattern clusters, and ${commits.length} fix lessons from ${scannedCommits} commits of ${repoName}.`,
+    proposedBy: isZh ? "Kolv 故障雷达" : "Kolv Bug Radar",
     newContent: serializeMarkdown(meta, body),
     citations,
     sources: [resolved],
@@ -416,27 +788,31 @@ export async function distillGitHistory(
     return {
       repoDir: resolved,
       repoName,
-      scannedCommits: chunks.length,
+      scannedCommits,
       selectedLessons: commits.length,
+      hotspotAreas: areaHotspots.length,
+      patternClusters: activeClusters.length,
       autoMerged: true,
       mergedSlug: accepted.page.slug,
       proposal: accepted.proposal,
       message: isZh
-        ? `已从 ${repoName} 自动吸收 ${commits.length} 条实战避坑经验并存入记忆库。`
-        : `Learned ${commits.length} lessons from ${repoName} and saved directly to your memory.`,
+        ? `已从 ${repoName} 最近 ${scannedCommits} 条提交挖掘 ${areaHotspots.length} 个热力模块与 ${activeClusters.length} 类重复 Bug 模式并直接入库。`
+        : `Mined ${areaHotspots.length} hotspots & ${activeClusters.length} recurring bug patterns from ${scannedCommits} commits of ${repoName}.`,
     };
   }
 
   return {
     repoDir: resolved,
     repoName,
-    scannedCommits: chunks.length,
+    scannedCommits,
     selectedLessons: commits.length,
+    hotspotAreas: areaHotspots.length,
+    patternClusters: activeClusters.length,
     autoMerged: false,
     proposal,
     message: isZh
-      ? `已从 ${repoName} 提炼 ${commits.length} 条避坑经验，等待你确认。`
-      : `Distilled ${commits.length} lessons from ${repoName} for your confirmation.`,
+      ? `已从 ${repoName} 最近 ${scannedCommits} 条提交挖掘 ${areaHotspots.length} 个热力模块与 ${activeClusters.length} 类重复 Bug 模式，等待审核入库。`
+      : `Mined ${areaHotspots.length} hotspots & ${activeClusters.length} recurring bug patterns from ${scannedCommits} commits of ${repoName} for review.`,
   };
 }
 

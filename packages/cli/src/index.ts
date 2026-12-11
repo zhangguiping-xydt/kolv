@@ -6,15 +6,19 @@ import {
   analyzeCodebaseDeep,
   analyzeGitDiffDrift,
   buildContextPack,
+  compileSubsystemDeepPage,
   detectLocalEnvironmentProviders,
   discoverAgentSessions,
   distillAgentSessions,
   distillGitHistory,
   estimateCodebaseCompileCost,
+  loadSavedCredentials,
   resolveEffectiveRepoRoot,
   type CompileInput,
   type HarnessFormat,
   type KolvConfig,
+  type LLMProvider,
+  type LLMRuntimeOptions,
   type VaultSchema,
 } from "@kolv/core";
 import { startKolvMcpStdio } from "@kolv/mcp";
@@ -579,9 +583,20 @@ async function main(): Promise<void> {
 
   if (command === "distill") {
     const useSessions = parsed.booleans.has("--sessions");
+    const autoMergeClean = parsed.booleans.has("--auto-accept");
     const repoDir = path.resolve(parsed.positionals[0] ?? process.cwd());
     const vaultDir = path.resolve(parsed.values.get("--vault") ?? path.join(repoDir, ".wiki"));
     const lang = parsed.values.get("--lang") === "zh" ? "zh" : "en";
+    const explicitProvider = parsed.values.get("--provider");
+    const saved = loadSavedCredentials();
+    const runtime: LLMRuntimeOptions = {
+      language: lang,
+      ...(explicitProvider
+        ? { provider: explicitProvider as LLMProvider }
+        : saved?.provider && saved.provider !== "local-heuristic"
+          ? { provider: saved.provider, model: saved.model, apiKey: saved.apiKey, baseUrl: saved.baseUrl }
+          : {}),
+    };
     const vault = new KolvVault(vaultDir);
     vault.init();
     try {
@@ -594,19 +609,62 @@ async function main(): Promise<void> {
         const res = await distillAgentSessions(
           vault,
           discovered.map((s) => s.path),
-          { runtime: { language: lang } }
+          { autoMergeClean, runtime }
         );
         console.log(`[kolv] ${res.message}`);
         if (res.proposal) console.log(`  Proposal: ${res.proposal.id} (${res.proposal.title})`);
       } else {
-        const commits = Number(parsed.values.get("--commits") ?? 30);
+        const commits = Number(parsed.values.get("--commits") ?? 200);
         const res = await distillGitHistory(vault, repoDir, {
-          maxCommits: Number.isFinite(commits) ? commits : 30,
-          runtime: { language: lang },
+          maxCommits: Number.isFinite(commits) ? commits : 200,
+          autoMergeClean,
+          runtime,
         });
         console.log(`[kolv] ${res.message}`);
         if (res.proposal) console.log(`  Proposal: ${res.proposal.id} (${res.proposal.title})`);
       }
+    } finally {
+      vault.close();
+    }
+    return;
+  }
+
+  if (command === "deep") {
+    const repoDir = path.resolve(parsed.positionals[0] ?? process.cwd());
+    const subsystem = parsed.positionals[1]?.trim();
+    if (!subsystem) {
+      throw new Error(
+        "Usage: kolv deep <repoDir> <subsystemRelPath> [--vault <dir>] [--commits 160] [--lang zh|en] [--auto-accept]"
+      );
+    }
+    const vaultDir = path.resolve(parsed.values.get("--vault") ?? path.join(repoDir, ".wiki"));
+    const lang = parsed.values.get("--lang") === "zh" ? "zh" : "en";
+    const commits = Number(parsed.values.get("--commits") ?? 160);
+    const autoMergeClean = parsed.booleans.has("--auto-accept");
+    const explicitProvider = parsed.values.get("--provider");
+    const saved = loadSavedCredentials();
+    const runtime: LLMRuntimeOptions = {
+      language: lang,
+      ...(explicitProvider
+        ? { provider: explicitProvider as LLMProvider }
+        : saved?.provider && saved.provider !== "local-heuristic"
+          ? { provider: saved.provider, model: saved.model, apiKey: saved.apiKey, baseUrl: saved.baseUrl }
+          : {}),
+    };
+    const vault = new KolvVault(vaultDir);
+    vault.init({ schema: "codebase" });
+    try {
+      const res = await compileSubsystemDeepPage(vault, repoDir, subsystem, {
+        maxCommits: Number.isFinite(commits) ? commits : 160,
+        autoMergeClean,
+        runtime,
+      });
+      console.log(`[kolv] ${res.message}`);
+      console.log(
+        `  Analyzed ${res.analyzedFiles} core/high-churn file(s) · ${res.subsystemFixes} subsystem fix(es) · provider=${res.providerUsed}${res.modelUsed ? `:${res.modelUsed}` : ""}`
+      );
+      if (res.llmWarning) console.log(`  Warning: ${res.llmWarning}`);
+      console.log(`  Proposal: ${res.proposal.id} (${res.slug})`);
     } finally {
       vault.close();
     }
@@ -705,7 +763,8 @@ Usage:
   kolv serve [--port 4789] [--vault <dir>]            Start the flagship Web UI & API server
   kolv attach [dir] [--vault <dir>] [--no-claude-md]  1-command setup: auto-detect LLM, compile repo, wire MCP & CLAUDE.md
   kolv drift [dir] [--vault <dir>] [--base <git-ref>] Check which compiled wiki pages drifted after git changes
-  kolv distill [dir] [--vault <dir>] [--commits 30] [--sessions] Distill Git fixes or local AI sessions into Review Inbox gotchas
+  kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] Mine Git bug-pattern hotspots or AI sessions into Review Inbox
+  kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept] Deep-compile a specific subsystem (invariants, churn & audit checklist)
   kolv pack "<task>" [--vault <dir>] [--budget 3000] [--format claude|cursor|agents] Compile a token-budgeted Context Pack
   kolv watch [dir] [--vault <dir>]                    Silently watch files & auto-merge clean updates (halt only on conflicts)
   kolv init [dir] [--schema personal|codebase] [--no-git] Initialize a new local Markdown vault

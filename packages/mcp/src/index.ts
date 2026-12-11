@@ -9,8 +9,11 @@ import {
   KolvVault,
   appendTelemetryEvent,
   buildContextPack,
+  detectLinkedGitRepos,
   estimateTokens,
   estimateVaultRawTokens,
+  inspectSubsystemDeep,
+  mineGitHotspots,
 } from "@kolv/core";
 
 const MAX_NEIGHBORS = 50;
@@ -317,6 +320,143 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
               ),
             },
           ],
+        };
+      } catch (err) {
+        return mcpError(err);
+      }
+    }
+  );
+
+  const resolveVaultRepoDir = (explicitRepoDir?: string): string => {
+    if (explicitRepoDir && explicitRepoDir.trim()) {
+      return path.resolve(explicitRepoDir.trim());
+    }
+    vault.refreshIfStale();
+    const linked = detectLinkedGitRepos(vault);
+    if (linked[0]) return linked[0];
+    const roots = vault.getCompiledSourceRoots();
+    if (roots[0]) return roots[0];
+    throw new Error(
+      "No linked repository found in this Kolv vault. Pass `repoDir` explicitly or compile a codebase into this vault first."
+    );
+  };
+
+  server.registerTool(
+    "kolv_mine_hotspots",
+    {
+      description:
+        "Mine large-scale Git fix/security commit history (default 200 commits) to return quantitative fragile module hotspots, repeatedly-patched production files, and recurring root-cause bug-pattern clusters.",
+      inputSchema: {
+        repoDir: z.string().trim().min(1).max(500).optional().describe("Optional repository root (auto-detected from vault if omitted)"),
+        maxCommits: z.number().int().min(10).max(300).optional().describe("How many recent non-merge commits to mine (default 200)"),
+        pathPrefix: z.string().trim().min(1).max(200).optional().describe("Optional subsystem path filter (e.g. 'src/cli' or 'src/gateway')"),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async ({ repoDir, maxCommits, pathPrefix }) => {
+      try {
+        const targetRepo = resolveVaultRepoDir(repoDir);
+        const report = mineGitHotspots(targetRepo, {
+          maxCommits: maxCommits ?? 200,
+          pathPrefix,
+        });
+        const payload = JSON.stringify(
+          {
+            repoName: report.repoName,
+            repoDir: report.repoDir,
+            scannedCommits: report.scannedCommits,
+            matchedLessons: report.matchedLessons,
+            areaHotspots: report.areaHotspots.slice(0, 8).map((h) => ({
+              area: h.area,
+              fixCount: h.fixCount,
+              topProdFiles: h.topProdFiles.slice(0, 3),
+            })),
+            fileHotspots: report.fileHotspots.slice(0, 10),
+            patternClusters: report.patternClusters.slice(0, 5).map((cl) => ({
+              id: cl.id,
+              label: cl.labelEn,
+              count: cl.count,
+              areas: cl.areas.slice(0, 4),
+              sampleCommits: cl.commits.slice(0, 3),
+            })),
+          }
+        );
+        const { estimatedRawTokens } = estimateVaultRawTokens(vault);
+        appendTelemetryEvent(vault.rootDir, {
+          source: "mcp",
+          tool: "kolv_mine_hotspots",
+          query: pathPrefix ? `hotspots:${pathPrefix}` : `hotspots:${report.repoName}`,
+          returnedTokens: estimateTokens(payload),
+          baselineTokens: estimatedRawTokens,
+          hitSlugs: [],
+        });
+        return {
+          content: [{ type: "text", text: payload }],
+        };
+      } catch (err) {
+        return mcpError(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "kolv_inspect_subsystem",
+    {
+      description:
+        "On-demand engineering deep inspection of a specific subsystem (e.g. 'src/cli', 'src/config', 'src/gateway'). Returns fix-churn ranking, recent subsystem bug commits, line-numbered boundary/error guards, key exports, core excerpts, and local test files.",
+      inputSchema: {
+        subsystem: z.string().trim().min(1).max(200).describe("Relative subsystem directory or file path inside the repo (e.g. 'src/cli', 'src/config')"),
+        repoDir: z.string().trim().min(1).max(500).optional().describe("Optional repository root (auto-detected from vault if omitted)"),
+        maxCommits: z.number().int().min(20).max(250).optional().describe("Subsystem Git commits to analyze (default 160)"),
+        maxFiles: z.number().int().min(3).max(12).optional().describe("Top high-churn/core production files to inspect (default 8)"),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async ({ subsystem, repoDir, maxCommits, maxFiles }) => {
+      try {
+        const targetRepo = resolveVaultRepoDir(repoDir);
+        const dossier = inspectSubsystemDeep(targetRepo, subsystem, {
+          maxCommits: maxCommits ?? 140,
+          maxFiles: Math.min(maxFiles ?? 5, 6),
+        });
+        const payload = JSON.stringify({
+          repoName: dossier.repoName,
+          subsystem: dossier.subsystem,
+          totalProdFiles: dossier.totalProdFiles,
+          totalProdLines: dossier.totalProdLines,
+          testFiles: dossier.testFiles.slice(0, 10),
+          recentFixes: (dossier.hotspots?.commits ?? []).slice(0, 8).map((c) => ({
+            sha: c.sha,
+            date: c.date,
+            kind: c.kind,
+            subject: c.subject,
+            files: (c.prodFiles.length > 0 ? c.prodFiles : c.files).slice(0, 3),
+          })),
+          patternClusters: (dossier.hotspots?.patternClusters ?? []).slice(0, 4).map((cl) => ({
+            id: cl.id,
+            label: cl.labelEn,
+            count: cl.count,
+          })),
+          topFiles: dossier.topFiles.map((f) => ({
+            relPath: f.relPath,
+            lines: f.lines,
+            churnTouches: f.churnTouches,
+            exports: f.exports.slice(0, 8),
+            boundaryLines: f.boundaryLines.slice(0, 5),
+            excerpt: f.excerpt.split("\n").slice(0, 18).join("\n"),
+          })),
+        });
+        const { estimatedRawTokens } = estimateVaultRawTokens(vault);
+        appendTelemetryEvent(vault.rootDir, {
+          source: "mcp",
+          tool: "kolv_inspect_subsystem",
+          query: subsystem,
+          returnedTokens: estimateTokens(payload),
+          baselineTokens: estimatedRawTokens,
+          hitSlugs: [],
+        });
+        return {
+          content: [{ type: "text", text: payload }],
         };
       } catch (err) {
         return mcpError(err);

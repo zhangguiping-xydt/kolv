@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   KolvVault,
   buildContextPack,
+  compileSubsystemDeepPage,
   computeMemoryHealth,
   detectLocalEnvironmentProviders,
   discoverAgentSessions,
@@ -1147,13 +1148,13 @@ async function handleApi(
     return;
   }
 
-  // Distill Git fix/security/refactor history into Review Inbox Gotchas proposal
+  // Distill Git fix/security/refactor history & bug-pattern hotspots into Review Inbox Gotchas proposal
   if (req.method === "POST" && pathname === "/api/memory/distill-git") {
     const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     if (typeof body.repoDir !== "string" || !body.repoDir.trim()) {
       throw new HttpError(400, "Missing `repoDir`");
     }
-    const maxCommits = typeof body.maxCommits === "number" ? body.maxCommits : 30;
+    const maxCommits = typeof body.maxCommits === "number" ? body.maxCommits : 200;
     const autoMergeClean = body.autoMergeClean === true;
     const runtime = sanitizeRuntimeOptions(body.runtime);
     const payload = await withVaultWriteLock(active.dir, async () => {
@@ -1162,6 +1163,31 @@ async function handleApi(
         autoMergeClean,
         runtime,
       });
+      return { ...result, graph: vault.getGraph() };
+    });
+    sendJson(res, 200, payload);
+    return;
+  }
+
+  // Deep-compile a specific repository subsystem into an engineering invariant & audit dossier
+  if (req.method === "POST" && pathname === "/api/compile/subsystem") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof body.repoDir !== "string" || !body.repoDir.trim()) {
+      throw new HttpError(400, "Missing `repoDir`");
+    }
+    if (typeof body.subsystem !== "string" || !body.subsystem.trim()) {
+      throw new HttpError(400, "Missing `subsystem`");
+    }
+    const maxCommits = typeof body.maxCommits === "number" ? body.maxCommits : 160;
+    const autoMergeClean = body.autoMergeClean === true;
+    const runtime = sanitizeRuntimeOptions(body.runtime);
+    const payload = await withVaultWriteLock(active.dir, async () => {
+      const result = await compileSubsystemDeepPage(
+        vault,
+        (body.repoDir as string).trim(),
+        (body.subsystem as string).trim(),
+        { maxCommits, autoMergeClean, runtime }
+      );
       return { ...result, graph: vault.getGraph() };
     });
     sendJson(res, 200, payload);

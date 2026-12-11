@@ -172,7 +172,7 @@ export function readTelemetryEvents(vaultRoot: string, limit = 200): MemoryTelem
 
 function isGotchaOrAdr(page: WikiPage): boolean {
   const hay = `${page.category} ${page.title} ${page.tags.join(" ")} ${page.slug}`.toLowerCase();
-  return /gotcha|adr|decision|rule|lesson|踩坑|避雷|决策|规范|教训|pitfall/.test(hay);
+  return /gotcha|adr|decision|rule|lesson|bug-pattern|hotspot|deep-dive|invariant|踩坑|避雷|故障雷达|决策|规范|教训|pitfall|深潜/.test(hay);
 }
 
 function isArchitecturePage(page: WikiPage): boolean {

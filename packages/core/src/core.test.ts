@@ -733,7 +733,7 @@ test("Agent Memory Compiler: Context Pack token budget, telemetry, harness sync,
     assert.ok(distillRes.scannedCommits >= 2);
     assert.ok(distillRes.selectedLessons >= 1);
     assert.ok(distillRes.proposal !== null);
-    assert.match(distillRes.proposal!.newContent, /Git 实战踩坑与 Agent 避雷规则/);
+    assert.match(distillRes.proposal!.newContent, /Git 实战故障雷达、热点与避坑规则/);
 
     // 4. Conversational greeting ("hi" / "你好") responds warmly with vault contents instead of "empty vault" error
     const hiRes = await vault.ask("hi", { provider: "local-heuristic", language: "zh" });
@@ -814,4 +814,107 @@ test("Self-audit security & UX regressions: Chinese password/IP redaction & frie
   assert.ok(zhMsg.includes("额度不足") && !zhMsg.includes("credit_bala"), zhMsg);
   const enMsg = formatFriendlyLlmError("openai", raw429, false);
   assert.ok(enMsg.includes("quota exceeded") && !enMsg.includes("credit_bala"), enMsg);
+});
+
+test("Deep Bug-Pattern Hotspot Miner & Subsystem Deep Compiler", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mineGitHotspots, inspectSubsystemDeep, compileSubsystemDeepPage } = await import("./index.js");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-deep-test-"));
+  const repoDir = path.join(tmpDir, "demo-app");
+  const vaultDir = path.join(tmpDir, "vault");
+  try {
+    fs.mkdirSync(path.join(repoDir, "src", "gateway"), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, "src", "cli"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "package.json"), JSON.stringify({ name: "demo-app" }), "utf8");
+    const runGit = (args: string[]) =>
+      execFileSync("git", ["-C", repoDir, ...args], {
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Tester",
+          GIT_AUTHOR_EMAIL: "tester@example.com",
+          GIT_COMMITTER_NAME: "Tester",
+          GIT_COMMITTER_EMAIL: "tester@example.com",
+        },
+      });
+    runGit(["init", "-q"]);
+
+    fs.writeFileSync(
+      path.join(repoDir, "src", "gateway", "server.ts"),
+      `export function startGateway(port: number) {\n  if (!Number.isInteger(port)) throw new Error("invalid port");\n  const timer = setTimeout(() => {}, 5000);\n  return { stop: () => clearTimeout(timer) };\n}\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "src", "gateway", "server.test.ts"),
+      `import test from "node:test";\ntest("gateway", () => {});\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "src", "cli", "flags.ts"),
+      `export function parseFlags(argv: string[]) {\n  if (argv.includes("--bad")) process.exit(1);\n  return argv;\n}\n`,
+      "utf8"
+    );
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "feat: initial gateway and cli"]);
+
+    // Commit 2: fix timeout race in gateway
+    fs.appendFileSync(path.join(repoDir, "src", "gateway", "server.ts"), `\n// cleanup on abort\n`);
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "fix(gateway): prevent shutdown timeout race and cleanup timer"]);
+
+    // Commit 3: second fix in gateway server.ts + test file (test file must not dominate prod hotspots)
+    fs.appendFileSync(path.join(repoDir, "src", "gateway", "server.ts"), `export const fallbackPort = 4789;\n`);
+    fs.appendFileSync(path.join(repoDir, "src", "gateway", "server.test.ts"), `// extra test\n`);
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "fix(gateway): guard stale timeout lock and fallback default port"]);
+
+    // Commit 4: fix CLI exit code
+    fs.appendFileSync(path.join(repoDir, "src", "cli", "flags.ts"), `export const defaultFlag = true;\n`);
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "fix(cli): return non-zero exit code on invalid flag"]);
+
+    // 1. Hotspot mining ranks src/gateway #1 with 2 production touches on server.ts and lifecycle cluster >= 2
+    const report = mineGitHotspots(repoDir, { maxCommits: 50 });
+    assert.equal(report.repoName, "demo-app");
+    assert.equal(report.areaHotspots[0]?.area, "src/gateway");
+    assert.equal(report.areaHotspots[0]?.fixCount, 2);
+    assert.equal(report.fileHotspots[0]?.file, "src/gateway/server.ts");
+    assert.equal(report.fileHotspots[0]?.touches, 2);
+    assert.ok(!report.fileHotspots.some((f) => f.file.endsWith(".test.ts")), "Test files must be excluded from prod hotspots");
+    assert.ok(
+      report.patternClusters.some((c) => c.id === "lifecycle-race-timeout" && c.count >= 2),
+      "Should cluster recurring lifecycle/timeout bug pattern"
+    );
+
+    // 2. Subsystem deep inspection rejects traversal and surfaces churn + line-numbered boundaries + tests
+    assert.throws(() => inspectSubsystemDeep(repoDir, "../etc"), /Invalid subsystem path/);
+    const dossier = inspectSubsystemDeep(repoDir, "src/gateway");
+    assert.equal(dossier.totalProdFiles, 1);
+    assert.deepEqual(dossier.testFiles, ["src/gateway/server.test.ts"]);
+    assert.equal(dossier.topFiles[0]?.relPath, "src/gateway/server.ts");
+    assert.equal(dossier.topFiles[0]?.churnTouches, 2);
+    assert.ok(dossier.topFiles[0]!.boundaryLines.some((b) => b.text.includes("throw new Error")));
+
+    // 3. Compile subsystem deep-dive page into vault (local-heuristic deterministic mode)
+    const vault = new KolvVault(vaultDir);
+    vault.init({ schema: "codebase", autoGitCommit: false });
+    try {
+      const res = await compileSubsystemDeepPage(vault, repoDir, "src/gateway", {
+        autoMergeClean: true,
+        runtime: { provider: "local-heuristic", language: "zh" },
+      });
+      assert.equal(res.autoMerged, true);
+      assert.equal(res.subsystemFixes, 2);
+      const page = vault.getPage(res.slug);
+      assert.ok(page, "Deep-dive page must be persisted in vault");
+      assert.match(page.body, /src\/gateway\/server\.ts/);
+      assert.match(page.body, /src\/gateway\/server\.test\.ts/);
+      assert.ok(page.citations.length >= 1, "Deep-dive page must have verified file:line citations");
+    } finally {
+      vault.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
