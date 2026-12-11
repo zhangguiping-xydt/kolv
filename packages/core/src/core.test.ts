@@ -1037,6 +1037,15 @@ test("Multi-language generalization: Python, Go, Rust, Java, C++ profiles, co-ch
     assert.deepEqual(dossier.testFiles, ["engine/scheduler/test_runner.py"]);
     assert.ok(dossier.topFiles[0]!.exports.includes("dispatch_job"));
     assert.ok(dossier.topFiles[0]!.boundaryLines.some((b) => b.text.includes("raise ValueError")));
+
+    // 5. Top-level tests/ directory with >30 files must NOT drop alphabetically-late matches before relevance scoring
+    fs.mkdirSync(path.join(repoDir, "tests"), { recursive: true });
+    for (let i = 0; i < 30; i++) {
+      fs.writeFileSync(path.join(repoDir, "tests", `test_${String(i).padStart(2, "0")}_other.py`), "def test_x(): pass\n", "utf8");
+    }
+    fs.writeFileSync(path.join(repoDir, "tests", "test_wal_recovery.py"), "def test_wal(): pass\n", "utf8");
+    const walDossier = inspectSubsystemDeep(repoDir, "engine/storage");
+    assert.equal(walDossier.testFiles[0], "tests/test_wal_recovery.py", "Top-level tests/ scoring must find late-alphabet matching test");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

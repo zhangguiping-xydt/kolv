@@ -365,6 +365,21 @@ test("HTTP /api/attach-project safely writes MCP & managed AI rules and blocks h
     const claudeMd = fs.readFileSync(path.join(tmpProject, "CLAUDE.md"), "utf8");
     assert.ok(claudeMd.includes("# User Rules"), "User prose must be preserved");
     assert.ok(claudeMd.includes("<!-- KOLV-MEMORY:START -->"), "Managed block must be inserted");
+
+    // Verify /api/compile/subsystem and /api/memory/distill-git return HTTP 400 (not 500) on invalid/traversal paths
+    const badSub = await fetch(`${url}/api/compile/subsystem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repoDir: tmpProject, subsystem: "../etc" }),
+    });
+    assert.equal(badSub.status, 400);
+
+    const badGit = await fetch(`${url}/api/memory/distill-git`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repoDir: tmpProject }),
+    });
+    assert.equal(badGit.status, 400);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     fs.rmSync(tmpVault, { recursive: true, force: true });

@@ -1158,12 +1158,20 @@ async function handleApi(
     const autoMergeClean = body.autoMergeClean === true;
     const runtime = sanitizeRuntimeOptions(body.runtime);
     const payload = await withVaultWriteLock(active.dir, async () => {
-      const result = await distillGitHistory(vault, (body.repoDir as string).trim(), {
-        maxCommits,
-        autoMergeClean,
-        runtime,
-      });
-      return { ...result, graph: vault.getGraph() };
+      try {
+        const result = await distillGitHistory(vault, (body.repoDir as string).trim(), {
+          maxCommits,
+          autoMergeClean,
+          runtime,
+        });
+        return { ...result, graph: vault.getGraph() };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/Not a Git repository|ENOENT|not found|Invalid/i.test(msg)) {
+          throw new HttpError(400, msg);
+        }
+        throw err;
+      }
     });
     sendJson(res, 200, payload);
     return;
@@ -1182,13 +1190,21 @@ async function handleApi(
     const autoMergeClean = body.autoMergeClean === true;
     const runtime = sanitizeRuntimeOptions(body.runtime);
     const payload = await withVaultWriteLock(active.dir, async () => {
-      const result = await compileSubsystemDeepPage(
-        vault,
-        (body.repoDir as string).trim(),
-        (body.subsystem as string).trim(),
-        { maxCommits, autoMergeClean, runtime }
-      );
-      return { ...result, graph: vault.getGraph() };
+      try {
+        const result = await compileSubsystemDeepPage(
+          vault,
+          (body.repoDir as string).trim(),
+          (body.subsystem as string).trim(),
+          { maxCommits, autoMergeClean, runtime }
+        );
+        return { ...result, graph: vault.getGraph() };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/Invalid subsystem path|not found|escapes repository root|ENOENT|Not a Git repository/i.test(msg)) {
+          throw new HttpError(400, msg);
+        }
+        throw err;
+      }
     });
     sendJson(res, 200, payload);
     return;

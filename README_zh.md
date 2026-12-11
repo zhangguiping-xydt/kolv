@@ -105,25 +105,30 @@ pnpm serve
 kolv serve [--port 4789] [--vault <dir>]               # 启动本地 Web Studio（仅监听 127.0.0.1）
 kolv attach [dir] [--vault <dir>] [--no-claude-md]     # 编译仓库并自动写入 MCP 配置与 CLAUDE.md
 kolv pack <task> [--vault <dir>] [--budget 3000]       # 按任务与 Token 预算打包高密度上下文
-kolv distill [dir] [--vault <dir>] [--sessions]        # 从 Git 历史或本机 Claude/Codex 对话提炼避坑规则（自动脱敏）
+kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] # 挖掘 Git 故障热点/共现耦合或本机 AI 对话（自动脱敏）
+kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept]     # 深度编译指定子系统（不变量、高危文件与 file:line 边界）
 kolv drift [dir] [--vault <dir>] [--base <git-ref>]    # 基于 git diff 检测受影响的过时百科词条
 kolv watch [dir] [--vault <dir>]                       # 后台静默监听变更并自动合入无冲突更新
 kolv init [dir] [--schema personal|codebase] [--no-git]# 初始化本地 Markdown 知识库
 kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] [--auto-accept] [--ci-report <file>]
 kolv review [--accept <id> [--force] | --reject <id>]  # 终端审核暂存 Diff 提案
 kolv search <query> [--vault <dir>]                    # SQLite FTS5 + 384 维向量 RRF 混合检索
-kolv mcp [vaultDir | --vault <dir>]                    # 启动标准 Stdio MCP Server（6 个工具）
+kolv mcp [vaultDir | --vault <dir>]                    # 启动标准 Stdio MCP Server（8 个工具，原生兼容 Codex / Claude）
 ```
 
-### 内置 6 个 MCP 工具（`@kolv/mcp`）
+### 内置 8 个 MCP 工具（`@kolv/mcp`，声明 `readOnlyHint` 注解）
 
-可直接在界面左下角点 **`使用与连接 AI`** 自动写入项目配置、运行 `npx kolv attach .`，或手动添加：
+可直接在界面左下角点 **`使用与连接 AI`** 自动写入项目配置、运行 `npx kolv attach .`，或一行命令手动接入：
 
 ```bash
+# Claude Code
 claude mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
+
+# OpenAI Codex CLI（7 个只读工具已声明 readOnlyHint: true，只读沙箱免审批丝滑调用）
+codex mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
 ```
 
-内置工具：`kolv_search`、`kolv_read_page`、`kolv_graph_neighbors`、`kolv_list_contradictions`、`kolv_propose_knowledge`、`kolv_get_context_pack`。
+内置工具（跨语言支持 TS/JS、Python、Go、Rust、Java/Kotlin、C/C++、Swift、Ruby、PHP）：`kolv_search`、`kolv_read_page`、`kolv_graph_neighbors`、`kolv_list_contradictions`、`kolv_propose_knowledge`、`kolv_get_context_pack`、`kolv_mine_hotspots`（热力榜 + 共现耦合）、`kolv_inspect_subsystem`（按需子系统深潜与测试发现）。
 
 ### 支持的模型与本机加密权限持久化
 
@@ -145,13 +150,13 @@ claude mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
 ## 安全与质量保障
 
 - **严格本地优先安全设计**：仅监听 `127.0.0.1` 并做 `Host`/`Origin`/`Sec-Fetch-Site` 跨站防护、全跳转链路 DNS 级 SSRF 拦截、`0600` 本机凭证持久化与服务端密钥注入、按库 FIFO 异步写锁、中英文密码与服务器 IP 自动脱敏、严格工作区白名单源码预览。详见 [SECURITY.md](./SECURITY.md)。
-- **持续集成与自动化回归**：覆盖 `@kolv/core`、`@kolv/mcp`、`kolv` CLI/HTTP 共 **19 项自动化测试**（Node 22 & 24 CI 门禁）。详见 [CHANGELOG.md](./CHANGELOG.md)。
+- **持续集成与自动化回归**：覆盖 `@kolv/core`、`@kolv/mcp`、`kolv` CLI/HTTP 共 **21+ 项自动化测试**（Node 22 & 24 CI 门禁）。详见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ---
 
 ## 路线图
 
-- [x] **v0.1**：本地知识编译与 DeepWiki 内核、SQLite FTS5 + 384 维/神经向量 RRF、智能自动合入 + 矛盾 Diff 审核箱、行号级原文溯源直读、本机 AI 对话脱敏提炼、「使用与连接 AI」（全场景 Context Pack + 一键自动接入 MCP）、6 工具原生 MCP Server、`0600` 本机凭证存储、按库写锁、中英双语暗黑旗舰 UI
+- [x] **v0.1**：多语言知识编译与 DeepWiki 内核、数据驱动 Git 故障雷达/共现耦合、子系统按需深潜（`kolv deep`）、SQLite FTS5 + 384 维/神经向量 RRF、智能自动合入 + 矛盾 Diff 审核箱、行号级原文溯源直读、本机 AI 对话脱敏提炼、「使用与连接 AI」（全场景 Context Pack + 一键自动接入 Claude/Cursor/Codex）、8 工具原生 MCP Server（`readOnlyHint` 注解）、`0600` 本机凭证存储、按库写锁、中英双语暗黑旗舰 UI
 - [ ] **v0.2**：Tree-sitter WASM 完整 AST 调用图、快/强模型分级调度、官方 GitHub Action PR 审阅机器人
 - [ ] **v0.3**：Tauri v2 签名桌面端安装包（macOS / Windows / Linux）与浏览器一键剪藏插件
 - [ ] **v1.0**：团队私有化自托管模式、飞书 / Confluence / Notion / Slack 企业级连接器

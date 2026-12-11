@@ -89,7 +89,8 @@ function readHeadUtf8(fullPath: string, maxBytes = 96 * 1024): string {
 function walkSubsystemFiles(
   rootDir: string,
   subDir: string,
-  maxFiles = 400
+  maxFiles = 400,
+  maxTestFiles = 25
 ): { prodFiles: Array<{ fullPath: string; relPath: string }>; testFiles: string[] } {
   const prodFiles: Array<{ fullPath: string; relPath: string }> = [];
   const testFiles: string[] = [];
@@ -120,7 +121,7 @@ function walkSubsystemFiles(
       const fullPath = path.join(cur.dir, entry.name);
       const relPath = path.relative(rootDir, fullPath).replace(/\\/g, "/");
       if (isTestFilePath(relPath)) {
-        if (testFiles.length < 25) testFiles.push(relPath);
+        if (testFiles.length < maxTestFiles) testFiles.push(relPath);
       } else if (prodFiles.length < maxFiles) {
         prodFiles.push({ fullPath, relPath });
       }
@@ -195,8 +196,16 @@ export function inspectSubsystemDeep(
     const discovered: Array<{ rel: string; score: number }> = [];
     for (const rootRel of externalTestRoots) {
       const fullTestRoot = path.join(repoRoot, rootRel);
-      if (!fs.existsSync(fullTestRoot) || !fs.statSync(fullTestRoot).isDirectory()) continue;
-      const extWalk = walkSubsystemFiles(repoRoot, fullTestRoot, 200);
+      if (!fs.existsSync(fullTestRoot)) continue;
+      let realTestRoot: string;
+      try {
+        realTestRoot = fs.realpathSync(fullTestRoot);
+      } catch {
+        continue;
+      }
+      if (realTestRoot !== repoRoot && !realTestRoot.startsWith(repoRoot + path.sep)) continue;
+      if (!fs.statSync(realTestRoot).isDirectory()) continue;
+      const extWalk = walkSubsystemFiles(repoRoot, realTestRoot, 200, 400);
       for (const tf of extWalk.testFiles) {
         const lower = tf.toLowerCase();
         let score = 0;

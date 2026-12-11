@@ -119,31 +119,38 @@ Measured locally on Apple Silicon (Node 24, zero-key static compilation + embedd
 kolv serve [--port 4789] [--vault <dir>]               # Launch local Studio UI (127.0.0.1 only)
 kolv attach [dir] [--vault <dir>] [--no-claude-md]     # Compile repo, wire .mcp.json/.cursor/mcp.json & CLAUDE.md
 kolv pack <task> [--vault <dir>] [--budget 3000]       # Assemble a token-budgeted Context Pack for any AI
-kolv distill [dir] [--vault <dir>] [--sessions]        # Distill Git history or local Claude/Codex sessions (redacted)
+kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] # Mine Git hotspots/co-change coupling or local AI sessions (redacted)
+kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept]     # Deep-compile a subsystem (invariants, churn, file:line boundaries)
 kolv drift [dir] [--vault <dir>] [--base <git-ref>]    # Report wiki pages impacted by git changes
 kolv watch [dir] [--vault <dir>]                       # Silently watch files & auto-merge clean updates
 kolv init [dir] [--schema personal|codebase] [--no-git]# Initialize a new Markdown vault
 kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] [--auto-accept] [--ci-report <file>]
 kolv review [--accept <id> [--force] | --reject <id>]  # Review pending diff proposals from terminal
 kolv search <query> [--vault <dir>]                    # Hybrid FTS5 + 384d vector RRF search
-kolv mcp [vaultDir | --vault <dir>]                    # Start stdio MCP server (6 tools)
+kolv mcp [vaultDir | --vault <dir>]                    # Start stdio MCP server (8 tools, Codex/Claude ready)
 ```
 
-### 6 Built-in MCP Tools (`@kolv/mcp`)
+### 8 Built-in MCP Tools (`@kolv/mcp`, with `readOnlyHint` annotations)
 
 Use the in-app **`Use & Connect AI`** modal (1-click project auto-attach), run `npx kolv attach .`, or register manually:
 
 ```bash
+# Claude Code
 claude mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
+
+# OpenAI Codex CLI (all 7 read-only tools auto-run smoothly with readOnlyHint: true)
+codex mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
 ```
 
-Exposed MCP tools:
+Exposed MCP tools (language-agnostic across TS/JS, Python, Go, Rust, Java/Kotlin, C/C++, Swift, Ruby, PHP):
 - `kolv_search` — Hybrid FTS5 + semantic vector RRF search
 - `kolv_read_page` — Read full Markdown entry, links, backlinks, and citations
 - `kolv_graph_neighbors` — Traverse 1-hop knowledge graph neighborhood
 - `kolv_list_contradictions` — List active unresolved contradiction alerts
 - `kolv_propose_knowledge` — Stage new findings/gotchas into the human Diff Review Inbox
 - `kolv_get_context_pack` — Assemble a task-scoped, token-budgeted Context Pack
+- `kolv_mine_hotspots` — Mine recent Git fix-churn hotspots, cross-file co-change coupling, and data-driven commit clusters
+- `kolv_inspect_subsystem` — On-demand subsystem deep inspection (high-churn files, language-aware `file:line` boundaries, and local test discovery)
 
 ### Supported Models & Local Credential Persistence
 
@@ -164,8 +171,8 @@ Works out of the box with the **Zero-Key Offline Compiler & Built-in Local Seman
 ```text
 kolv/
 ├── packages/
-│   ├── core/   # Modular compiler (llm / llm-client / qa), codebase analyzer, ingestors, SQLite FTS5+Vec, Diff Gate, credentials (0600)
-│   ├── mcp/    # Standard stdio MCP server (6 tools, auto cross-process disk refresh)
+│   ├── core/   # Multi-language compiler (TS/JS/Py/Go/Rust/JVM/C++), co-change hotspot miner, subsystem deep-dive, SQLite FTS5+Vec, Diff Gate, credentials (0600)
+│   ├── mcp/    # Standard stdio MCP server (8 tools with ToolAnnotations for Codex/Claude, auto cross-process disk refresh)
 │   ├── cli/    # CLI + loopback HTTP/SSE server with per-vault FIFO write lock & safe citation preview
 │   └── web/    # Dark-mode Studio UI (Live-Growing Graph, Wiki + Citation Pinning, Diff Inbox, Compile & Ask, Use & Connect AI, EN/ZH)
 ├── apps/
