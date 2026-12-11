@@ -139,7 +139,26 @@ export async function compileSourceToCandidates(
 
   const existingTitles = existingPages.map((p) => `[[${p.slug}]] (${p.title} - ${p.summary})`).join("\n");
 
+  // Surface full body excerpts of the top 3 most relevant existing pages so incremental updates
+  // preserve every uncontradicted fact (owners, timelines, unchanged decisions) instead of dropping them.
+  const sourceTerms = extractContentTerms(`${source.name}\n${source.text.slice(0, 4000)}`);
+  const relevantExistingContext = existingPages
+    .map((p) => {
+      const pageTerms = extractContentTerms(`${p.title} ${p.summary} ${p.body.slice(0, 2000)}`);
+      let overlap = 0;
+      for (const term of sourceTerms) {
+        if (pageTerms.has(term)) overlap++;
+      }
+      return { page: p, overlap };
+    })
+    .filter((item) => item.overlap >= 2 || existingPages.length <= 3)
+    .sort((a, b) => b.overlap - a.overlap)
+    .slice(0, 3)
+    .map(({ page: p }) => `### Existing Page [[${p.slug}]] (${p.title})\n${safeTruncate(p.body, 3200)}`)
+    .join("\n\n");
+
   const isZh = runtime?.language === "zh";
+  const citationsHeading = isZh ? "## 原文溯源引用" : "## Sources & Citations";
   const systemPrompt = [
     "You are Kolv, a Local-First AI Knowledge Compiler.",
     `Vault schema: ${config.schema}.`,
@@ -150,8 +169,8 @@ export async function compileSourceToCandidates(
     "Rules:",
     "1. Use [[slug]] wikilinks to connect to existing pages whenever relevant.",
     "2. Include a Mermaid diagram (```mermaid ... ```) whenever visualizing architecture, data flow, or concept hierarchy adds clarity.",
-    "3. Every key claim must have an inline citation [^1], [^2], etc., backed by a '## Sources & Citations' section in format: - [^1] Source Name | Location | \"Exact excerpt\"",
-    "4. Compare carefully against existing pages. If the new source contradicts an existing claim, record it in `contradictions`.",
+    `3. Every key claim must have an inline citation [^1], [^2], etc., backed by a '${citationsHeading}' section in format: - [^1] Source Name | Location | "Exact excerpt"`,
+    "4. Compare carefully against Existing Page Contents below. When updating an existing page, PRESERVE all non-conflicting facts, owners, timelines, and unchanged decisions verbatim; ONLY update or supersede claims directly contradicted by the new source, and record every conflict in `contradictions`.",
     "5. Output ONLY valid JSON matching: { \"pages\": [ { \"targetSlug\": string, \"title\": string, \"category\": string, \"tags\": string[], \"summary\": string, \"reason\": string, \"body\": string, \"contradictions\": [ { \"severity\": \"high\"|\"medium\", \"existingClaim\": string, \"newClaim\": string, \"sourceRef\": string, \"explanation\": string } ], \"citations\": [ { \"id\": string, \"source\": string, \"location\": string, \"excerpt\": string } ] } ] }",
   ].join("\n");
 
@@ -162,6 +181,7 @@ export async function compileSourceToCandidates(
     "",
     "Existing Vault Pages:",
     existingTitles || "(empty vault)",
+    ...(relevantExistingContext ? ["", "Relevant Existing Page Contents (preserve non-conflicting facts when updating):", relevantExistingContext] : []),
     "",
     "Raw Source Content:",
     safeTruncate(source.text, 24_000),
@@ -847,7 +867,16 @@ function compileLocallyHeuristic(
     .map((l) => l.trim())
     .filter(Boolean);
   const bullets = plainLines
-    .filter((l) => l.length > 24 && !l.startsWith("---") && !/^#{1,6}\s+/.test(l) && !/^(?:`{3,}|~{3,})/.test(l))
+    .filter(
+      (l) =>
+        l.length > 24 &&
+        !l.startsWith("---") &&
+        !/^#{1,6}\s+/.test(l) &&
+        !/^(?:`{3,}|~{3,})/.test(l) &&
+        !/^<[a-zA-Z!/]/.test(l) &&
+        !/^\[!\[/.test(l) &&
+        !/^!\[/.test(l)
+    )
     .slice(0, 6);
 
   const lowerText = source.text.toLowerCase();

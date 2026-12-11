@@ -342,7 +342,7 @@ export async function callLLM(
     const res = await fetch(`${endpointBase}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(90_000),
       body: JSON.stringify({
         model: targetModel,
         stream: false,
@@ -375,7 +375,7 @@ export async function callLLM(
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
         },
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(90_000),
         body: JSON.stringify({
           model: targetModel,
           instructions: systemPrompt,
@@ -415,7 +415,7 @@ export async function callLLM(
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(90_000),
       body: JSON.stringify(bodyPayload),
     });
 
@@ -452,7 +452,7 @@ export async function callLLM(
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
       },
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(90_000),
       body: JSON.stringify({
         model: targetModel,
         max_tokens: 4096,
@@ -476,7 +476,7 @@ export async function callLLM(
         "Content-Type": "application/json",
         "x-goog-api-key": apiKey,
       },
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(90_000),
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],

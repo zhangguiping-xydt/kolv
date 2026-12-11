@@ -965,10 +965,28 @@ async function ingestGenericUrl(url: string, explicitTitle?: string): Promise<In
 
   if (ct.includes("text/plain") || ct.includes("text/markdown") || ct.includes("application/json")) {
     const text = rawText.slice(0, 60_000);
+    // Extract human-readable title from Markdown heading or clean URL segments (never use raw https://... as title)
+    const headingMatch = text.match(/^(?:#{1,3})\s+([^\r\n]{3,90})/m);
+    let derivedTitle = headingMatch?.[1]?.replace(/[*`[\]]/g, "").trim();
+    if (!derivedTitle) {
+      try {
+        const parsed = new URL(url);
+        const segs = parsed.pathname.split("/").filter(Boolean);
+        if (parsed.hostname === "raw.githubusercontent.com" && segs.length >= 2) {
+          derivedTitle = `${segs[1]} · ${segs[segs.length - 1]}`;
+        } else if (segs.length > 0) {
+          derivedTitle = `${parsed.hostname} · ${segs[segs.length - 1]}`;
+        } else {
+          derivedTitle = parsed.hostname;
+        }
+      } catch {
+        derivedTitle = url;
+      }
+    }
     return {
       id: `url-${sha256(url)}`,
       kind: "url",
-      name: explicitTitle?.trim() || url,
+      name: explicitTitle?.trim() || derivedTitle || url,
       origin: url,
       contentHash: sha256(text),
       text,

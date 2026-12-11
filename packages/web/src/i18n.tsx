@@ -484,7 +484,7 @@ const ZH: Record<I18nKey, string> = {
   unsavedLeaveConfirm: "当前有未保存的 Markdown 修改，确认放弃并离开吗？",
   toggleCitationsPanel: "引用与双链",
   graphEmptyTitle: "当前知识库尚无已编译词条",
-  graphEmptyDesc: "前往「编译与问答」或直接拖入 PDF / Markdown 文件，即可生成交互式知识图谱。",
+  graphEmptyDesc: "前往「导入与问答」或直接拖入 PDF / Markdown 文件，即可生成交互式知识图谱。",
   // Onboarding & Local Source Discovery
   importLocalSourcesBtn: "导入本地资料",
   onboardingTitle: "导入本地代码库与笔记（自主勾选）",

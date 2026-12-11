@@ -112,6 +112,55 @@ export function MarkdownContent({
       continue;
     }
 
+    // GFM Markdown pipe tables (| Col 1 | Col 2 | \n | --- | --- |)
+    if (
+      line.includes("|") &&
+      i + 1 < lines.length &&
+      /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(lines[i + 1])
+    ) {
+      const splitRow = (raw: string) =>
+        raw
+          .trim()
+          .replace(/^\|/, "")
+          .replace(/\|$/, "")
+          .split("|")
+          .map((cell) => cell.trim());
+      const headers = splitRow(line);
+      i += 2; // skip header + separator line
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        rows.push(splitRow(lines[i]));
+        i++;
+      }
+      blocks.push(
+        <div key={`tbl-${i}`} className="my-4 overflow-x-auto rounded-xl border border-white/10 bg-zinc-950/60">
+          <table className={`w-full border-collapse text-left ${compact ? "text-[11px]" : "text-xs"}`}>
+            <thead>
+              <tr className="border-b border-white/10 bg-white/[0.03] text-zinc-200">
+                {headers.map((h, hIdx) => (
+                  <th key={hIdx} className="px-3.5 py-2 font-semibold">
+                    {inline(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/6 text-zinc-300">
+              {rows.map((row, rIdx) => (
+                <tr key={rIdx} className="hover:bg-white/[0.02]">
+                  {headers.map((_, cIdx) => (
+                    <td key={cIdx} className="px-3.5 py-2 align-top leading-relaxed">
+                      {inline(row[cIdx] ?? "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
     // Callout / blockquote (preserves text on the directive line)
     if (line.startsWith(">")) {
       const quoteLines: string[] = [];

@@ -89,11 +89,24 @@ export function CompileAskView({
 
   const [compiling, setCompiling] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [logs, setLogs] = useState<Array<{ stage: string; message: string; progress: number }>>([]);
   const [showLogs, setShowLogs] = useState(false);
   const [stagedCount, setStagedCount] = useState<number | null>(null);
   const [autoMergedPages, setAutoMergedPages] = useState<Array<{ slug: string; title: string }>>([]);
   const [compileError, setCompileError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!compiling) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [compiling]);
 
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
@@ -325,6 +338,10 @@ export function CompileAskView({
             : Boolean(noteText.trim());
 
   const latestLog = logs.length > 0 ? logs[logs.length - 1].message : "";
+  const compileWarnings = logs.filter((l) => l.stage === "warn" || l.message.includes("⚠"));
+  const displayProgress = compiling
+    ? Math.min(92, Math.max(progress, Math.round(progress + (90 - progress) * (1 - Math.exp(-elapsedSec / 22)))))
+    : progress;
   const folderName = folderPath ? folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath : "";
 
   return (
@@ -569,16 +586,28 @@ export function CompileAskView({
             {compiling && (
               <>
                 <div className="flex items-center justify-between text-xs text-zinc-300">
-                  <span className="truncate">{latestLog || (isZh ? "处理中..." : "Working...")}</span>
-                  <span className="ml-2 shrink-0 font-mono text-[11px] text-indigo-300">{progress}%</span>
+                  <span className="truncate">
+                    {latestLog || (isZh ? "处理中..." : "Working...")}
+                    {elapsedSec >= 3 && (
+                      <span className="ml-1.5 text-zinc-500">({elapsedSec}s)</span>
+                    )}
+                  </span>
+                  <span className="ml-2 shrink-0 font-mono text-[11px] text-indigo-300">{displayProgress}%</span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/8">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-300"
-                    style={{ width: `${progress}%` }}
+                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-500"
+                    style={{ width: `${displayProgress}%` }}
                   />
                 </div>
               </>
+            )}
+
+            {!compiling && compileWarnings.length > 0 && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-[11px] text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>{compileWarnings[compileWarnings.length - 1].message.replace(/^⚠\s*/, "")}</span>
+              </div>
             )}
 
             {compileError && (
@@ -682,28 +711,36 @@ export function CompileAskView({
           </button>
         </form>
 
-        {/* 1-Click Starter Questions (Vault-Aware!) */}
+        {/* 1-Click Starter Questions (Vault-Aware! Never show Demo RAG questions on empty personal vaults) */}
         <div className="mt-3 flex flex-wrap gap-1.5">
           {(() => {
-            if (vaultId.startsWith("demo-") || pages.length === 0) {
+            if (vaultId.startsWith("demo-")) {
               return [t("suggestedQ1"), t("suggestedQ2"), t("suggestedQ3")];
+            }
+            if (pages.length === 0) {
+              return [];
             }
             const starters: string[] = [];
             const archPage = pages.find((p) => /architecture|架构/i.test(p.slug) || /架构/.test(p.title));
             const rulesPage = pages.find((p) => /learned-rules|gotcha|避坑/i.test(p.slug) || /避坑|踩坑/.test(p.title));
             const guidePage = pages.find((p) => /reading-guide|guide|指南/i.test(p.slug) || /指南/.test(p.title));
+            const shortTitle = (raw: string) => (raw.length > 26 ? `${raw.slice(0, 26)}…` : raw);
             if (archPage) {
-              starters.push(isZh ? `${archPage.title} 里包含哪些核心模块？` : `What are the core modules in ${archPage.title}?`);
+              starters.push(
+                isZh
+                  ? `${shortTitle(archPage.title)} 里包含哪些核心模块？`
+                  : `What are the core modules in ${shortTitle(archPage.title)}?`
+              );
             }
             if (rulesPage) {
               starters.push(isZh ? "我之前排查踩过哪些坑？怎么解决的？" : "What recurring bugs and fixes have I hit?");
             }
             if (guidePage) {
-              starters.push(isZh ? `如何快速上手并启动这个项目？` : `How do I get started and run this project?`);
+              starters.push(isZh ? "如何快速上手并启动这个项目？" : "How do I get started and run this project?");
             }
             for (const p of pages) {
               if (starters.length >= 3) break;
-              const q = isZh ? `总结「${p.title}」的核心要点` : `Summarize key takeaways from "${p.title}"`;
+              const q = isZh ? `总结「${shortTitle(p.title)}」的核心要点` : `Summarize key takeaways from "${shortTitle(p.title)}"`;
               if (!starters.includes(q)) starters.push(q);
             }
             return starters.slice(0, 3);
@@ -713,7 +750,7 @@ export function CompileAskView({
               type="button"
               disabled={asking}
               onClick={() => void submitQuestion(q)}
-              className="rounded-lg border border-white/8 bg-white/[0.025] px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-white/15 hover:text-zinc-200 disabled:opacity-40"
+              className="max-w-full truncate rounded-lg border border-white/8 bg-white/[0.025] px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-white/15 hover:text-zinc-200 disabled:opacity-40"
             >
               {q}
             </button>
@@ -760,12 +797,32 @@ export function CompileAskView({
                       citLines.length > 0
                         ? `${answer.answer}\n\n${isZh ? "原文出处" : "Sources"}:\n${citLines.join("\n")}`
                         : answer.answer;
+                    let ok = false;
                     try {
-                      await navigator.clipboard?.writeText(text);
+                      if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(text);
+                        ok = true;
+                      }
+                    } catch {
+                      ok = false;
+                    }
+                    if (!ok) {
+                      try {
+                        const ta = document.createElement("textarea");
+                        ta.value = text;
+                        ta.style.position = "fixed";
+                        ta.style.opacity = "0";
+                        document.body.appendChild(ta);
+                        ta.select();
+                        ok = document.execCommand("copy");
+                        document.body.removeChild(ta);
+                      } catch {
+                        ok = false;
+                      }
+                    }
+                    if (ok) {
                       setCopiedAnswer(true);
                       window.setTimeout(() => setCopiedAnswer(false), 1800);
-                    } catch {
-                      // ignore clipboard error
                     }
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-indigo-500/40 hover:text-white"
