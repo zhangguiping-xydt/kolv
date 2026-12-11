@@ -284,6 +284,9 @@ export function WikiView({
                   </span>
                 ))}
               </div>
+              {!/^\s*#\s+/.test(page.body) && (
+                <h1 className="mb-4 text-2xl font-bold tracking-tight text-white">{page.title}</h1>
+              )}
               <MarkdownContent
                 markdown={page.body}
                 citations={page.citations}

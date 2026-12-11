@@ -136,7 +136,7 @@ const EN = {
   mcpModalDesc: "Pack focused context for any chat AI (ChatGPT, Claude, Gemini) or auto-connect coding agents via MCP.",
   claudeCodeCli: "Claude Code (1-line CLI)",
   genericMcpConfig: "Cursor / Claude Desktop / Generic MCP",
-  mcpToolsLabel: "6 Built-in MCP Tools:",
+  mcpToolsLabel: "8 Built-in MCP Tools:",
 
   settingsModalTitle: "System Settings · Models, Embeddings & Vaults",
   llmProviderLabel: "LLM Compiler Provider",
@@ -416,7 +416,7 @@ const ZH: Record<I18nKey, string> = {
   mcpModalDesc: "一键打包高密度上下文带给任意网页 AI（ChatGPT / Claude / 豆包 / Gemini），或自动接入 Claude Code / Cursor / Codex。",
   claudeCodeCli: "Claude Code（一行命令接入）",
   genericMcpConfig: "Cursor / Claude Desktop / 通用 MCP 配置",
-  mcpToolsLabel: "内置 6 个 MCP 工具：",
+  mcpToolsLabel: "内置 8 个 MCP 工具：",
 
   settingsModalTitle: "系统设置 · 模型、语义向量与本地知识库",
   llmProviderLabel: "大语言模型引擎（编译与问答）",

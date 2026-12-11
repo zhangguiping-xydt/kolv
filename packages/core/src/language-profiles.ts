@@ -122,7 +122,8 @@ export function isNonProductionFile(relPath: string): boolean {
     lower.startsWith(".vscode/") ||
     lower.startsWith(".idea/") ||
     lower.startsWith(".agents/") ||
-    /(^|\/)(docs?|documentation|examples?|samples?|benchmarks?|assets)\//.test(lower) ||
+    /(^|\/)(docs?|documentation|examples?|samples?|benchmarks?|assets|man\/man\d)\//.test(lower) ||
+    /(^|\/)man\/.*\.[1-8]$/.test(lower) ||
     base === "pnpm-lock.yaml" ||
     base === "package-lock.json" ||
     base === "yarn.lock" ||

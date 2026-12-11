@@ -245,7 +245,14 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
         title: z.string().trim().min(1).max(200).describe("Human-readable page title"),
         category: z.string().trim().min(1).max(80).optional().describe("Category (e.g. Architecture, Gotchas, Concepts)"),
         tags: z.array(z.string().trim().min(1).max(64)).max(32).optional().describe("Tags for discovery"),
-        body: z.string().trim().min(1).max(200_000).describe("Markdown content with [[wikilinks]] and '## Sources & Citations'"),
+        body: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200_000)
+          .describe(
+            "Markdown content starting with '# Title', using [[wikilinks]] and inline [^1] footnotes backed by '## Sources & Citations' lines in format: - [^1] path/to/file | L12 | \"Exact quote\""
+          ),
         reason: z.string().trim().min(1).max(1000).describe("Why this knowledge update is proposed"),
         agentName: z.string().trim().min(1).max(80).optional().describe("Calling agent identifier (e.g. Claude Code, Cursor, Codex)"),
       },

@@ -138,7 +138,7 @@ export function MarkdownContent({
             <thead>
               <tr className="border-b border-white/10 bg-white/[0.03] text-zinc-200">
                 {headers.map((h, hIdx) => (
-                  <th key={hIdx} className="px-3.5 py-2 font-semibold">
+                  <th key={hIdx} className="whitespace-nowrap px-3.5 py-2 font-semibold">
                     {inline(h)}
                   </th>
                 ))}
@@ -148,7 +148,12 @@ export function MarkdownContent({
               {rows.map((row, rIdx) => (
                 <tr key={rIdx} className="hover:bg-white/[0.02]">
                   {headers.map((_, cIdx) => (
-                    <td key={cIdx} className="px-3.5 py-2 align-top leading-relaxed">
+                    <td
+                      key={cIdx}
+                      className={`px-3.5 py-2 align-top leading-relaxed ${
+                        cIdx === 0 && headers.length >= 3 ? "min-w-[6.5rem] whitespace-nowrap sm:whitespace-normal" : "break-words"
+                      }`}
+                    >
                       {inline(row[cIdx] ?? "")}
                     </td>
                   ))}
