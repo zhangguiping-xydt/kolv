@@ -703,13 +703,34 @@ test("Agent Memory Compiler: Context Pack token budget, telemetry, harness sync,
     assert.ok(fs.existsSync(sc.targetFile));
     assert.ok(sc.targetFile.endsWith(".cursor/rules/kolv-memory.mdc"));
 
-    // 3. Distill real Git fix commits from this repository into a Review Inbox proposal
-    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-    const distillRes = await distillGitHistory(vault, repoRoot, {
-      maxCommits: 20,
+    // 3. Distill real Git fix commits from an isolated temp repo (works even under CI shallow clones)
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("git", ["-C", tmpRepo, "init"], { stdio: "ignore" });
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Kolv Test",
+      GIT_AUTHOR_EMAIL: "test@kolv.local",
+      GIT_COMMITTER_NAME: "Kolv Test",
+      GIT_COMMITTER_EMAIL: "test@kolv.local",
+    };
+    fs.mkdirSync(path.join(tmpRepo, "src"), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, "src", "db.ts"), "export const wal = true;\n", "utf8");
+    execFileSync("git", ["-C", tmpRepo, "add", "-A"], { stdio: "ignore", env: gitEnv });
+    execFileSync("git", ["-C", tmpRepo, "commit", "--no-verify", "-m", "fix(db): prevent SQLite WAL busy deadlock on concurrent writes"], {
+      stdio: "ignore",
+      env: gitEnv,
+    });
+    fs.writeFileSync(path.join(tmpRepo, "src", "auth.ts"), "export const safe = true;\n", "utf8");
+    execFileSync("git", ["-C", tmpRepo, "add", "-A"], { stdio: "ignore", env: gitEnv });
+    execFileSync("git", ["-C", tmpRepo, "commit", "--no-verify", "-m", "security(auth): redact API key from error logs"], {
+      stdio: "ignore",
+      env: gitEnv,
+    });
+    const distillRes = await distillGitHistory(vault, tmpRepo, {
+      maxCommits: 10,
       runtime: { provider: "local-heuristic", language: "zh" },
     });
-    assert.ok(distillRes.scannedCommits >= 5);
+    assert.ok(distillRes.scannedCommits >= 2);
     assert.ok(distillRes.selectedLessons >= 1);
     assert.ok(distillRes.proposal !== null);
     assert.match(distillRes.proposal!.newContent, /Git 实战踩坑与 Agent 避雷规则/);
