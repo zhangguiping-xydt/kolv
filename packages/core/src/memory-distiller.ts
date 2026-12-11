@@ -469,13 +469,34 @@ export function mineGitHotspots(
     gitArgs.push("--", cleanPrefix);
   }
 
-  const rawLog = execFileSync("git", gitArgs, {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 15_000,
-    maxBuffer: 12 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-  });
+  let rawLog = "";
+  try {
+    rawLog = execFileSync("git", gitArgs, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+      maxBuffer: 12 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+  } catch (err) {
+    const stderr =
+      err && typeof err === "object" && "stderr" in err ? String((err as { stderr?: unknown }).stderr ?? "") : "";
+    const msg = `${err instanceof Error ? err.message : String(err)} ${stderr}`;
+    if (/does not have any commits yet|unknown revision|bad default revision/i.test(msg)) {
+      return {
+        repoDir: resolved,
+        repoName,
+        scannedCommits: 0,
+        matchedLessons: 0,
+        areaHotspots: [],
+        fileHotspots: [],
+        coChangePairs: [],
+        patternClusters: [],
+        commits: [],
+      };
+    }
+    throw err;
+  }
 
   const chunks = rawLog.split(sep).filter((c) => c.trim());
   const commits: ParsedCommit[] = [];

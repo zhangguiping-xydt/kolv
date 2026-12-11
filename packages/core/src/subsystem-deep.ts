@@ -193,8 +193,18 @@ export function inspectSubsystemDeep(
     );
     const subParts = cleanSub.toLowerCase().split("/").filter((s) => s.length >= 3 && s !== "src");
     const externalTestRoots = ["tests", "test", "spec", path.join("src", "test")];
+    // Multi-module Maven/Gradle/Cargo workspaces (e.g. `gson/src/main/java/...` -> `gson/src/test`, `crates/foo/src` -> `crates/foo/tests`)
+    const srcMainIdx = cleanSub.indexOf("/src/main");
+    if (srcMainIdx > 0) {
+      externalTestRoots.unshift(path.join(cleanSub.slice(0, srcMainIdx), "src", "test"));
+    }
+    const subSrcIdx = cleanSub.indexOf("/src");
+    if (subSrcIdx > 0) {
+      externalTestRoots.unshift(path.join(cleanSub.slice(0, subSrcIdx), "tests"));
+    }
+    const uniqueTestRoots = Array.from(new Set(externalTestRoots));
     const discovered: Array<{ rel: string; score: number }> = [];
-    for (const rootRel of externalTestRoots) {
+    for (const rootRel of uniqueTestRoots) {
       const fullTestRoot = path.join(repoRoot, rootRel);
       if (!fs.existsSync(fullTestRoot)) continue;
       let realTestRoot: string;

@@ -63,6 +63,8 @@ const IGNORED_DIRS = new Set([
   "__mocks__",
   "e2e",
   "benchmarks",
+  "doc",
+  "docs",
 ]);
 
 const TIER0_CORE_ROOTS = new Set(["src", "packages", "core", "crates", "server", "cli", "lib", "libs", "services", "api", "internal", "cmd"]);

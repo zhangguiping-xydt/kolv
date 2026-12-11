@@ -637,10 +637,17 @@ export function syncHarnessRules(
   const existing = fs.readFileSync(targetFile, "utf8");
   const startIdx = existing.indexOf(startMarker);
   const endIdx = existing.indexOf(endMarker);
+  const legacyStart = "<!-- kolv:start -->";
+  const legacyEnd = "<!-- kolv:end -->";
+  const legacyStartIdx = existing.indexOf(legacyStart);
+  const legacyEndIdx = existing.indexOf(legacyEnd);
   let nextContent: string;
   if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
     nextContent =
       existing.slice(0, startIdx) + block.trimEnd() + existing.slice(endIdx + endMarker.length);
+  } else if (legacyStartIdx !== -1 && legacyEndIdx !== -1 && legacyEndIdx > legacyStartIdx) {
+    nextContent =
+      existing.slice(0, legacyStartIdx) + block.trimEnd() + existing.slice(legacyEndIdx + legacyEnd.length);
   } else {
     nextContent = existing.trimEnd() + "\n\n" + block;
   }

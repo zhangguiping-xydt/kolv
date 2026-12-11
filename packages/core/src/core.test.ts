@@ -1075,6 +1075,40 @@ test("Multi-language generalization: Python, Go, Rust, Java, C++ profiles, co-ch
       ["app-src"],
       "Changing src/main.rs must NOT falsely flag sibling module `Module: src/exec`"
     );
+
+    // 7. Empty 0-commit Git repository must return empty hotspot report instead of crashing
+    const emptyRepo = path.join(tmpDir, "empty-git");
+    fs.mkdirSync(emptyRepo, { recursive: true });
+    execFileSync("git", ["-C", emptyRepo, "init", "-q"], { stdio: "ignore" });
+    const emptyHotspots = mineGitHotspots(emptyRepo, { maxCommits: 20 });
+    assert.equal(emptyHotspots.scannedCommits, 0);
+    assert.equal(emptyHotspots.matchedLessons, 0);
+
+    // 8. Multi-module Maven/Gradle subproject discovers sibling `<subproject>/src/test`
+    fs.mkdirSync(path.join(repoDir, "billing", "src", "main", "java", "com", "acme"), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, "billing", "src", "test", "java", "com", "acme"), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, "billing", "src", "main", "java", "com", "acme", "InvoiceService.java"),
+      "public class InvoiceService { public void charge() { throw new IllegalStateException(); } }\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "billing", "src", "test", "java", "com", "acme", "InvoiceServiceTest.java"),
+      "public class InvoiceServiceTest {}\n",
+      "utf8"
+    );
+    const javaSub = inspectSubsystemDeep(repoDir, "billing/src/main/java/com/acme");
+    assert.equal(javaSub.testFiles[0], "billing/src/test/java/com/acme/InvoiceServiceTest.java");
+
+    // 9. syncHarnessRules replaces legacy `<!-- kolv:start -->` block in-place (zero duplicate blocks)
+    const { syncHarnessRules } = await import("./index.js");
+    const claudeMdPath = path.join(emptyRepo, "CLAUDE.md");
+    fs.writeFileSync(claudeMdPath, "# Team\n\n<!-- kolv:start -->\nold block\n<!-- kolv:end -->\n", "utf8");
+    syncHarnessRules(emptyRepo, "claude", "## Fresh Kolv Memory");
+    const mergedClaude = fs.readFileSync(claudeMdPath, "utf8");
+    assert.ok(!mergedClaude.includes("<!-- kolv:start -->"), "Legacy kolv:start block must be migrated in-place");
+    assert.equal((mergedClaude.match(/<!-- KOLV-MEMORY:START -->/g) || []).length, 1);
+    assert.ok(mergedClaude.includes("# Team"), "User prose must stay intact");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
