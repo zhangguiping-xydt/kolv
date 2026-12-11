@@ -9,6 +9,7 @@ export * from "./ingestors.js";
 export * from "./llm.js";
 export * from "./vault.js";
 export * from "./demo.js";
+export * from "./language-profiles.js";
 export * from "./memory-compiler.js";
 export * from "./memory-distiller.js";
 export * from "./subsystem-deep.js";

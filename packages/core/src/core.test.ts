@@ -883,8 +883,8 @@ test("Deep Bug-Pattern Hotspot Miner & Subsystem Deep Compiler", async () => {
     assert.equal(report.fileHotspots[0]?.touches, 2);
     assert.ok(!report.fileHotspots.some((f) => f.file.endsWith(".test.ts")), "Test files must be excluded from prod hotspots");
     assert.ok(
-      report.patternClusters.some((c) => c.id === "lifecycle-race-timeout" && c.count >= 2),
-      "Should cluster recurring lifecycle/timeout bug pattern"
+      report.patternClusters.some((c) => (c.id === "gateway" || c.id === "timeout") && c.count >= 2),
+      `Should discover data-driven recurring commit topics, got: ${JSON.stringify(report.patternClusters.map((c) => c.id))}`
     );
 
     // 2. Subsystem deep inspection rejects traversal and surfaces churn + line-numbered boundaries + tests
@@ -914,6 +914,129 @@ test("Deep Bug-Pattern Hotspot Miner & Subsystem Deep Compiler", async () => {
     } finally {
       vault.close();
     }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Multi-language generalization: Python, Go, Rust, Java, C++ profiles, co-change coupling & zero JS hardcoding", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const {
+    analyzeCodebaseDeep,
+    deriveAdaptiveModuleKey,
+    detectRepoDisplayName,
+    extractLanguageApiRoutes,
+    extractLanguageBoundaryLines,
+    extractLanguageSymbols,
+    inspectSubsystemDeep,
+    isTestFilePath,
+    mineGitHotspots,
+  } = await import("./index.js");
+
+  // 1. Cross-language test file detection
+  assert.equal(isTestFilePath("scheduler/test_retry.py"), true);
+  assert.equal(isTestFilePath("scheduler/conftest.py"), true);
+  assert.equal(isTestFilePath("internal/wal/wal_test.go"), true);
+  assert.equal(isTestFilePath("src/test/java/com/acme/OrderServiceTest.java"), true);
+  assert.equal(isTestFilePath("engine/parser_unittest.cpp"), true);
+  assert.equal(isTestFilePath("spec/billing_spec.rb"), true);
+  assert.equal(isTestFilePath("Sources/AuthTests.swift"), true);
+  assert.equal(isTestFilePath("scheduler/retry.py"), false);
+  assert.equal(isTestFilePath("src/main/java/com/acme/billing/OrderService.java"), false);
+
+  // 2. Ecosystem-adaptive module keys
+  assert.equal(deriveAdaptiveModuleKey("internal/raft/node.go"), "internal/raft");
+  assert.equal(deriveAdaptiveModuleKey("cmd/server/main.go"), "cmd/server");
+  assert.equal(deriveAdaptiveModuleKey("src/main/java/com/acme/app/billing/OrderService.java"), "app/billing");
+  assert.equal(deriveAdaptiveModuleKey("billing/src/main/java/com/acme/OrderService.java"), "billing");
+  assert.equal(deriveAdaptiveModuleKey("fastapi/routing/router.py"), "fastapi/routing");
+
+  // 3. Language-specific symbols, routes, and boundary signals
+  const pyCode = `import asyncio\n\n@app.post("/v1/jobs")\nasync def create_job(req):\n    if not req:\n        raise ValueError("empty")\n    return await asyncio.wait_for(run(), timeout=5)\n`;
+  assert.deepEqual(extractLanguageSymbols(pyCode, ".py"), ["create_job"]);
+  assert.deepEqual(extractLanguageApiRoutes(pyCode, ".py"), ["/v1/jobs"]);
+  assert.ok(extractLanguageBoundaryLines(pyCode.split("\n"), ".py").some((b) => b.text.includes("raise ValueError")));
+
+  const goCode = `package wal\nfunc OpenLog(path string) error {\n\tdefer closeAll()\n\tif err != nil {\n\t\tpanic("corrupt")\n\t}\n\treturn nil\n}\n`;
+  assert.deepEqual(extractLanguageSymbols(goCode, ".go"), ["OpenLog"]);
+  assert.ok(extractLanguageBoundaryLines(goCode.split("\n"), ".go").some((b) => b.text.includes("if err != nil")));
+
+  const rustCode = `pub async fn compact_segment() -> Result<(), Error> {\n    let guard = lock.unwrap();\n    if guard.is_empty() { panic!("empty"); }\n    Ok(())\n}\n`;
+  assert.deepEqual(extractLanguageSymbols(rustCode, ".rs"), ["compact_segment"]);
+  assert.ok(extractLanguageBoundaryLines(rustCode.split("\n"), ".rs").some((b) => b.text.includes(".unwrap()")));
+
+  const javaCode = `public class OrderController {\n  @GetMapping("/orders")\n  public List<Order> list() { throw new IllegalStateException("closed"); }\n}\n`;
+  assert.ok(extractLanguageSymbols(javaCode, ".java").includes("OrderController"));
+  assert.deepEqual(extractLanguageApiRoutes(javaCode, ".java"), ["/orders"]);
+
+  // 4. End-to-end Python repository with generic folder name (`repository`), pytest tests, co-change pairs & data-driven clusters
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-py-test-"));
+  const repoDir = path.join(tmpDir, "repository");
+  try {
+    fs.mkdirSync(path.join(repoDir, "engine", "scheduler"), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, "engine", "storage"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "pyproject.toml"), `[project]\nname = "chrono-engine"\nversion = "0.1.0"\n`, "utf8");
+    assert.equal(detectRepoDisplayName(repoDir), "chrono-engine");
+
+    const runGit = (args: string[]) =>
+      execFileSync("git", ["-C", repoDir, ...args], {
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "PyDev",
+          GIT_AUTHOR_EMAIL: "py@example.com",
+          GIT_COMMITTER_NAME: "PyDev",
+          GIT_COMMITTER_EMAIL: "py@example.com",
+        },
+      });
+    runGit(["init", "-q"]);
+
+    fs.writeFileSync(
+      path.join(repoDir, "engine", "scheduler", "runner.py"),
+      `"""Scheduler runner."""\nfrom engine.storage.wal import append_entry\n\nasync def dispatch_job(job):\n    if not job:\n        raise ValueError("missing job")\n    return append_entry(job)\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "engine", "storage", "wal.py"),
+      `def append_entry(entry):\n    try:\n        return str(entry)\n    except OSError as exc:\n        raise RuntimeError("wal write failed") from exc\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "engine", "scheduler", "test_runner.py"),
+      `def test_dispatch():\n    assert True\n`,
+      "utf8"
+    );
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "feat: initial chrono-engine"]);
+
+    // Two co-change fix commits touching both runner.py and wal.py + pytest file
+    fs.appendFileSync(path.join(repoDir, "engine", "scheduler", "runner.py"), `# fix wal flush order\n`);
+    fs.appendFileSync(path.join(repoDir, "engine", "storage", "wal.py"), `# fsync before ack\n`);
+    fs.appendFileSync(path.join(repoDir, "engine", "scheduler", "test_runner.py"), `# add flush test\n`);
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "fix(wal): flush segment before scheduler ack"]);
+
+    fs.appendFileSync(path.join(repoDir, "engine", "scheduler", "runner.py"), `# retry transient wal lock\n`);
+    fs.appendFileSync(path.join(repoDir, "engine", "storage", "wal.py"), `# guard stale wal checkpoint\n`);
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "fix(wal): recover stale checkpoint on scheduler restart"]);
+
+    const analysis = analyzeCodebaseDeep(repoDir);
+    assert.equal(analysis.repoName, "chrono-engine");
+    assert.ok(analysis.moduleEdges.some((e) => e.from === "engine/scheduler" && e.to === "engine/storage"));
+
+    const hotspots = mineGitHotspots(repoDir, { maxCommits: 20 });
+    assert.equal(hotspots.repoName, "chrono-engine");
+    assert.ok(!hotspots.fileHotspots.some((f) => f.file.includes("test_runner.py")), "pytest test_*.py must be excluded from prod hotspots");
+    assert.equal(hotspots.coChangePairs.length, 1, "Should detect co-change pair between runner.py and wal.py");
+    assert.equal(hotspots.coChangePairs[0]?.count, 2);
+    assert.ok(hotspots.patternClusters.some((c) => c.id === "wal" && c.count === 2), "Should inductively cluster 'wal' topic");
+
+    const dossier = inspectSubsystemDeep(repoDir, "engine/scheduler");
+    assert.equal(dossier.repoName, "chrono-engine");
+    assert.deepEqual(dossier.testFiles, ["engine/scheduler/test_runner.py"]);
+    assert.ok(dossier.topFiles[0]!.exports.includes("dispatch_job"));
+    assert.ok(dossier.topFiles[0]!.boundaryLines.some((b) => b.text.includes("raise ValueError")));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

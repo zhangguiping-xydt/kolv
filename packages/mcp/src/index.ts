@@ -372,6 +372,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
               topProdFiles: h.topProdFiles.slice(0, 3),
             })),
             fileHotspots: report.fileHotspots.slice(0, 10),
+            coChangePairs: report.coChangePairs.slice(0, 6),
             patternClusters: report.patternClusters.slice(0, 5).map((cl) => ({
               id: cl.id,
               label: cl.labelEn,

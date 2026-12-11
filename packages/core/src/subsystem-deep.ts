@@ -3,6 +3,14 @@ import path from "node:path";
 import type { KolvVault } from "./vault.js";
 import type { Citation, ReviewProposal } from "./types.js";
 import { resolveEffectiveRepoRoot } from "./codebase-analyzer.js";
+import {
+  SUPPORTED_CODE_EXTENSIONS,
+  buildLanguageAwareExcerpt,
+  detectRepoDisplayName,
+  extractLanguageBoundaryLines,
+  extractLanguageSymbols,
+  isTestFilePath,
+} from "./language-profiles.js";
 import { mineGitHotspots, redactSecrets, type GitHotspotReport } from "./memory-distiller.js";
 import { serializeMarkdown, slugify } from "./markdown.js";
 import { callLLM, formatFriendlyLlmError, resolveProviderSettings, type LLMRuntimeOptions } from "./llm.js";
@@ -26,28 +34,7 @@ const IGNORED_DIRS = new Set([
   "__mocks__",
 ]);
 
-const CODE_EXTS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".py",
-  ".go",
-  ".rs",
-  ".java",
-  ".kt",
-  ".swift",
-  ".rb",
-  ".php",
-  ".c",
-  ".cpp",
-  ".h",
-  ".sql",
-]);
-
-const BOUNDARY_SIGNAL_RE =
-  /\b(throw\s+new|catch\s*\(|process\.exit|AbortController|abort|timeout|setTimeout|clearTimeout|fallback|default[A-Z]|normalize|validate|sanitize|resolvePath|realpath|lock|mutex|retry|reconnect|cleanup|dispose|TODO|FIXME|HACK|XXX|@ts-ignore|@ts-expect-error)\b/;
+const CODE_EXTS = SUPPORTED_CODE_EXTENSIONS;
 
 export interface SubsystemFileInsight {
   relPath: string;
@@ -85,34 +72,6 @@ export interface SubsystemCompileResult {
   message: string;
 }
 
-function isTestFile(relPath: string): boolean {
-  const lower = relPath.toLowerCase();
-  const base = path.basename(lower);
-  return (
-    /(^|\/)(__tests__|tests?|e2e)\//.test(lower) ||
-    /\.(test|spec)\.[a-z0-9]+$/.test(base) ||
-    /_test\.(go|py|rs)$/.test(base)
-  );
-}
-
-function deriveRepoName(resolved: string): string {
-  let repoName = path.basename(resolved);
-  if (/^(?:repository|repo|src|worktree|code)$/i.test(repoName)) {
-    try {
-      const pkgPath = path.join(resolved, "package.json");
-      if (fs.existsSync(pkgPath)) {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { name?: string };
-        if (typeof pkg.name === "string" && pkg.name.trim()) {
-          repoName = pkg.name.trim().replace(/^@[^/]+\//, "");
-        }
-      }
-    } catch {
-      // keep basename
-    }
-  }
-  return repoName;
-}
-
 function readHeadUtf8(fullPath: string, maxBytes = 96 * 1024): string {
   const fd = fs.openSync(fullPath, "r");
   try {
@@ -125,61 +84,6 @@ function readHeadUtf8(fullPath: string, maxBytes = 96 * 1024): string {
   } finally {
     fs.closeSync(fd);
   }
-}
-
-function extractTopExports(content: string): string[] {
-  const found = new Set<string>();
-  const re =
-    /^\s*(?:export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|let|type|interface|enum)\s+([A-Za-z_$][\w$]*)|pub\s+(?:async\s+)?(?:fn|struct|enum|trait)\s+([A-Za-z_][\w]*)|def\s+([A-Za-z_][\w]*)|func\s+(?:\([^)]*\)\s*)?([A-Z][\w]*))/gm;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(content)) !== null) {
-    const name = m[1] || m[2] || m[3] || m[4];
-    if (name && name.length <= 60) found.add(name);
-    if (found.size >= 16) break;
-  }
-  return Array.from(found);
-}
-
-function extractBoundaryLines(lines: string[], limit = 10): Array<{ line: number; text: string }> {
-  const hits: Array<{ line: number; text: string }> = [];
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("import ")) continue;
-    if (BOUNDARY_SIGNAL_RE.test(trimmed)) {
-      hits.push({
-        line: i + 1,
-        text: trimmed.length > 130 ? `${trimmed.slice(0, 127)}...` : trimmed,
-      });
-      if (hits.length >= limit) break;
-    }
-  }
-  return hits;
-}
-
-function buildNumberedExcerpt(lines: string[], maxLines = 42): string {
-  // Skip leading import/comment blocks so the excerpt shows real logic, not 35 lines of imports
-  let start = 0;
-  while (start < Math.min(lines.length, 60)) {
-    const t = lines[start].trim();
-    if (
-      !t ||
-      t.startsWith("import ") ||
-      t.startsWith("from ") ||
-      t.startsWith("//") ||
-      t.startsWith("/*") ||
-      t.startsWith("*") ||
-      t.startsWith("*/") ||
-      t.startsWith("use ")
-    ) {
-      start++;
-      continue;
-    }
-    break;
-  }
-  const slice = lines.slice(start, start + maxLines);
-  return slice
-    .map((l, idx) => `L${start + idx + 1}: ${l.length > 140 ? `${l.slice(0, 137)}...` : l}`)
-    .join("\n");
 }
 
 function walkSubsystemFiles(
@@ -215,7 +119,7 @@ function walkSubsystemFiles(
       if (!CODE_EXTS.has(ext)) continue;
       const fullPath = path.join(cur.dir, entry.name);
       const relPath = path.relative(rootDir, fullPath).replace(/\\/g, "/");
-      if (isTestFile(relPath)) {
+      if (isTestFilePath(relPath)) {
         if (testFiles.length < 25) testFiles.push(relPath);
       } else if (prodFiles.length < maxFiles) {
         prodFiles.push({ fullPath, relPath });
@@ -253,7 +157,7 @@ export function inspectSubsystemDeep(
     throw new Error(`Subsystem path escapes repository root: ${subsystemRelPath}`);
   }
 
-  const repoName = deriveRepoName(repoRoot);
+  const repoName = detectRepoDisplayName(repoRoot);
   const stat = fs.statSync(realTarget);
   const isSingleFile = stat.isFile();
 
@@ -280,6 +184,35 @@ export function inspectSubsystemDeep(
     ? { prodFiles: [{ fullPath: realTarget, relPath: cleanSub }], testFiles: [] }
     : walkSubsystemFiles(repoRoot, realTarget);
 
+  // Many Python/Rust/Java/Ruby repos place tests in top-level `tests/`, `test/`, `spec/`, or `src/test/`
+  // rather than co-locating them next to source files. Discover matching external test files automatically.
+  if (walked.testFiles.length === 0) {
+    const prodStems = new Set(
+      walked.prodFiles.map((f) => path.basename(f.relPath, path.extname(f.relPath)).toLowerCase()).filter((s) => s.length >= 3)
+    );
+    const subParts = cleanSub.toLowerCase().split("/").filter((s) => s.length >= 3 && s !== "src");
+    const externalTestRoots = ["tests", "test", "spec", path.join("src", "test")];
+    const discovered: Array<{ rel: string; score: number }> = [];
+    for (const rootRel of externalTestRoots) {
+      const fullTestRoot = path.join(repoRoot, rootRel);
+      if (!fs.existsSync(fullTestRoot) || !fs.statSync(fullTestRoot).isDirectory()) continue;
+      const extWalk = walkSubsystemFiles(repoRoot, fullTestRoot, 200);
+      for (const tf of extWalk.testFiles) {
+        const lower = tf.toLowerCase();
+        let score = 0;
+        for (const stem of prodStems) {
+          if (lower.includes(stem)) score += 2;
+        }
+        for (const sp of subParts) {
+          if (lower.includes(sp)) score += 1;
+        }
+        discovered.push({ rel: tf, score });
+      }
+    }
+    discovered.sort((a, b) => b.score - a.score || a.rel.localeCompare(b.rel));
+    walked.testFiles.push(...discovered.slice(0, 15).map((d) => d.rel));
+  }
+
   let totalProdLines = 0;
   const scored: Array<{ insight: SubsystemFileInsight; score: number }> = [];
 
@@ -290,14 +223,15 @@ export function inspectSubsystemDeep(
     } catch {
       continue;
     }
+    const ext = path.extname(f.relPath).toLowerCase();
     const lines = raw.split(/\r?\n/);
     totalProdLines += lines.length;
     const churnTouches = churnByFile.get(f.relPath) ?? 0;
-    const exports = extractTopExports(raw);
-    const boundaryLines = extractBoundaryLines(lines, 10);
+    const exports = extractLanguageSymbols(raw, ext, 16);
+    const boundaryLines = extractLanguageBoundaryLines(lines, ext, 10);
     const base = path.basename(f.relPath).toLowerCase();
     const isEntry =
-      /^(index|main|cli|server|gateway|config|daemon|router|runner|store|service|handler)\./.test(base) ? 1 : 0;
+      /^(index|main|cli|server|gateway|config|daemon|router|runner|store|service|handler|lib|mod|__init__|app)\./.test(base) ? 1 : 0;
     const isTinyBarrel = lines.length <= 20 && boundaryLines.length === 0 ? -4 : 0;
     const score =
       churnTouches * 10 +
@@ -315,7 +249,7 @@ export function inspectSubsystemDeep(
         churnTouches,
         exports: exports.slice(0, 12),
         boundaryLines,
-        excerpt: buildNumberedExcerpt(lines, 36),
+        excerpt: buildLanguageAwareExcerpt(lines, ext, 36),
       },
     });
   }

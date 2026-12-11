@@ -2,6 +2,14 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import {
+  SUPPORTED_CODE_EXTENSIONS,
+  deriveAdaptiveModuleKey,
+  detectRepoDisplayName,
+  extractLanguageApiRoutes,
+  extractLanguageSymbols,
+  isTestFilePath,
+} from "./language-profiles.js";
 
 const MAX_READ_FILE_BYTES = 256 * 1024; // 256 KB head read cap per source/manifest/README file
 const MAX_WALK_DEPTH = 20;
@@ -61,25 +69,7 @@ const TIER1_EXTENSION_ROOTS = new Set(["apps", "extensions", "plugins", "modules
 const MAX_TOTAL_FILES = 2500;
 const MAX_FILES_PER_MODULE = 120;
 
-const CODE_EXTENSIONS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".py",
-  ".go",
-  ".rs",
-  ".java",
-  ".kt",
-  ".swift",
-  ".rb",
-  ".php",
-  ".c",
-  ".cpp",
-  ".h",
-  ".sql",
-]);
+const CODE_EXTENSIONS = SUPPORTED_CODE_EXTENSIONS;
 
 export interface AnalyzedFile {
   relPath: string;
@@ -182,7 +172,7 @@ export function analyzeCodebaseDeep(
   }
   const resolved = resolveEffectiveRepoRoot(initialDir);
 
-  const repoName = explicitTitle?.trim() || path.basename(resolved);
+  const repoName = explicitTitle?.trim() || detectRepoDisplayName(resolved);
   const languages: Record<string, number> = {};
   const manifests: string[] = [];
   const packageNameToModule = new Map<string, string>();
@@ -225,8 +215,8 @@ export function analyzeCodebaseDeep(
     }
 
     if (!CODE_EXTENSIONS.has(ext)) return true;
-    // Skip unit test files so large test suites do not crowd out production architecture
-    if (/\.(test|spec)\.[a-z]+$/i.test(base) || /_test\.(go|py|rs)$/i.test(base)) return true;
+    // Skip unit test files across all languages so large test suites do not crowd out production architecture
+    if (isTestFilePath(relPath)) return true;
 
     const modKey = deriveModuleKey(relPath);
     const curCount = moduleCounts.get(modKey) ?? 0;
@@ -489,15 +479,7 @@ export function analyzeCodebaseDeep(
 }
 
 function deriveModuleKey(relPath: string): string {
-  const segs = relPath.split("/");
-  if (segs.length === 1) return "root";
-  if (["packages", "apps", "services", "libs", "crates", "extensions"].includes(segs[0]) && segs.length >= 2) {
-    return `${segs[0]}/${segs[1]}`;
-  }
-  if (segs[0] === "src" && segs.length >= 3) {
-    return `${segs[0]}/${segs[1]}`;
-  }
-  return segs[0];
+  return deriveAdaptiveModuleKey(relPath);
 }
 
 /**
@@ -571,15 +553,8 @@ export function stripCommentsPreserveLines(content: string, ext: string): string
 
 function extractSymbols(content: string, ext = ".ts"): string[] {
   const clean = stripCommentsPreserveLines(content, ext);
-  const symbols = new Set<string>();
-  const regex =
-    /(?:export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function|class|const|interface|type|enum)\s+|pub(?:\(crate\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type)\s+|func\s+(?:\([^)]+\)\s+)?|def\s+|class\s+)([A-Za-z_][A-Za-z0-9_]*)/g;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(clean)) !== null) {
-    if (m[1] && m[1].length > 1) symbols.add(m[1]);
-    if (symbols.size >= 16) break;
-  }
-  // Also capture explicit named re-export lists: `export { Foo, Bar as Baz }`
+  const symbols = new Set<string>(extractLanguageSymbols(clean, ext, 16));
+  // Also capture explicit named JS/TS re-export lists: `export { Foo, Bar as Baz }`
   if (symbols.size < 16 && [".ts", ".tsx", ".js", ".jsx", ".mjs"].includes(ext)) {
     for (const block of clean.matchAll(/^[ \t]*export[ \t]+(?:type[ \t]+)?\{([^};'"`]{1,320})\}/gm)) {
       for (const item of block[1].split(",")) {
@@ -598,14 +573,7 @@ function extractSymbols(content: string, ext = ".ts"): string[] {
 
 function extractApiRoutes(content: string, ext = ".ts"): string[] {
   const clean = stripCommentsPreserveLines(content, ext);
-  const routes = new Set<string>();
-  const regex = /(?:pathname\s*===\s*|app\.(?:get|post|put|patch|delete)\s*\(\s*|router\.(?:get|post|put|patch|delete)\s*\(\s*)["'`](\/api\/[^"'`]+|\/[a-zA-Z0-9_/:.-]+)["'`]/g;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(clean)) !== null) {
-    if (m[1]) routes.add(m[1]);
-    if (routes.size >= 10) break;
-  }
-  return Array.from(routes);
+  return extractLanguageApiRoutes(clean, ext, 10);
 }
 
 function extractImports(content: string, ext: string): string[] {
@@ -646,6 +614,23 @@ function extractImports(content: string, ext: string): string[] {
       for (const m of block[1].matchAll(/^[ \t]*(?:[A-Za-z0-9_.]+\s+)?"([^"\r\n]+)"/gm)) {
         if (m[1]) imports.add(m[1]);
       }
+    }
+  } else if ([".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"].includes(ext)) {
+    // Local relative includes: #include "foo/bar.h"
+    for (const m of clean.matchAll(/^[ \t]*#include[ \t]+"([^"\r\n]+)"/gm)) {
+      if (m[1]) imports.add(m[1]);
+    }
+  } else if ([".java", ".kt", ".kts", ".scala"].includes(ext)) {
+    for (const m of clean.matchAll(/^[ \t]*import[ \t]+(?:static[ \t]+)?([A-Za-z0-9_.]+)/gm)) {
+      if (m[1]) imports.add(m[1]);
+    }
+  } else if (ext === ".rb") {
+    for (const m of clean.matchAll(/^[ \t]*require_relative[ \t]+["']([^"'\r\n]+)["']/gm)) {
+      if (m[1]) imports.add(m[1]);
+    }
+  } else if (ext === ".php") {
+    for (const m of clean.matchAll(/^[ \t]*use[ \t]+([A-Za-z0-9_\\]+)/gm)) {
+      if (m[1]) imports.add(m[1]);
     }
   }
   return Array.from(imports);
@@ -742,6 +727,48 @@ function resolveImportTargets(
       const subDir = imp.slice(goModulePath.length + 1);
       const targetMod = deriveModuleKey(`${subDir}/main.go`);
       if (targetMod) resolved.add(`mod:${targetMod}`);
+      continue;
+    }
+
+    // C/C++ local #include "foo/bar.h"
+    if ([".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"].includes(ext)) {
+      const relCand = path.posix.normalize(path.posix.join(fromDir, imp));
+      const directCand = [relCand, imp, `include/${imp}`, `src/${imp}`].find((c) => fileSet.has(c));
+      if (directCand) resolved.add(directCand);
+      continue;
+    }
+
+    // Ruby require_relative "foo/bar"
+    if (ext === ".rb") {
+      const joined = path.posix.normalize(path.posix.join(fromDir, imp));
+      const match = [joined, `${joined}.rb`].find((c) => fileSet.has(c));
+      if (match) resolved.add(match);
+      continue;
+    }
+
+    // Java / Kotlin / Scala package imports matched by trailing path segments
+    if ([".java", ".kt", ".kts", ".scala"].includes(ext)) {
+      const asPath = imp.replace(/\./g, "/");
+      const suffix = `${asPath}${ext}`;
+      for (const candidate of fileSet) {
+        if (candidate.endsWith(`/${suffix}`) || candidate === suffix) {
+          resolved.add(candidate);
+          break;
+        }
+      }
+      continue;
+    }
+
+    // PHP PSR-4 namespace imports (`App\Services\Billing`)
+    if (ext === ".php") {
+      const parts = imp.replace(/^\\+/, "").split("\\");
+      const tail = `${parts.slice(-2).join("/")}.php`;
+      for (const candidate of fileSet) {
+        if (candidate.endsWith(`/${tail}`) || candidate === tail) {
+          resolved.add(candidate);
+          break;
+        }
+      }
     }
   }
   return Array.from(resolved);

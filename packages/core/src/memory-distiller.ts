@@ -5,6 +5,11 @@ import path from "node:path";
 import type { KolvVault } from "./vault.js";
 import type { ReviewProposal } from "./types.js";
 import { resolveEffectiveRepoRoot } from "./codebase-analyzer.js";
+import {
+  deriveAdaptiveModuleKey,
+  detectRepoDisplayName,
+  isNonProductionFile,
+} from "./language-profiles.js";
 import { serializeMarkdown, slugify } from "./markdown.js";
 import { callLLM, formatFriendlyLlmError, resolveProviderSettings, type LLMRuntimeOptions } from "./llm.js";
 
@@ -36,6 +41,13 @@ export interface GitBugPatternCluster {
   commits: Array<{ sha: string; date: string; subject: string; files: string[] }>;
 }
 
+export interface GitCoChangePair {
+  fileA: string;
+  fileB: string;
+  count: number;
+  sampleShas: string[];
+}
+
 export interface GitHotspotReport {
   repoDir: string;
   repoName: string;
@@ -43,6 +55,7 @@ export interface GitHotspotReport {
   matchedLessons: number;
   areaHotspots: GitAreaHotspot[];
   fileHotspots: Array<{ file: string; area: string; touches: number; kinds: string[] }>;
+  coChangePairs: GitCoChangePair[];
   patternClusters: GitBugPatternCluster[];
   commits: Array<{
     sha: string;
@@ -174,100 +187,221 @@ interface ParsedCommit {
   kind: "fix" | "perf" | "security" | "refactor" | "decision";
 }
 
-function isTestOrDocFile(relPath: string): boolean {
-  const lower = relPath.toLowerCase();
-  const base = path.basename(lower);
-  if (
-    lower.endsWith(".md") ||
-    lower.endsWith(".mdx") ||
-    lower.endsWith(".mdc") ||
-    lower.endsWith(".txt") ||
-    lower.endsWith(".lock") ||
-    lower.startsWith(".cursor/") ||
-    lower.startsWith(".github/") ||
-    lower.startsWith(".vscode/") ||
-    base === "pnpm-lock.yaml" ||
-    base === "package-lock.json" ||
-    base === "yarn.lock" ||
-    base === "changelog.md"
-  ) {
-    return true;
+const COMMIT_STOPWORDS = new Set([
+  "and",
+  "the",
+  "for",
+  "not",
+  "are",
+  "but",
+  "can",
+  "out",
+  "off",
+  "all",
+  "new",
+  "old",
+  "set",
+  "get",
+  "has",
+  "had",
+  "was",
+  "were",
+  "its",
+  "via",
+  "non",
+  "pre",
+  "sub",
+  "fix",
+  "fixes",
+  "fixed",
+  "bug",
+  "hotfix",
+  "feat",
+  "chore",
+  "refactor",
+  "perf",
+  "test",
+  "tests",
+  "testing",
+  "docs",
+  "doc",
+  "add",
+  "added",
+  "update",
+  "updated",
+  "remove",
+  "removed",
+  "delete",
+  "use",
+  "using",
+  "used",
+  "make",
+  "made",
+  "keep",
+  "allow",
+  "avoid",
+  "prevent",
+  "ensure",
+  "handle",
+  "handling",
+  "return",
+  "check",
+  "when",
+  "with",
+  "from",
+  "that",
+  "this",
+  "into",
+  "over",
+  "only",
+  "more",
+  "less",
+  "also",
+  "after",
+  "before",
+  "under",
+  "during",
+  "without",
+  "instead",
+  "missing",
+  "wrong",
+  "broken",
+  "issue",
+  "error",
+  "errors",
+  "fail",
+  "fails",
+  "failed",
+  "failure",
+  "properly",
+  "correct",
+  "correctly",
+  "support",
+  "change",
+  "revert",
+  "merge",
+  "pull",
+  "request",
+]);
+
+function extractDataDrivenTopics(subject: string): { scopes: string[]; terms: string[] } {
+  const scopes = new Set<string>();
+  const terms = new Set<string>();
+  // 1. Conventional commit scopes are high-precision author-provided domain labels: `fix(scheduler,wal): ...`
+  const scopeMatch = subject.match(/^[a-z]+\(([^)]+)\)\s*:/i);
+  if (scopeMatch?.[1]) {
+    for (const part of scopeMatch[1].split(/[,/]+/)) {
+      const clean = part.trim().toLowerCase();
+      if (clean.length >= 2 && clean.length <= 28 && !COMMIT_STOPWORDS.has(clean)) {
+        scopes.add(clean);
+      }
+    }
   }
-  if (
-    /(^|\/)(__tests__|tests?|fixtures|testdata|__mocks__|e2e|docs|assets)\//.test(lower) ||
-    /\.(test|spec)\.[a-z0-9]+$/.test(base) ||
-    /_test\.(go|py|rs)$/.test(base)
-  ) {
-    return true;
+  // 2. Domain tokens from subject (skip PR numbers, short words, and generic verbs)
+  const stripped = subject.replace(/^[a-z]+(?:\([^)]*\))?\s*:\s*/i, "").replace(/#\d+/g, " ");
+  for (const m of stripped.matchAll(/[A-Za-z][A-Za-z0-9_-]{2,24}/g)) {
+    const token = m[0].toLowerCase().replace(/^[-_]+|[-_]+$/g, "");
+    if (token.length < 3 || COMMIT_STOPWORDS.has(token) || /^\d+$/.test(token)) continue;
+    terms.add(token);
   }
-  return false;
+  return { scopes: Array.from(scopes), terms: Array.from(terms) };
 }
 
-const BUG_PATTERN_RULES: Array<{
-  id: string;
-  labelEn: string;
-  labelZh: string;
-  pattern: RegExp;
-}> = [
-  {
-    id: "lifecycle-race-timeout",
-    labelEn: "Lifecycle, Race Conditions, Timeouts & Shutdown",
-    labelZh: "生命周期、竞态条件、超时与中止清理",
-    pattern:
-      /\b(race|deadlock|timeout|timed out|abort|cancel|shutdown|stop|stopped|hang|hanging|lease|expir|stale|retry|reconnect|cleanup|leak|zombie|concurrent|lock|busy)\b|竞态|死锁|超时|卡死|中止|停止|租约|清理|泄露|并发/,
-  },
-  {
-    id: "config-precedence-defaults",
-    labelEn: "Config Parsing, Precedence, Defaults & Schema Migration",
-    labelZh: "配置解析、优先级、默认值与迁移兼容",
-    pattern:
-      /\b(config|env|default|fallback|precedence|override|schema|validate|validation|migrat|setting|option|profile|inherit|resolve)\b|配置|默认|兜底|优先级|校验|迁移/,
-  },
-  {
-    id: "path-url-encoding",
-    labelEn: "Path Normalization, URL/IPv6 Parsing & Escaping",
-    labelZh: "路径规范化、URL/IPv6 解析与转义编码",
-    pattern:
-      /\b(path|relative|symlink|traversal|ipv6|bracket|url|uri|host|port|encode|decode|escape|quote|whitespace|utf-?8|slash|windows|posix|archive|tar|zip)\b|路径|相对路径|符号链接|编码|转义|方括号/,
-  },
-  {
-    id: "state-cache-persistence",
-    labelEn: "State Persistence, Cache Invalidation & Reopen/Duplicate Stores",
-    labelZh: "状态持久化、缓存失效与重复打开存储",
-    pattern:
-      /\b(cache|state|persist|store|db|sqlite|wal|reopen|transcript|session|cursor|offset|checkpoint|idempoten|dedup|claim|receipt|queue|flush|sync)\b|缓存|持久化|状态|会话|数据库|重复|队列|落盘/,
-  },
-  {
-    id: "cli-exit-output",
-    labelEn: "CLI Flags, Subcommands, Exit Codes & Terminal Output",
-    labelZh: "CLI 参数解析、子命令路由、退出码与终端输出",
-    pattern:
-      /\b(cli|command|subcommand|flag|arg|argv|exit code|stdout|stderr|tty|prompt|help|usage|daemon|service|start|restart|status|doctor)\b|命令行|退出码|子命令|参数|守护进程/,
-  },
-  {
-    id: "auth-permission-boundary",
-    labelEn: "Auth, Credentials, Permissions & Sandbox Boundaries",
-    labelZh: "认证凭证、权限边界与沙箱安全",
-    pattern:
-      /\b(auth|token|bearer|iam|aws|credential|secret|redact|permission|approval|sandbox|ssrf|xss|csrf|origin|cors|trust|policy|allowlist|denylist)\b|认证|凭证|权限|脱敏|沙箱|安全/,
-  },
-  {
-    id: "ui-render-sync",
-    labelEn: "Web UI State Sync, Streaming & Rendering",
-    labelZh: "Web UI 状态同步、流式推送与渲染交互",
-    pattern:
-      /\b(ui|control ui|render|modal|focus|scroll|sse|websocket|ws|push|toast|badge|theme|i18n|translat|markdown|mermaid|layout|button|click|preview)\b|界面|渲染|弹窗|翻译|流式|预览/,
-  },
-  {
-    id: "error-fallback-recovery",
-    labelEn: "Error Handling, Silent Swallows & Malformed Input Crashes",
-    labelZh: "错误处理、静默吞错与畸形输入崩溃",
-    pattern:
-      /\b(error|exception|throw|catch|crash|panic|null|undefined|nan|empty|malformed|invalid|json|parse|reject|status code|400|404|409|500|silent)\b|报错|崩溃|异常|吞错|空值|畸形/,
-  },
-];
+/**
+ * Purely data-driven commit clustering: discovers recurring topics/scopes directly from THIS
+ * repository's actual fix commits without hardcoded domain assumptions (works equally for
+ * Rust databases, Python ML, Go infra, C++ engines, Java services, or TS apps).
+ */
+function clusterCommitsDataDriven(commits: ParsedCommit[]): GitBugPatternCluster[] {
+  // Prefer commits that actually touched production files so docs-only typo/link/changelog commits never crowd out real code patterns
+  const eligible = commits.filter(
+    (c) => (c.kind === "fix" || c.kind === "security" || c.kind === "perf") && c.prodFiles.length > 0
+  );
+  if (eligible.length === 0) return [];
+
+  const topicHits = new Map<string, { commits: ParsedCommit[]; isScope: boolean }>();
+  for (const c of eligible) {
+    const { scopes, terms } = extractDataDrivenTopics(c.subject);
+    const seen = new Set<string>();
+    for (const s of scopes) {
+      seen.add(s);
+      const prev = topicHits.get(s) ?? { commits: [], isScope: true };
+      prev.isScope = true;
+      prev.commits.push(c);
+      topicHits.set(s, prev);
+    }
+    for (const t of terms) {
+      if (seen.has(t)) continue;
+      seen.add(t);
+      const prev = topicHits.get(t) ?? { commits: [], isScope: false };
+      prev.commits.push(c);
+      topicHits.set(t, prev);
+    }
+  }
+
+  // Rank recurring topics (>= 2 distinct commits), prioritizing author-declared scopes on ties
+  const candidates = Array.from(topicHits.entries())
+    .filter(([, info]) => info.commits.length >= 2)
+    .sort(
+      (a, b) =>
+        b[1].commits.length - a[1].commits.length ||
+        Number(b[1].isScope) - Number(a[1].isScope) ||
+        a[0].localeCompare(b[0])
+    );
+
+  const clusters: GitBugPatternCluster[] = [];
+  const coveredSets: Array<Set<string>> = [];
+
+  for (const [topic, info] of candidates) {
+    const matched = info.commits;
+    if (clusters.length >= 8) break;
+    const shaSet = new Set(matched.map((c) => c.sha));
+    // Skip a candidate if >= 75% of its commits are already represented by a larger cluster
+    const isRedundant = coveredSets.some((prev) => {
+      let overlap = 0;
+      for (const s of shaSet) {
+        if (prev.has(s)) overlap++;
+      }
+      return overlap / shaSet.size >= 0.75;
+    });
+    if (isRedundant) continue;
+
+    coveredSets.push(shaSet);
+    const areaCounts = new Map<string, number>();
+    for (const c of matched) {
+      const area = deriveAdaptiveModuleKey((c.prodFiles[0] ?? c.files[0]) || "root");
+      areaCounts.set(area, (areaCounts.get(area) ?? 0) + 1);
+    }
+    clusters.push({
+      id: slugify(topic),
+      labelEn: `Topic: ${topic}`,
+      labelZh: `高频主题：${topic}`,
+      count: matched.length,
+      areas: Array.from(areaCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([a]) => a),
+      commits: matched.slice(0, 6).map((c) => ({
+        sha: c.sha,
+        date: c.date,
+        subject: c.subject,
+        files: (c.prodFiles.length > 0 ? c.prodFiles : c.files).slice(0, 4),
+      })),
+    });
+  }
+
+  return clusters;
+}
 
 function classifyCommit(subject: string, body: string): ParsedCommit["kind"] | null {
+  const trimmed = subject.trim();
+  // Ignore automated dependency/action bumps and pure typo/doc-link housekeeping commits
+  if (
+    /^(?:bump|chore\(deps\)|build\(deps\))\b/i.test(trimmed) ||
+    /^(?:fix|docs?)[:\s].*\b(?:typo|typos|spelling|docs?\s+ref|changelog|broken\s+link|readme\s+link)\b/i.test(trimmed)
+  ) {
+    return null;
+  }
   const hay = `${subject}\n${body}`.toLowerCase();
   if (/\b(sec|security|ssrf|xss|csrf|vuln|auth|leak|redact|inject)\b|安全|越权|漏洞|脱敏/.test(hay)) {
     return "security";
@@ -288,34 +422,10 @@ function deriveAreaFromFiles(files: string[]): string {
   if (files.length === 0) return "core";
   const counts = new Map<string, number>();
   for (const f of files) {
-    const parts = f.split("/").filter(Boolean);
-    const area =
-      ["packages", "extensions", "apps", "crates", "services"].includes(parts[0] ?? "") && parts[1]
-        ? `${parts[0]}/${parts[1]}`
-        : parts[0] === "src" && parts[1]
-          ? `src/${parts[1]}`
-          : parts[0] || "root";
+    const area = deriveAdaptiveModuleKey(f);
     counts.set(area, (counts.get(area) ?? 0) + 1);
   }
   return Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "core";
-}
-
-function deriveRepoDisplayName(resolved: string): string {
-  let repoName = path.basename(resolved);
-  if (/^(?:repository|repo|src|worktree|code)$/i.test(repoName)) {
-    try {
-      const pkgPath = path.join(resolved, "package.json");
-      if (fs.existsSync(pkgPath)) {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { name?: string };
-        if (typeof pkg.name === "string" && pkg.name.trim()) {
-          repoName = pkg.name.trim().replace(/^@[^/]+\//, "");
-        }
-      }
-    } catch {
-      // keep folder basename
-    }
-  }
-  return repoName;
 }
 
 /**
@@ -336,7 +446,7 @@ export function mineGitHotspots(
   if (!fs.existsSync(path.join(resolved, ".git"))) {
     throw new Error(`Not a Git repository: ${resolved}`);
   }
-  const repoName = deriveRepoDisplayName(resolved);
+  const repoName = detectRepoDisplayName(resolved);
   const maxCommits = Math.max(5, Math.min(300, Math.round(options?.maxCommits ?? 200)));
   const cleanPrefix = options?.pathPrefix
     ? options.pathPrefix.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
@@ -384,29 +494,51 @@ export function mineGitHotspots(
     if (!sha || !subject) continue;
     const kind = classifyCommit(subject, body);
     if (kind) {
-      const prodFiles = files.filter((f) => !isTestOrDocFile(f));
+      const prodFiles = files.filter((f) => !isNonProductionFile(f));
       commits.push({ sha, date, subject, body, files, prodFiles, kind });
     }
   }
 
-  // 1. Aggregate production module & file hotspots (weighted toward bug fixes & security fixes)
+  // 1. Aggregate production module, file hotspots, and cross-file co-change coupling
   const areaMap = new Map<
     string,
     { fixCount: number; securityCount: number; totalChurnCommits: number; files: Map<string, number>; shas: string[] }
   >();
   const fileMap = new Map<string, { area: string; touches: number; kinds: Set<string> }>();
+  const coChangeMap = new Map<string, { fileA: string; fileB: string; count: number; shas: string[] }>();
 
   for (const c of commits) {
-    const targetFiles = c.prodFiles.length > 0 ? c.prodFiles : c.files;
+    // Only rank production files in hotspots; fall back to all files only if repo has no prod files in commit
+    const targetFiles = c.prodFiles.length > 0 ? c.prodFiles : c.files.filter((f) => !isNonProductionFile(f));
     const touchedAreas = new Set<string>();
     for (const f of targetFiles) {
       const area = deriveAreaFromFiles([f]);
       touchedAreas.add(area);
-      if (!isTestOrDocFile(f)) {
-        const prev = fileMap.get(f) ?? { area, touches: 0, kinds: new Set<string>() };
-        prev.touches += 1;
-        prev.kinds.add(c.kind);
-        fileMap.set(f, prev);
+      const prev = fileMap.get(f) ?? { area, touches: 0, kinds: new Set<string>() };
+      prev.touches += 1;
+      prev.kinds.add(c.kind);
+      fileMap.set(f, prev);
+    }
+    // Co-change pairs (2..8 prod files in a fix/security/perf commit = hidden cross-file contract)
+    if (
+      (c.kind === "fix" || c.kind === "security" || c.kind === "perf") &&
+      c.prodFiles.length >= 2 &&
+      c.prodFiles.length <= 8
+    ) {
+      const uniqueProd = Array.from(new Set(c.prodFiles)).sort();
+      for (let i = 0; i < uniqueProd.length; i++) {
+        for (let j = i + 1; j < uniqueProd.length; j++) {
+          const key = `${uniqueProd[i]}\0${uniqueProd[j]}`;
+          const prev = coChangeMap.get(key) ?? {
+            fileA: uniqueProd[i],
+            fileB: uniqueProd[j],
+            count: 0,
+            shas: [],
+          };
+          prev.count += 1;
+          if (prev.shas.length < 5) prev.shas.push(c.sha);
+          coChangeMap.set(key, prev);
+        }
       }
     }
     for (const area of touchedAreas) {
@@ -459,37 +591,19 @@ export function mineGitHotspots(
     .sort((a, b) => b.touches - a.touches)
     .slice(0, 20);
 
-  // 2. Cluster recurring bug patterns across fix/security/perf commits
-  const patternClusters: GitBugPatternCluster[] = [];
-  for (const rule of BUG_PATTERN_RULES) {
-    const matched = commits.filter((c) => {
-      if (c.kind !== "fix" && c.kind !== "security" && c.kind !== "perf") return false;
-      return rule.pattern.test(`${c.subject}\n${c.body.slice(0, 300)}`);
-    });
-    if (matched.length === 0) continue;
-    const areaCounts = new Map<string, number>();
-    for (const c of matched) {
-      const area = deriveAreaFromFiles(c.prodFiles.length > 0 ? c.prodFiles : c.files);
-      areaCounts.set(area, (areaCounts.get(area) ?? 0) + 1);
-    }
-    patternClusters.push({
-      id: rule.id,
-      labelEn: rule.labelEn,
-      labelZh: rule.labelZh,
-      count: matched.length,
-      areas: Array.from(areaCounts.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
-        .map(([a]) => a),
-      commits: matched.slice(0, 8).map((c) => ({
-        sha: c.sha,
-        date: c.date,
-        subject: c.subject,
-        files: (c.prodFiles.length > 0 ? c.prodFiles : c.files).slice(0, 4),
-      })),
-    });
-  }
-  patternClusters.sort((a, b) => b.count - a.count);
+  const coChangePairs: GitCoChangePair[] = Array.from(coChangeMap.values())
+    .filter((p) => p.count >= 2)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 12)
+    .map((p) => ({
+      fileA: p.fileA,
+      fileB: p.fileB,
+      count: p.count,
+      sampleShas: p.shas,
+    }));
+
+  // 2. Data-driven topic/scope clustering (zero hardcoded domain categories)
+  const patternClusters = clusterCommitsDataDriven(commits);
 
   return {
     repoDir: resolved,
@@ -498,6 +612,7 @@ export function mineGitHotspots(
     matchedLessons: commits.length,
     areaHotspots,
     fileHotspots,
+    coChangePairs,
     patternClusters,
     commits,
   };
@@ -520,7 +635,16 @@ export async function distillGitHistory(
   const maxCommits = Math.max(5, Math.min(300, Math.round(options?.maxCommits ?? 200)));
   const isZh = options?.runtime?.language === "zh";
   const report = mineGitHotspots(repoDirInput, { maxCommits });
-  const { repoDir: resolved, repoName, scannedCommits, commits, areaHotspots, fileHotspots, patternClusters } = report;
+  const {
+    repoDir: resolved,
+    repoName,
+    scannedCommits,
+    commits,
+    areaHotspots,
+    fileHotspots,
+    coChangePairs,
+    patternClusters,
+  } = report;
 
   if (commits.length === 0) {
     return {
@@ -600,6 +724,10 @@ export async function distillGitHistory(
               .join("\n")
         )
         .join("\n");
+      const coChangeDigest = coChangePairs
+        .slice(0, 8)
+        .map((p) => `- ${p.fileA} <-> ${p.fileB} (${p.count} co-fixes: ${p.sampleShas.join(", ")})`)
+        .join("\n");
       const commitDigest = sortedLessons
         .slice(0, 24)
         .map(
@@ -610,9 +738,9 @@ export async function distillGitHistory(
       const reply = await callLLM(
         cfg,
         isZh
-          ? "你是顶尖系统工程师，正在把大样本 Git 修复历史提炼成 AI Coding Agent（Codex / Claude Code / Cursor）找 Bug 与改代码的「实战故障雷达」。请用简体中文输出两部分（不要输出 H1 标题）：\n1) **高频根因模式与必守不变量**（5-8 条，每条必须点明根因模式、对应 commit hash、涉及文件/模块，以及改代码时绝不能打破的不变量）；\n2) **同类漏修风险排查线索（Sibling-Bug Radar）**（3-5 条：指出某模式已在 A 入口修过，排查同模块或相邻入口 B/C 时应重点核查什么边界条件）。要求极度精炼、直指工程事实、杜绝空话。"
-          : "You are a staff engineer distilling large-scale Git fix history into a battle-ready Bug-Pattern Radar for AI coding agents (Codex / Claude Code / Cursor). Output two concise sections (no H1 header):\n1) **Recurring Root-Cause Invariants** (5-8 crisp enforceable rules citing commit hashes and exact modules/files);\n2) **Sibling-Bug Audit Radar** (3-5 concrete clues noting patterns fixed in one handler/module that agents should audit across sibling entrypoints). Be maximally concrete; zero fluff.",
-        `Repository: ${repoName} (scanned ${scannedCommits} commits, ${commits.length} fix/security/perf/refactor matches)\n\nTop Fragile Production Hotspots:\n${hotspotDigest}\n\nRecurring Bug-Pattern Clusters:\n${clusterDigest}\n\nRepresentative Recent Fix/Security Commits:\n${commitDigest}`,
+          ? "你是资深系统工程师，正在把大样本 Git 修复历史提炼成 AI 编程助手（Codex / Claude Code / Cursor）修改和排查该项目的「可靠性故障雷达」。不要套用固定模板，完全根据这个项目自己的真实领域与历史数据，用简体中文输出两部分（不要输出 H1 标题）：\n1) **本项目高频回归模式与必守不变量**（5-8 条，每条点明根因模式、commit hash、涉及文件/模块及绝不能破坏的契约）；\n2) **跨文件联动与同类边界排查线索（Sibling-Bug Radar）**（3-5 条：结合共现耦合文件与已有修复，指出改 A 文件或查同类入口时必须同步核对哪些边界条件）。要求极度精炼、客观工程语气、杜绝空话。"
+          : "You are a staff engineer distilling large-scale Git fix history into a repo-specific Reliability & Regression Radar for AI coding agents (Codex / Claude Code / Cursor). Inductively infer this project's own domain failure modes directly from the data. Output two concise sections (no H1 header):\n1) **Repo-Specific Recurring Regressions & Invariants** (5-8 concrete rules citing commit hashes and exact files/modules);\n2) **Co-Change Coupling & Sibling-Boundary Clues** (3-5 concrete clues pointing out hidden cross-file contracts and sibling entrypoints to verify). Stay maximally concrete and technical.",
+        `Repository: ${repoName} (scanned ${scannedCommits} commits, ${commits.length} fix/perf/refactor matches)\n\nTop Fragile Production Hotspots:\n${hotspotDigest}\n\nCo-Change Coupled Files (fixed together >=2 times):\n${coChangeDigest || "(none)"}\n\nData-Driven Recurring Commit Topics:\n${clusterDigest || "(none)"}\n\nRepresentative Recent Fix Commits:\n${commitDigest}`,
         options?.runtime
       );
       if (reply?.trim()) llmNarrative = redactSecrets(reply.trim());
@@ -679,6 +807,23 @@ export async function distillGitHistory(
         ""
       );
     }
+  }
+
+  // Co-change coupling section (hidden cross-file contracts)
+  if (coChangePairs.length > 0) {
+    hotspotTableLines.push(
+      isZh
+        ? "### 跨文件共现耦合（同次修复同时改动 ≥2 次，隐藏契约）"
+        : "### Co-Change Coupled Production Files (Fixed Together ≥2 Times)",
+      "",
+      ...coChangePairs.slice(0, 8).map(
+        (p) =>
+          `- \`${p.fileA}\` ↔ \`${p.fileB}\` — **${p.count} ${isZh ? "次联动修复" : "co-fixes"}** (${p.sampleShas
+            .map((s) => `\`${s}\``)
+            .join(", ")})`
+      ),
+      ""
+    );
   }
 
   // Recurring Bug-Pattern Clusters section
