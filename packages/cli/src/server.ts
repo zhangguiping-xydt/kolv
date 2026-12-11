@@ -559,7 +559,8 @@ const BINARY_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", "
 function resolveSafeCitationFile(
   vaultDir: string,
   source: string,
-  location: string
+  location: string,
+  extraRoots: string[] = []
 ): { filePath: string; line?: number } | null {
   const candidates: Array<{ raw: string; line?: number }> = [];
   for (const field of [location, source]) {
@@ -588,6 +589,9 @@ function resolveSafeCitationFile(
   const base = path.basename(vaultDir);
   if (base === ".wiki" || base === ".kolv-wiki") {
     pushRoot(path.dirname(vaultDir));
+  }
+  for (const extra of extraRoots) {
+    pushRoot(extra);
   }
   pushRoot(process.cwd());
 
@@ -1181,7 +1185,7 @@ async function handleApi(
     const source = typeof body.source === "string" ? body.source : "";
     const location = typeof body.location === "string" ? body.location : "";
     const excerpt = typeof body.excerpt === "string" ? body.excerpt : "";
-    const resolved = resolveSafeCitationFile(active.dir, source, location);
+    const resolved = resolveSafeCitationFile(active.dir, source, location, vault.getCompiledSourceRoots());
     if (!resolved) {
       sendJson(res, 200, { found: false });
       return;
@@ -1228,7 +1232,7 @@ async function handleApi(
     const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     const source = typeof body.source === "string" ? body.source : "";
     const location = typeof body.location === "string" ? body.location : "";
-    const resolved = resolveSafeCitationFile(active.dir, source, location);
+    const resolved = resolveSafeCitationFile(active.dir, source, location, vault.getCompiledSourceRoots());
     if (!resolved) {
       sendJson(res, 404, { ok: false, error: "Source file not found in local workspace" });
       return;

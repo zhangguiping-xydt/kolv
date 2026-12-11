@@ -892,6 +892,22 @@ export class KolvVault {
     }
   }
 
+  getCompiledSourceRoots(): string[] {
+    const origins = this.getDB().listSourceOrigins();
+    const dirs = new Set<string>();
+    for (const origin of origins) {
+      if (/^https?:\/\//i.test(origin) || origin.startsWith("note://")) continue;
+      try {
+        if (!fs.existsSync(origin)) continue;
+        const st = fs.statSync(origin);
+        dirs.add(st.isDirectory() ? origin : path.dirname(origin));
+      } catch {
+        // ignore missing paths
+      }
+    }
+    return Array.from(dirs);
+  }
+
   private collectMarkdownFiles(dir: string, acc: string[]): void {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.name.startsWith(".")) continue;

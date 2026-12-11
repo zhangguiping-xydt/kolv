@@ -549,6 +549,11 @@ export class KolvIndexDB {
       .run(origin, contentHash, new Date().toISOString());
   }
 
+  listSourceOrigins(): string[] {
+    const rows = this.db.prepare("SELECT origin FROM source_hashes").all() as Array<{ origin?: string }>;
+    return rows.map((r) => r.origin).filter((v): v is string => typeof v === "string" && v.length > 0);
+  }
+
   close(): void {
     this.db.close();
   }

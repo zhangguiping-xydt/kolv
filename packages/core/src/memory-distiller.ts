@@ -184,7 +184,20 @@ export async function distillGitHistory(
   if (!fs.existsSync(path.join(resolved, ".git"))) {
     throw new Error(`Not a Git repository: ${resolved}`);
   }
-  const repoName = path.basename(resolved);
+  let repoName = path.basename(resolved);
+  if (/^(?:repository|repo|src|worktree|code)$/i.test(repoName)) {
+    try {
+      const pkgPath = path.join(resolved, "package.json");
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { name?: string };
+        if (typeof pkg.name === "string" && pkg.name.trim()) {
+          repoName = pkg.name.trim().replace(/^@[^/]+\//, "");
+        }
+      }
+    } catch {
+      // keep folder basename
+    }
+  }
   const maxCommits = Math.max(5, Math.min(80, Math.round(options?.maxCommits ?? 30)));
   const isZh = options?.runtime?.language === "zh";
 
@@ -310,7 +323,26 @@ export async function distillGitHistory(
     excerpt: c.subject,
   }));
 
+  const existingPages = vault.listPages();
+  const repoPrefix = slugify(repoName);
+  const archLink = existingPages.find((p) => p.slug === `${repoPrefix}-architecture` || p.slug.endsWith("-architecture"));
+  const relatedAreaLinks = new Set<string>();
+  if (archLink) relatedAreaLinks.add(`[[${archLink.slug}|${archLink.title}]]`);
+  for (const area of byArea.keys()) {
+    const areaSlug = slugify(`${repoPrefix}-${area}`);
+    const match = existingPages.find((p) => p.slug === areaSlug || p.slug.endsWith(`-${slugify(area)}`));
+    if (match) relatedAreaLinks.add(`[[${match.slug}|${match.title}]]`);
+  }
+
   const areaSections: string[] = [];
+  if (relatedAreaLinks.size > 0) {
+    areaSections.push(
+      isZh
+        ? `> 关联架构词条：${Array.from(relatedAreaLinks).join(" · ")}`
+        : `> Related architecture entries: ${Array.from(relatedAreaLinks).join(" · ")}`,
+      ""
+    );
+  }
   for (const [area, items] of byArea.entries()) {
     areaSections.push(`### \`${area}\``);
     for (const c of items.slice(0, 5)) {
