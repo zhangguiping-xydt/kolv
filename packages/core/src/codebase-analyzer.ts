@@ -8,6 +8,7 @@ import {
   detectRepoDisplayName,
   extractLanguageApiRoutes,
   extractLanguageSymbols,
+  isNonProductionFile,
   isTestFilePath,
 } from "./language-profiles.js";
 
@@ -1215,10 +1216,12 @@ export function analyzeGitDiffDrift(
     }
   }
 
-  // Filter out wiki/lock/ignored changes
+  // Filter out wiki/lock/docs/CI/test noise so drift only tracks real production source changes
   const relevantFiles = changedFiles.filter((rel) => {
-    const segs = rel.replace(/\\/g, "/").split("/");
-    return !segs.some((s) => IGNORED_DIRS.has(s) || s === ".wiki" || s === ".kolv");
+    const norm = rel.replace(/\\/g, "/");
+    const segs = norm.split("/");
+    if (segs.some((s) => IGNORED_DIRS.has(s) || s === ".wiki" || s === ".kolv")) return false;
+    return !isNonProductionFile(norm);
   });
 
   const modMap = new Map<string, string[]>();
@@ -1233,6 +1236,13 @@ export function analyzeGitDiffDrift(
     .map(([moduleKey, files]) => ({ moduleKey, files }))
     .sort((a, b) => b.files.length - a.files.length);
 
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const titleMatchesExactModule = (lowerTitle: string, modLower: string): boolean => {
+    // Match exact module boundary so `src` never falsely matches `Module: src/exec` or `Module: src/filter`
+    const re = new RegExp("(?:^|[\\s:：(\\[`])" + escapeRe(modLower) + "(?:$|[\\s)\\]`，。,:])");
+    return re.test(lowerTitle);
+  };
+
   const impactedPages: GitDiffDriftReport["impactedPages"] = [];
   for (const p of pages) {
     const matched = new Set<string>();
@@ -1240,14 +1250,15 @@ export function analyzeGitDiffDrift(
     const lowerSlug = p.slug.toLowerCase();
     const lowerBody = p.body.toLowerCase();
     for (const im of impactedModules) {
-      const modSlug = im.moduleKey.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const modLower = im.moduleKey.toLowerCase();
+      const modSlug = modLower.replace(/[^a-z0-9]+/g, "-");
       if (
-        lowerTitle.includes(im.moduleKey.toLowerCase()) ||
+        titleMatchesExactModule(lowerTitle, modLower) ||
         lowerSlug.endsWith(`-${modSlug}`) ||
         lowerSlug === modSlug ||
         lowerSlug.endsWith("-architecture") ||
         lowerSlug.endsWith("-reading-guide") ||
-        lowerBody.includes(`\`${im.moduleKey.toLowerCase()}\``) ||
+        lowerBody.includes(`\`${modLower}\``) ||
         im.files.some((f) => lowerBody.includes(f.toLowerCase()))
       ) {
         matched.add(im.moduleKey);

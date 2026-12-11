@@ -1046,6 +1046,35 @@ test("Multi-language generalization: Python, Go, Rust, Java, C++ profiles, co-ch
     fs.writeFileSync(path.join(repoDir, "tests", "test_wal_recovery.py"), "def test_wal(): pass\n", "utf8");
     const walDossier = inspectSubsystemDeep(repoDir, "engine/storage");
     assert.equal(walDossier.testFiles[0], "tests/test_wal_recovery.py", "Top-level tests/ scoring must find late-alphabet matching test");
+
+    // 6. Dependabot `build(deps): bump ...` commits must be ignored in hotspot mining, and drift must not falsely flag `src/exec` when only `src/main.rs` changed
+    const { analyzeGitDiffDrift } = await import("./index.js");
+    fs.writeFileSync(path.join(repoDir, "Cargo.toml"), '[package]\nname = "chrono-engine"\n', "utf8");
+    runGit(["add", "Cargo.toml"]);
+    runGit(["commit", "-q", "-m", "build(deps): bump clap_complete from 4.6.2 to 4.6.5"]);
+    const afterDepBump = mineGitHotspots(repoDir, { maxCommits: 20 });
+    assert.ok(
+      !afterDepBump.commits.some((c) => c.subject.startsWith("build(deps):")),
+      "build(deps): bump commits must be filtered out"
+    );
+
+    fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "src", "main.rs"), "fn main() {}\n", "utf8");
+    runGit(["add", "src/main.rs"]);
+    runGit(["commit", "-q", "-m", "feat: add main entrypoint"]);
+    const drift = analyzeGitDiffDrift(
+      repoDir,
+      [
+        { slug: "app-src", title: "Module: src", body: "Entrypoint in src/main.rs", tags: [] },
+        { slug: "app-src-exec", title: "Module: src/exec", body: "Executor in src/exec/job.rs", tags: [] },
+      ],
+      "HEAD~1"
+    );
+    assert.deepEqual(
+      drift.impactedPages.map((p) => p.slug),
+      ["app-src"],
+      "Changing src/main.rs must NOT falsely flag sibling module `Module: src/exec`"
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -397,7 +397,7 @@ function classifyCommit(subject: string, body: string): ParsedCommit["kind"] | n
   const trimmed = subject.trim();
   // Ignore automated dependency/action bumps and pure typo/doc-link housekeeping commits
   if (
-    /^(?:bump|chore\(deps\)|build\(deps\))\b/i.test(trimmed) ||
+    /^(?:bump\b|(?:chore|build|ci)\(deps(?:-[a-z0-9_-]+)?\)\s*:)/i.test(trimmed) ||
     /^(?:fix|docs?)[:\s].*\b(?:typo|typos|spelling|docs?\s+ref|changelog|broken\s+link|readme\s+link)\b/i.test(trimmed)
   ) {
     return null;
