@@ -290,7 +290,7 @@ const ZH: Record<I18nKey, string> = {
   navWiki: "百科文档",
   navMemory: "Agent 记忆",
   navInbox: "Diff 审核箱",
-  navCompile: "编译与问答",
+  navCompile: "导入与问答",
   filterPlaceholder: "筛选已编译词条...",
   mcpConnect: "使用与连接 AI",
   systemSettings: "系统与模型设置",

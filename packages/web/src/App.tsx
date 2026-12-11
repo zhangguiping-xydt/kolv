@@ -494,7 +494,7 @@ export function App() {
     }
   };
 
-  const handleAcceptProposal = async (id: string, options?: { force?: boolean }) => {
+  const handleAcceptProposal = async (id: string, options?: { editedContent?: string; force?: boolean }) => {
     const targetVault = activeVaultIdRef.current;
     if (!targetVault) return;
     const res = await api.acceptProposal(targetVault, id, options);

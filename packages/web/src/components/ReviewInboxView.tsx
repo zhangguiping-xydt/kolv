@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, CheckCheck, CheckCircle2, GitCommit, GitPullRequest, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCheck, CheckCircle2, Edit3, GitCommit, GitPullRequest, Sparkles, X } from "lucide-react";
 import { ApiError, type ReviewProposal } from "../api";
 import { localizeSeverity, useI18n } from "../i18n";
 
@@ -11,18 +11,21 @@ export function ReviewInboxView({
   onOpenPage,
 }: {
   proposals: ReviewProposal[];
-  onAccept: (id: string, options?: { force?: boolean }) => Promise<void>;
+  onAccept: (id: string, options?: { editedContent?: string; force?: boolean }) => Promise<void>;
   onReject: (id: string) => Promise<void>;
   onAcceptAll: (onlySafe: boolean) => Promise<void>;
   onOpenPage: (slug: string) => void;
 }) {
   const { t, locale } = useI18n();
+  const isZh = locale === "zh";
   const [filter, setFilter] = useState<"pending" | "all">("pending");
   const pendingProposals = proposals.filter((p) => p.status === "pending");
   const filtered = filter === "pending" ? pendingProposals : proposals;
   const [selectedId, setSelectedId] = useState<string | null>(filtered[0]?.id ?? null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [editingProposalId, setEditingProposalId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
   const [actionError, setActionError] = useState<{ proposalId: string; message: string; isStale: boolean } | null>(null);
 
   useEffect(() => {
@@ -32,15 +35,25 @@ export function ReviewInboxView({
   }, [proposals, filter, selectedId, filtered]);
 
   const active = filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null;
+  const isEditingActive = Boolean(active && editingProposalId === active.id);
   const isMutating = batchBusy || busyId !== null;
 
-  const handleAction = async (id: string, kind: "accept" | "reject", force = false) => {
+  const handleAction = async (
+    id: string,
+    kind: "accept" | "reject",
+    options?: { force?: boolean; editedContent?: string }
+  ) => {
     if (isMutating) return;
     setBusyId(id);
     setActionError(null);
     try {
-      if (kind === "accept") await onAccept(id, force ? { force: true } : undefined);
-      else await onReject(id);
+      if (kind === "accept") {
+        await onAccept(id, options);
+        if (editingProposalId === id) setEditingProposalId(null);
+      } else {
+        await onReject(id);
+        if (editingProposalId === id) setEditingProposalId(null);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const isStale = (err instanceof ApiError && err.status === 409 && /stale/i.test(msg)) || /stale proposal/i.test(msg);
@@ -204,22 +217,61 @@ export function ReviewInboxView({
 
               {active.status === "pending" ? (
                 <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    onClick={() => void handleAction(active.id, "reject")}
-                    disabled={isMutating}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-50"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    {t("reject")}
-                  </button>
-                  <button
-                    onClick={() => void handleAction(active.id, "accept")}
-                    disabled={isMutating}
-                    className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:opacity-50"
-                  >
-                    <GitCommit className="h-3.5 w-3.5" />
-                    {busyId === active.id ? t("committing") : t("acceptAndCommit")}
-                  </button>
+                  {isEditingActive ? (
+                    <>
+                      <button
+                        onClick={() => setEditingProposalId(null)}
+                        disabled={isMutating}
+                        className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-white/5 disabled:opacity-50"
+                      >
+                        {t("cancel")}
+                      </button>
+                      <button
+                        onClick={() =>
+                          void handleAction(active.id, "accept", { editedContent: editDraft })
+                        }
+                        disabled={isMutating || !editDraft.trim()}
+                        className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:opacity-50"
+                      >
+                        <GitCommit className="h-3.5 w-3.5" />
+                        {busyId === active.id
+                          ? t("committing")
+                          : isZh
+                            ? "保存修改并提交 Git"
+                            : "Save Edit & Commit"}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        onClick={() => {
+                          setEditDraft(active.newContent);
+                          setEditingProposalId(active.id);
+                        }}
+                        disabled={isMutating}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-indigo-500/40 hover:bg-indigo-500/10 hover:text-indigo-200 disabled:opacity-50"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        {isZh ? "编辑" : "Edit"}
+                      </button>
+                      <button
+                        onClick={() => void handleAction(active.id, "reject")}
+                        disabled={isMutating}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-50"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        {t("reject")}
+                      </button>
+                      <button
+                        onClick={() => void handleAction(active.id, "accept")}
+                        disabled={isMutating}
+                        className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:opacity-50"
+                      >
+                        <GitCommit className="h-3.5 w-3.5" />
+                        {busyId === active.id ? t("committing") : t("acceptAndCommit")}
+                      </button>
+                    </>
+                  )}
                 </div>
               ) : (
                 <span className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-zinc-300 uppercase">
@@ -244,7 +296,12 @@ export function ReviewInboxView({
                   {actionError.isStale && active.status === "pending" && (
                     <button
                       disabled={isMutating}
-                      onClick={() => void handleAction(active.id, "accept", true)}
+                      onClick={() =>
+                        void handleAction(active.id, "accept", {
+                          force: true,
+                          ...(isEditingActive ? { editedContent: editDraft } : {}),
+                        })
+                      }
                       className="shrink-0 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
                     >
                       {t("forceOverwrite")}
@@ -307,7 +364,26 @@ export function ReviewInboxView({
                 </div>
               ))}
 
-              {/* Git-Style Diff Panel */}
+              {/* Git-Style Diff Panel (or Inline Markdown Editor when editing proposal before commit) */}
+              {isEditingActive ? (
+                <div className="overflow-hidden rounded-2xl border border-indigo-500/40 bg-zinc-950">
+                  <div className="flex items-center justify-between border-b border-white/8 bg-indigo-500/10 px-4 py-2 text-[11px] text-indigo-200">
+                    <span className="font-mono">wiki/{active.targetSlug}.md</span>
+                    <span>
+                      {isZh
+                        ? "修改后的内容将在点击「保存修改并提交 Git」后写入词条"
+                        : "Your edits will be written & committed when you click Save Edit & Commit"}
+                    </span>
+                  </div>
+                  <textarea
+                    value={editDraft}
+                    onChange={(e) => setEditDraft(e.target.value)}
+                    spellCheck={false}
+                    rows={18}
+                    className="w-full resize-y bg-zinc-950 p-4 font-mono text-xs leading-6 text-zinc-200 focus:outline-none"
+                  />
+                </div>
+              ) : (
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-zinc-950">
                 <div className="flex items-center justify-between border-b border-white/8 bg-white/[0.02] px-4 py-2 font-mono text-[11px] text-zinc-400">
                   <span>wiki/{active.targetSlug}.md</span>
@@ -340,6 +416,7 @@ export function ReviewInboxView({
                   })}
                 </div>
               </div>
+              )}
             </div>
           </>
         )}

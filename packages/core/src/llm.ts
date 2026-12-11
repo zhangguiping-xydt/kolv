@@ -12,6 +12,7 @@ import { tokenizeMixed } from "./embeddings.js";
 import { parseFrontmatter, serializeMarkdown, slugify } from "./markdown.js";
 import {
   callLLM,
+  formatFriendlyLlmError,
   resolveProviderSettings,
   safeTruncate,
   sanitizeErrorMessage,
@@ -162,17 +163,27 @@ export async function compileSourceToCandidates(
   const systemPrompt = [
     "You are Kolv, a Local-First AI Knowledge Compiler.",
     `Vault schema: ${config.schema}.`,
-    "Your job is to compile a raw source into 1 to 3 clean, interlinked, Obsidian-compatible Markdown wiki entries.",
+    "Your job is to compile a raw source into 1 focused, high-signal, Obsidian-compatible Markdown wiki entry (concise, <= 700 words; split into 2 entries only if the source covers genuinely distinct topics).",
     ...(isZh
       ? ["Language requirement: Write all titles, headings, summaries, explanations, and Markdown prose in Simplified Chinese (简体中文). Keep code symbols, file paths, CLI commands, and [[slug]] identifiers intact."]
       : []),
     "Rules:",
     "1. Use [[slug]] wikilinks to connect to existing pages whenever relevant.",
-    "2. Include a Mermaid diagram (```mermaid ... ```) whenever visualizing architecture, data flow, or concept hierarchy adds clarity.",
+    "2. Include a compact Mermaid diagram (```mermaid ... ```) only when visualizing architecture or flow adds clear value.",
     `3. Every key claim must have an inline citation [^1], [^2], etc., backed by a '${citationsHeading}' section in format: - [^1] Source Name | Location | "Exact excerpt"`,
     "4. Compare carefully against Existing Page Contents below. When updating an existing page, PRESERVE all non-conflicting facts, owners, timelines, and unchanged decisions verbatim; ONLY update or supersede claims directly contradicted by the new source, and record every conflict in `contradictions`.",
     "5. Output ONLY valid JSON matching: { \"pages\": [ { \"targetSlug\": string, \"title\": string, \"category\": string, \"tags\": string[], \"summary\": string, \"reason\": string, \"body\": string, \"contradictions\": [ { \"severity\": \"high\"|\"medium\", \"existingClaim\": string, \"newClaim\": string, \"sourceRef\": string, \"explanation\": string } ], \"citations\": [ { \"id\": string, \"source\": string, \"location\": string, \"excerpt\": string } ] } ] }",
   ].join("\n");
+
+  // Strip visual HTML wrappers, image tags, and badge markdown noise before sending to LLM
+  // so long READMEs / web docs compile rapidly without burning tokens on decorative markup.
+  const cleanedSourceText = source.text
+    .replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/<(?:div|p|a|img|br|hr|span|center)\b[^>]*>/gi, "")
+    .replace(/<\/(?:div|p|a|span|center)>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
   const userPrompt = [
     `Source Name: ${source.name}`,
@@ -184,7 +195,7 @@ export async function compileSourceToCandidates(
     ...(relevantExistingContext ? ["", "Relevant Existing Page Contents (preserve non-conflicting facts when updating):", relevantExistingContext] : []),
     "",
     "Raw Source Content:",
-    safeTruncate(source.text, 24_000),
+    safeTruncate(cleanedSourceText || source.text, 12_000),
   ].join("\n");
 
   let resolvedSettings: ResolvedProviderSettings | undefined;
@@ -244,7 +255,9 @@ export async function compileSourceToCandidates(
           if (candidates.length > 0) {
             emitMonotonic({
               stage: "synthesize",
-              message: `✓ LLM (${resolvedSettings.provider}:${resolvedSettings.model}) synthesized ${candidates.length} structured wiki page(s).`,
+              message: isZh
+                ? `✓ 大模型 (${resolvedSettings.provider}:${resolvedSettings.model}) 已生成 ${candidates.length} 篇结构化百科词条。`
+                : `✓ LLM (${resolvedSettings.provider}:${resolvedSettings.model}) synthesized ${candidates.length} structured wiki page(s).`,
               progress: 82,
             });
             return candidates;
@@ -253,10 +266,17 @@ export async function compileSourceToCandidates(
       }
     }
   } catch (err) {
-    const cleanErr = sanitizeErrorMessage(err instanceof Error ? err.message : String(err), resolvedSettings?.apiKey);
+    const friendly = formatFriendlyLlmError(
+      resolvedSettings?.provider ?? config.provider,
+      err instanceof Error ? err.message : String(err),
+      isZh,
+      resolvedSettings?.apiKey
+    );
     emitMonotonic({
       stage: "synthesize",
-      message: `⚠ LLM error (${cleanErr}) — falling back to local heuristic compiler.`,
+      message: isZh
+        ? `⚠ ${friendly}（已自动切换本地快速编译结果）`
+        : `⚠ ${friendly} — falling back to local heuristic compiler.`,
       progress: 75,
     });
   }
