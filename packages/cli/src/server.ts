@@ -1367,6 +1367,7 @@ async function handleApi(
     sendJson(res, 200, {
       vaultDir: active.dir,
       claudeCodeCmd: `claude mcp add kolv -- npx -y kolv mcp ${shellSingleQuote(active.dir)}`,
+      codexCliCmd: `codex mcp add kolv -- npx -y kolv mcp ${shellSingleQuote(active.dir)}`,
       jsonConfig: JSON.stringify(mcpSnippet, null, 2),
     });
     return;

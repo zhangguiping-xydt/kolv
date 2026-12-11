@@ -41,7 +41,12 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
   const [packError, setPackError] = useState<string | null>(null);
 
   // Tab 2: One-Click Auto-Attach + Manual MCP snippets for Coding Agents
-  const [data, setData] = useState<{ vaultDir: string; claudeCodeCmd: string; jsonConfig: string } | null>(null);
+  const [data, setData] = useState<{
+    vaultDir: string;
+    claudeCodeCmd: string;
+    codexCliCmd?: string;
+    jsonConfig: string;
+  } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attachDir, setAttachDir] = useState("");
   const [pickingAttachDir, setPickingAttachDir] = useState(false);
@@ -438,6 +443,27 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                       {data.claudeCodeCmd}
                     </pre>
                   </div>
+
+                  {data.codexCliCmd && (
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-300">
+                        <span className="flex items-center gap-1.5">
+                          <Terminal className="h-3.5 w-3.5 text-sky-400" />
+                          {isZh ? "Codex CLI（一行命令接入）" : "Codex CLI (1-line command)"}
+                        </span>
+                        <button
+                          onClick={() => void copy("codex", data.codexCliCmd!)}
+                          className="flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10"
+                        >
+                          {copied === "codex" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                          {copied === "codex" ? t("copied") : t("copy")}
+                        </button>
+                      </div>
+                      <pre className="whitespace-pre-wrap break-all rounded-xl border border-white/8 bg-black/60 p-3 font-mono text-[11px] text-sky-300">
+                        {data.codexCliCmd}
+                      </pre>
+                    </div>
+                  )}
 
                   <div>
                     <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-300">

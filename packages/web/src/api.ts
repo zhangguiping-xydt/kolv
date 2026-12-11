@@ -636,7 +636,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getMcpConfig: (vaultId: string, signal?: AbortSignal) =>
-    req<{ vaultDir: string; claudeCodeCmd: string; jsonConfig: string }>(
+    req<{ vaultDir: string; claudeCodeCmd: string; codexCliCmd?: string; jsonConfig: string }>(
       `/api/mcp-config?vault=${encodeURIComponent(vaultId)}`,
       { signal }
     ),

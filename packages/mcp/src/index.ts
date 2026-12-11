@@ -59,12 +59,28 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     prevOnClose?.();
   };
 
-  server.tool(
+  const READ_ONLY_ANNOTATIONS = {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  } as const;
+  const STAGE_PROPOSAL_ANNOTATIONS = {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  } as const;
+
+  server.registerTool(
     "kolv_search",
-    "Search the compiled Kolv Markdown knowledge vault using SQLite FTS5 BM25 + semantic hybrid ranking.",
     {
-      query: z.string().max(1000).describe("Search query or keywords"),
-      limit: z.number().int().min(1).max(20).optional().describe("Maximum results to return (default 8)"),
+      description: "Search the compiled Kolv Markdown knowledge vault using SQLite FTS5 BM25 + semantic hybrid ranking.",
+      inputSchema: {
+        query: z.string().max(1000).describe("Search query or keywords"),
+        limit: z.number().int().min(1).max(20).optional().describe("Maximum results to return (default 8)"),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
     },
     async ({ query, limit }) => {
       try {
@@ -89,11 +105,14 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "kolv_read_page",
-    "Read the full Markdown content, citations, outgoing wikilinks, and backlinks for a wiki page.",
     {
-      slug: z.string().trim().min(1).max(200).describe("Page slug (e.g. 'system-architecture')"),
+      description: "Read the full Markdown content, citations, outgoing wikilinks, and backlinks for a wiki page.",
+      inputSchema: {
+        slug: z.string().trim().min(1).max(200).describe("Page slug (e.g. 'system-architecture')"),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
     },
     async ({ slug }) => {
       try {
@@ -137,12 +156,15 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "kolv_graph_neighbors",
-    "Traverse the Kolv knowledge graph 1 or 2 hops out from a given page slug.",
     {
-      slug: z.string().trim().min(1).max(200).describe("Starting page slug"),
-      depth: z.number().int().min(1).max(2).optional().describe("Traversal depth (1 or 2)"),
+      description: "Traverse the Kolv knowledge graph 1 or 2 hops out from a given page slug.",
+      inputSchema: {
+        slug: z.string().trim().min(1).max(200).describe("Starting page slug"),
+        depth: z.number().int().min(1).max(2).optional().describe("Traversal depth (1 or 2)"),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
     },
     async ({ slug, depth }) => {
       try {
@@ -184,10 +206,13 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "kolv_list_contradictions",
-    "List pending Review Inbox proposals and any active contradiction alerts in the vault.",
-    {},
+    {
+      description: "List pending Review Inbox proposals and any active contradiction alerts in the vault.",
+      inputSchema: {},
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
     async () => {
       try {
         const pending = vault.listProposals("pending");
@@ -208,17 +233,20 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "kolv_propose_knowledge",
-    "Stage a new or updated Markdown wiki page into Kolv's Git-style Review Inbox for human approval (never silently overwrites notes).",
     {
-      slug: z.string().trim().min(1).max(200).describe("Target page slug (e.g. 'auth-token-gotchas')"),
-      title: z.string().trim().min(1).max(200).describe("Human-readable page title"),
-      category: z.string().trim().min(1).max(80).optional().describe("Category (e.g. Architecture, Gotchas, Concepts)"),
-      tags: z.array(z.string().trim().min(1).max(64)).max(32).optional().describe("Tags for discovery"),
-      body: z.string().trim().min(1).max(200_000).describe("Markdown content with [[wikilinks]] and '## Sources & Citations'"),
-      reason: z.string().trim().min(1).max(1000).describe("Why this knowledge update is proposed"),
-      agentName: z.string().trim().min(1).max(80).optional().describe("Calling agent identifier (e.g. Claude Code, Cursor)"),
+      description: "Stage a new or updated Markdown wiki page into Kolv's Git-style Review Inbox for human approval (never silently overwrites notes).",
+      inputSchema: {
+        slug: z.string().trim().min(1).max(200).describe("Target page slug (e.g. 'auth-token-gotchas')"),
+        title: z.string().trim().min(1).max(200).describe("Human-readable page title"),
+        category: z.string().trim().min(1).max(80).optional().describe("Category (e.g. Architecture, Gotchas, Concepts)"),
+        tags: z.array(z.string().trim().min(1).max(64)).max(32).optional().describe("Tags for discovery"),
+        body: z.string().trim().min(1).max(200_000).describe("Markdown content with [[wikilinks]] and '## Sources & Citations'"),
+        reason: z.string().trim().min(1).max(1000).describe("Why this knowledge update is proposed"),
+        agentName: z.string().trim().min(1).max(80).optional().describe("Calling agent identifier (e.g. Claude Code, Cursor, Codex)"),
+      },
+      annotations: STAGE_PROPOSAL_ANNOTATIONS,
     },
     async (args) => {
       try {
@@ -249,14 +277,17 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     }
   );
 
-  server.tool(
+  server.registerTool(
     "kolv_get_context_pack",
-    "Compile a token-budgeted, task-scoped Context Pack containing top relevant pages, mandatory Gotchas/ADRs, and active contradiction warnings.",
     {
-      task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
-      maxTokens: z.number().int().min(600).max(16000).optional().describe("Maximum token budget (default 3000)"),
-      language: z.enum(["en", "zh"]).optional().describe("Output framing language ('en' or 'zh')"),
-      format: z.enum(["markdown", "claude", "cursor", "agents"]).optional().describe("Target agent format"),
+      description: "Compile a token-budgeted, task-scoped Context Pack containing top relevant pages, mandatory Gotchas/ADRs, and active contradiction warnings.",
+      inputSchema: {
+        task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
+        maxTokens: z.number().int().min(600).max(16000).optional().describe("Maximum token budget (default 3000)"),
+        language: z.enum(["en", "zh"]).optional().describe("Output framing language ('en' or 'zh')"),
+        format: z.enum(["markdown", "claude", "cursor", "agents"]).optional().describe("Target agent format"),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
     },
     async ({ task, maxTokens, language, format }) => {
       try {

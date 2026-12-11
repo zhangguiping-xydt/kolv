@@ -42,7 +42,7 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
   try {
     await client.connect(transport);
 
-    // 1. Verify all 6 tools are exposed
+    // 1. Verify all 6 tools are exposed with accurate MCP ToolAnnotations (required by Codex/strict clients)
     const listed = await client.listTools();
     const names = listed.tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
@@ -53,6 +53,21 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
       "kolv_read_page",
       "kolv_search",
     ]);
+    const toolByName = new Map(listed.tools.map((t) => [t.name, t]));
+    for (const roName of [
+      "kolv_search",
+      "kolv_read_page",
+      "kolv_graph_neighbors",
+      "kolv_list_contradictions",
+      "kolv_get_context_pack",
+    ]) {
+      const ann = toolByName.get(roName)?.annotations;
+      assert.equal(ann?.readOnlyHint, true, `${roName} must declare readOnlyHint: true`);
+      assert.equal(ann?.destructiveHint, false, `${roName} must declare destructiveHint: false`);
+      assert.equal(ann?.openWorldHint, false, `${roName} must declare openWorldHint: false`);
+    }
+    assert.equal(toolByName.get("kolv_propose_knowledge")?.annotations?.readOnlyHint, false);
+    assert.equal(toolByName.get("kolv_propose_knowledge")?.annotations?.destructiveHint, false);
 
     // 2. Hybrid search returns seeded page
     const searchRes = await client.callTool({
