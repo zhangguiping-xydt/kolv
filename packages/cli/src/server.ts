@@ -932,13 +932,21 @@ async function handleApi(
     const runtime = sanitizeRuntimeOptions(body.runtime);
     const events: unknown[] = [];
     const payload = await withVaultWriteLock(active.dir, async () => {
-      const result = await vault.compile(inputs, {
-        force: typeof body.force === "boolean" ? body.force : true,
-        autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
-        runtime,
-        onEvent: (ev) => events.push(ev),
-      });
-      return { result, events, graph: vault.getGraph() };
+      try {
+        const result = await vault.compile(inputs, {
+          force: typeof body.force === "boolean" ? body.force : true,
+          autoMergeClean: typeof body.autoMergeClean === "boolean" ? body.autoMergeClean : true,
+          runtime,
+          onEvent: (ev) => events.push(ev),
+        });
+        return { result, events, graph: vault.getGraph() };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/Blocked (?:private|loopback|local|non-HTTP)|Unsupported (?:URL|protocol)|Invalid URL/i.test(msg)) {
+          throw new HttpError(400, msg);
+        }
+        throw err;
+      }
     });
     sendJson(res, 200, payload);
     return;

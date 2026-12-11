@@ -238,7 +238,16 @@ export function CompileAskView({
       await onCompiled({ mergedCount: merged.length, heldCount: held, targetVaultId });
     } catch (err) {
       if (!controller.signal.aborted) {
-        setCompileError(err instanceof Error ? err.message : String(err));
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        let displayMsg = rawMsg;
+        if (isZh) {
+          if (/Blocked (?:private|loopback|local)/i.test(rawMsg)) {
+            displayMsg = `出于安全限制，禁止抓取内网或本机地址（${rawMsg}）`;
+          } else if (/^fetch failed$|ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(rawMsg)) {
+            displayMsg = "无法访问该网址，请检查链接拼写或当前网络连接。";
+          }
+        }
+        setCompileError(displayMsg);
       }
     } finally {
       if (!controller.signal.aborted) setCompiling(false);
