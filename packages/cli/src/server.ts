@@ -37,6 +37,13 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+export function getMcpEntry(vaultDir: string) {
+  if (path.basename(path.resolve(__dirname, "..")) === "cli" && fs.existsSync(path.resolve(__dirname, "../../../pnpm-workspace.yaml"))) {
+    return { command: process.execPath, args: [path.join(__dirname, "index.js"), "mcp", vaultDir] };
+  }
+  return { command: "npx", args: ["-y", "kolv", "mcp", vaultDir] };
+}
+
 interface VaultRegistryEntry {
   id: string;
   label: string;
@@ -1331,10 +1338,7 @@ async function handleApi(
     }
     const language = body.language === "zh" ? "zh" : "en";
 
-    const mcpEntry = {
-      command: "npx",
-      args: ["-y", "kolv", "mcp", active.dir],
-    };
+    const mcpEntry = getMcpEntry(active.dir);
 
     const writtenFiles: string[] = [];
     const upsertMcpJson = (cfgPath: string) => {
@@ -1355,11 +1359,11 @@ async function handleApi(
           throw new HttpError(400, `Refusing to overwrite ${path.basename(cfgPath)}: root JSON must be an object`);
         }
         existing = parsedCfg as Record<string, unknown>;
+        if (existing.mcpServers !== undefined && !isPlainObject(existing.mcpServers)) {
+          throw new HttpError(400, `Refusing to overwrite ${path.basename(cfgPath)}: mcpServers must be an object`);
+        }
       }
-      const prevServers =
-        existing.mcpServers && typeof existing.mcpServers === "object" && !Array.isArray(existing.mcpServers)
-          ? (existing.mcpServers as Record<string, unknown>)
-          : {};
+      const prevServers = isPlainObject(existing.mcpServers) ? existing.mcpServers : {};
       existing.mcpServers = { ...prevServers, kolv: mcpEntry };
       fs.writeFileSync(cfgPath, JSON.stringify(existing, null, 2) + "\n", "utf8");
       writtenFiles.push(path.relative(realTarget, cfgPath));
@@ -1398,18 +1402,13 @@ async function handleApi(
 
   // MCP config snippet generator
   if (req.method === "GET" && pathname === "/api/mcp-config") {
-    const mcpSnippet = {
-      mcpServers: {
-        kolv: {
-          command: "npx",
-          args: ["-y", "kolv", "mcp", active.dir],
-        },
-      },
-    };
+    const entry = getMcpEntry(active.dir);
+    const mcpSnippet = { mcpServers: { kolv: entry } };
+    const command = [entry.command, ...entry.args].map(shellSingleQuote).join(" ");
     sendJson(res, 200, {
       vaultDir: active.dir,
-      claudeCodeCmd: `claude mcp add kolv -- npx -y kolv mcp ${shellSingleQuote(active.dir)}`,
-      codexCliCmd: `codex mcp add kolv -- npx -y kolv mcp ${shellSingleQuote(active.dir)}`,
+      claudeCodeCmd: `claude mcp add kolv -- ${command}`,
+      codexCliCmd: `codex mcp add kolv -- ${command}`,
       jsonConfig: JSON.stringify(mcpSnippet, null, 2),
     });
     return;

@@ -10,7 +10,7 @@ import {
   detectRepoDisplayName,
   isNonProductionFile,
 } from "./language-profiles.js";
-import { serializeMarkdown, slugify } from "./markdown.js";
+import { serializeCompiledMarkdown, slugify } from "./markdown.js";
 import { callLLM, formatFriendlyLlmError, resolveProviderSettings, type LLMRuntimeOptions } from "./llm.js";
 
 export interface DiscoveredAgentSession {
@@ -944,7 +944,7 @@ export async function distillGitHistory(
       ? `从 ${repoName} 最近 ${scannedCommits} 条提交中挖掘出 ${areaHotspots.length} 个高频出事模块、${activeClusters.length} 类重复根因模式与 ${commits.length} 条修复教训。`
       : `Mined ${areaHotspots.length} hotspot modules, ${activeClusters.length} recurring bug-pattern clusters, and ${commits.length} fix lessons from ${scannedCommits} commits of ${repoName}.`,
     proposedBy: isZh ? "Kolv 故障雷达" : "Kolv Bug Radar",
-    newContent: serializeMarkdown(meta, body),
+    newContent: serializeCompiledMarkdown(meta, body),
     citations,
     sources: [resolved],
   });
@@ -1486,7 +1486,7 @@ export async function distillAgentSessions(
       ? `由 ${engineBadge} 扫描全部 ${validPaths.length} 个本地 AI 对话，成对提炼出 ${uniqueEpisodes.length} 组实战避坑经验。`
       : `Distilled ${uniqueEpisodes.length} paired lessons from ${validPaths.length} local AI sessions via ${engineBadge}.`,
     proposedBy: isZh ? `Kolv 深度蒸馏 (${engineBadge})` : `Kolv Deep Distiller (${engineBadge})`,
-    newContent: serializeMarkdown(meta, body),
+    newContent: serializeCompiledMarkdown(meta, body),
     citations,
     sources: validPaths.map((p) => path.basename(p)),
   });

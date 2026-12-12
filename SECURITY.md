@@ -8,7 +8,7 @@
 
 ## Security Architecture
 
-Kolv is designed as a **local-first, zero-cloud** knowledge compiler:
+Kolv is a **local-first** knowledge compiler. `attach` does not select cloud providers based on environment keys. Explicitly configured remote models can receive source excerpts, prompts, and vault context. For offline compilation use local files and `--provider local-heuristic`.
 
 - **Loopback-only HTTP/SSE server**: Binds strictly to `127.0.0.1` with DNS-rebinding `Host` header validation, loopback-only `Origin` / `Sec-Fetch-Site` enforcement, bounded request body limits, and `X-Content-Type-Options: nosniff`.
 - **SSRF protection**: All outbound URL/GitHub/YouTube/Bilibili ingestors validate DNS resolution and block loopback, RFC1918 private networks, CGNAT, link-local / cloud metadata (`169.254.169.254`), IPv6 ULA/link-local, and IPv4-mapped IPv6 bypasses across every redirect hop.

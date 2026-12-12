@@ -347,26 +347,23 @@ export function computeMemoryHealth(
 
 function trimMarkdownToBudget(markdown: string, tokenBudget: number): string {
   if (estimateTokens(markdown) <= tokenBudget) return markdown.trim();
-  const lines = markdown.split("\n");
+  const suffix = "\n\n_(truncated to fit token budget)_";
+  const available = tokenBudget - estimateTokens(suffix);
+  if (available < 0) return "";
   const out: string[] = [];
-  let inFence = false;
+  let fence = "";
   let used = 0;
-  for (const line of lines) {
-    if (line.trim().startsWith("```")) {
-      // Skip large Mermaid/code blocks if budget is tight
-      if (!inFence && used > tokenBudget * 0.6) {
-        inFence = true;
-        continue;
-      }
-      inFence = !inFence;
-    }
+  for (const line of markdown.split("\n")) {
+    const marker = line.trimStart().match(/^(`{3,}|~{3,})/)?.[1];
+    const nextFence = fence ? (line.trim() === fence ? "" : fence) : marker ?? "";
     const lineTokens = estimateTokens(line + "\n");
-    if (used + lineTokens > tokenBudget && !inFence) break;
+    if (used + lineTokens + estimateTokens(nextFence) > available) break;
     out.push(line);
+    fence = nextFence;
     used += lineTokens;
   }
-  if (inFence) out.push("```");
-  return out.join("\n").trim() + "\n\n_(truncated to fit token budget)_";
+  if (fence) out.push(fence);
+  return out.join("\n").trim() + suffix;
 }
 
 /**
@@ -442,10 +439,11 @@ export function buildContextPack(
   }
 
   const headerLines: string[] = [];
+  const taskLabel = task.replace(/\s+/g, " ").slice(0, 200);
   if (format === "cursor") {
     headerLines.push(
       "---",
-      `description: "Kolv compiled project memory for: ${task.replace(/"/g, "'")}"`,
+      `description: ${JSON.stringify(`Kolv compiled project memory for: ${taskLabel}`)}`,
       "alwaysApply: true",
       "---",
       ""
@@ -459,8 +457,8 @@ export function buildContextPack(
       : `# Kolv Compiled Context Pack · ${vaultName}`,
     "",
     isZh
-      ? `> **当前任务**: ${task}  `
-      : `> **Target Task**: ${task}  `,
+      ? `> **当前任务**: ${taskLabel}  `
+      : `> **Target Task**: ${taskLabel}  `,
     isZh
       ? `> **Token 预算上限**: ${maxTokens.toLocaleString()} tokens（由本地 Kolv 记忆编译器按相关性 + 踩坑优先级装配）`
       : `> **Token Budget**: ${maxTokens.toLocaleString()} tokens (assembled by local Kolv Memory Compiler with Gotcha & contradiction priority)`,
@@ -479,8 +477,8 @@ export function buildContextPack(
     headerLines.push("");
   }
 
-  const sections: string[] = [headerLines.join("\n")];
-  let usedTokens = estimateTokens(sections[0]);
+  const sections: string[] = [trimMarkdownToBudget(headerLines.join("\n"), maxTokens - 120)];
+  let usedTokens = estimateTokens(sections[0] + "\n\n");
   const includedPages: ContextPackResult["includedPages"] = [];
 
   const entries = Array.from(selected.values());
@@ -512,18 +510,18 @@ export function buildContextPack(
 
     // Strip redundant H1 if present and keep concise body
     const cleanBody = page.body.replace(/^#\s+.+\n+/, "").trim();
-    const fittedBody = trimMarkdownToBudget(cleanBody, Math.max(100, pageBudget - 45));
-    const block = [
+    const pageMarkdown = [
       `## ${page.title} (\`${page.slug}\` · ${roleTag})`,
-      page.summary ? `_${page.summary}_` : "",
+      page.summary && !cleanBody.startsWith(page.summary) ? `_${page.summary}_` : "",
       "",
-      fittedBody,
+      cleanBody,
       "",
     ]
       .filter((l, idx, arr) => !(l === "" && arr[idx - 1] === ""))
       .join("\n");
 
-    const blockTokens = estimateTokens(block);
+    const block = trimMarkdownToBudget(pageMarkdown, pageBudget - 1);
+    const blockTokens = estimateTokens(block + "\n\n");
     sections.push(block);
     usedTokens += blockTokens;
     includedPages.push({
@@ -556,7 +554,7 @@ export function buildContextPack(
     sections.push(footer);
   }
 
-  const content = sections.join("\n").trim() + "\n";
+  const content = sections.join("\n\n").trim() + "\n";
   const packTokens = estimateTokens(content);
   const baselineTokens = Math.max(estimatedRawTokens, compiledWikiTokens, packTokens);
   const tokensSaved = Math.max(0, baselineTokens - packTokens);
@@ -634,23 +632,22 @@ export function syncHarnessRules(
     };
   }
 
-  const existing = fs.readFileSync(targetFile, "utf8");
-  const startIdx = existing.indexOf(startMarker);
-  const endIdx = existing.indexOf(endMarker);
+  let existing = fs.readFileSync(targetFile, "utf8");
   const legacyStart = "<!-- kolv:start -->";
   const legacyEnd = "<!-- kolv:end -->";
   const legacyStartIdx = existing.indexOf(legacyStart);
   const legacyEndIdx = existing.indexOf(legacyEnd);
-  let nextContent: string;
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    nextContent =
-      existing.slice(0, startIdx) + block.trimEnd() + existing.slice(endIdx + endMarker.length);
-  } else if (legacyStartIdx !== -1 && legacyEndIdx !== -1 && legacyEndIdx > legacyStartIdx) {
-    nextContent =
-      existing.slice(0, legacyStartIdx) + block.trimEnd() + existing.slice(legacyEndIdx + legacyEnd.length);
-  } else {
-    nextContent = existing.trimEnd() + "\n\n" + block;
+  if (legacyStartIdx !== -1 && legacyEndIdx > legacyStartIdx) {
+    const migrated = existing.slice(0, legacyStartIdx) + existing.slice(legacyEndIdx + legacyEnd.length);
+    const hasBlock = migrated.includes(startMarker) && migrated.indexOf(endMarker) > migrated.indexOf(startMarker);
+    existing = hasBlock ? migrated :
+      existing.slice(0, legacyStartIdx) + startMarker + endMarker + existing.slice(legacyEndIdx + legacyEnd.length);
   }
+  const startIdx = existing.indexOf(startMarker);
+  const endIdx = existing.indexOf(endMarker);
+  const nextContent = startIdx !== -1 && endIdx > startIdx
+    ? existing.slice(0, startIdx) + block.trimEnd() + existing.slice(endIdx + endMarker.length)
+    : existing.trimEnd() + "\n\n" + block;
 
   fs.writeFileSync(targetFile, nextContent, "utf8");
   return {

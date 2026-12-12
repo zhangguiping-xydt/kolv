@@ -14,6 +14,7 @@ import {
   estimateCodebaseCompileCost,
   loadSavedCredentials,
   resolveEffectiveRepoRoot,
+  syncHarnessRules,
   type CompileInput,
   type HarnessFormat,
   type KolvConfig,
@@ -22,7 +23,7 @@ import {
   type VaultSchema,
 } from "@kolv/core";
 import { startKolvMcpStdio } from "@kolv/mcp";
-import { startKolvServer } from "./server.js";
+import { getMcpEntry, startKolvServer } from "./server.js";
 
 const VALID_SCHEMAS = new Set<VaultSchema>(["personal", "codebase", "team-sop"]);
 const VALID_PROVIDERS = new Set(["local-heuristic", "openai", "anthropic", "gemini", "ollama"]);
@@ -106,11 +107,8 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 function upsertManagedClaudeMd(filePath: string, projectName: string, vaultDir: string): void {
-  const startMarker = "<!-- kolv:start -->";
-  const endMarker = "<!-- kolv:end -->";
   const relVault = path.relative(path.dirname(filePath), vaultDir).replace(/\\/g, "/") || ".wiki";
   const block = [
-    startMarker,
     `## Kolv Compiled Knowledge Brain (\`${projectName}\`)`,
     "",
     `This repository has a locally compiled living architecture wiki at \`${relVault}/wiki/\` exposed via the \`kolv\` MCP server.`,
@@ -120,24 +118,8 @@ function upsertManagedClaudeMd(filePath: string, projectName: string, vaultDir: 
     "- **Trace dependencies**: call \`kolv_graph_neighbors\` to inspect cross-module links.",
     "- **Check open conflicts**: call \`kolv_list_contradictions\` to avoid repeating deprecated patterns.",
     "- **Save discoveries**: when you uncover a non-obvious gotcha or architectural decision, call \`kolv_propose_knowledge\` to stage a reviewable Markdown diff (never silently overwrite docs).",
-    endMarker,
   ].join("\n");
-
-  if (!fs.existsSync(filePath)) {
-    fs.writeFileSync(filePath, `# ${projectName}\n\n${block}\n`, "utf8");
-    return;
-  }
-
-  const current = fs.readFileSync(filePath, "utf8");
-  const startIdx = current.indexOf(startMarker);
-  const endIdx = current.indexOf(endMarker);
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    const updated = current.slice(0, startIdx) + block + current.slice(endIdx + endMarker.length);
-    fs.writeFileSync(filePath, updated, "utf8");
-  } else {
-    const sep = current.endsWith("\n") ? "\n" : "\n\n";
-    fs.writeFileSync(filePath, `${current}${sep}${block}\n`, "utf8");
-  }
+  syncHarnessRules(path.dirname(filePath), "claude", block);
 }
 
 async function main(): Promise<void> {
@@ -200,6 +182,7 @@ async function main(): Promise<void> {
 
       const result = await vault.compile([input], {
         force: parsed.booleans.has("--force"),
+        autoMergeClean: autoAccept,
         runtime: rawProvider ? { provider: rawProvider as KolvConfig["provider"] } : undefined,
         onEvent: (ev) => {
           console.log(`[${String(ev.progress).padStart(3, " ")}%] (${ev.stage}) ${ev.message}`);
@@ -207,7 +190,7 @@ async function main(): Promise<void> {
       });
 
       console.log(
-        `\n✓ Staged ${result.proposals.length} proposal(s) in Review Inbox (${result.skippedSources} unchanged skipped).`
+        `\n✓ Staged ${result.heldForReview.length} proposal(s) in Review Inbox (${result.skippedSources} unchanged skipped).`
       );
       const reportLines: string[] = [
         "## Kolv Living Wiki Update",
@@ -218,7 +201,6 @@ async function main(): Promise<void> {
         "### Changes",
       ];
 
-      let autoAcceptedCount = 0;
       for (const p of result.proposals) {
         const alert = p.contradictions.length > 0 ? ` ⚠ ${p.contradictions.length} CONTRADICTION(S)` : "";
         console.log(`  - [${p.id}] ${p.action.toUpperCase()} wiki/${p.targetSlug}.md (+${p.stats.additions}/-${p.stats.deletions})${alert}`);
@@ -230,19 +212,10 @@ async function main(): Promise<void> {
             reportLines.push(`  > [!WARNING]\n  > **Contradiction (${c.severity})**: ${c.explanation}`);
           }
         }
-        if (autoAccept) {
-          try {
-            vault.acceptProposal(p.id);
-            autoAcceptedCount++;
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            console.error(`  ! Skipped auto-accept for [${p.id}]: ${msg}`);
-            reportLines.push(`  - ⚠ Auto-accept skipped for \`${p.id}\`: ${msg}`);
-          }
-        }
       }
-      if (autoAccept && autoAcceptedCount > 0) {
-        console.log(`✓ Auto-accepted ${autoAcceptedCount} proposal(s) into wiki/`);
+      if (autoAccept) {
+        console.log(`✓ Auto-accepted ${result.autoMerged.length} clean proposal(s) into wiki/`);
+        reportLines.push("", `Auto-accepted: ${result.autoMerged.length}. Held for review: ${result.heldForReview.length}.`);
       }
       if (ciReportPath) {
         const resolvedReport = path.resolve(ciReportPath);
@@ -430,12 +403,10 @@ async function main(): Promise<void> {
       throw new Error(`Invalid --provider "${explicitProvider}". Allowed: local-heuristic, openai, anthropic, gemini, ollama`);
     }
 
-    const envStatus = await detectLocalEnvironmentProviders();
-    const chosenProvider = (explicitProvider as KolvConfig["provider"] | undefined) ?? envStatus.recommended.provider;
-    const chosenModel =
-      !explicitProvider && envStatus.recommended.provider === chosenProvider
-        ? envStatus.recommended.model
-        : undefined;
+    const localModel = explicitProvider ? undefined :
+      (await detectLocalEnvironmentProviders()).detected.find((entry) => entry.source === "ollama");
+    const chosenProvider = (explicitProvider as LLMProvider | undefined) ?? localModel?.provider ?? "local-heuristic";
+    const chosenModel = localModel?.model;
 
     const effectiveDir = resolveEffectiveRepoRoot(projectDir);
     const isCodebase =
@@ -450,11 +421,7 @@ async function main(): Promise<void> {
       `   Engine:   ${chosenProvider}${chosenModel && chosenModel !== chosenProvider ? ` (${chosenModel})` : ""}${
         explicitProvider
           ? " [explicit --provider]"
-          : envStatus.recommended.source === "env"
-            ? ` [auto-detected via ${envStatus.recommended.envVar}]`
-            : envStatus.recommended.source === "ollama"
-              ? " [auto-detected local Ollama]"
-              : " [zero-key local]"
+          : localModel ? " [auto-detected local Ollama]" : " [zero-key local]"
       }`
     );
 
@@ -483,7 +450,7 @@ async function main(): Promise<void> {
         autoMergeClean: true,
         runtime: {
           provider: chosenProvider,
-          ...(chosenModel && chosenModel !== "local-heuristic" ? { model: chosenModel } : {}),
+          ...(localModel ? { model: localModel.model, baseUrl: "http://127.0.0.1:11434" } : {}),
         },
         onEvent: (ev) => {
           console.log(`   [${String(ev.progress).padStart(3, " ")}%] (${ev.stage}) ${ev.message}`);
@@ -493,10 +460,7 @@ async function main(): Promise<void> {
       vault.close();
     }
 
-    const mcpEntry = {
-      command: "npx",
-      args: ["-y", "kolv", "mcp", vaultDir],
-    };
+    const mcpEntry = getMcpEntry(vaultDir);
 
     // Safely merge .mcp.json for Claude Code & .cursor/mcp.json for Cursor without wiping malformed files
     const targets = [
@@ -762,14 +726,14 @@ Kolv — The Local-First AI Knowledge Compiler
 
 Usage:
   kolv serve [--port 4789] [--vault <dir>]            Start the flagship Web UI & API server
-  kolv attach [dir] [--vault <dir>] [--no-claude-md]  1-command setup: auto-detect LLM, compile repo, wire MCP & CLAUDE.md
+  kolv attach [dir] [--vault <dir>] [--provider <p>]  Use local models by default; compile repo, wire MCP & CLAUDE.md
   kolv drift [dir] [--vault <dir>] [--base <git-ref>] Check which compiled wiki pages drifted after git changes
   kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] Mine Git bug-pattern hotspots or AI sessions into Review Inbox
   kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept] Deep-compile a specific subsystem (invariants, churn & audit checklist)
   kolv pack "<task>" [--vault <dir>] [--budget 3000] [--format claude|cursor|agents] Compile a token-budgeted Context Pack
   kolv watch [dir] [--vault <dir>]                    Silently watch files & auto-merge clean updates (halt only on conflicts)
   kolv init [dir] [--schema personal|codebase] [--no-git] Initialize a new local Markdown vault
-  kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] Compile sources into Review Inbox proposals
+  kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] [--auto-accept] Only auto-accept clean proposals
   kolv review [--accept <id> [--force] | --reject <id>] Inspect or approve pending diff proposals
   kolv search <query> [--vault <dir>]                 Search compiled wiki pages via SQLite FTS5
   kolv mcp [vaultDir | --vault <dir>]                 Start stdio MCP server for AI coding agents

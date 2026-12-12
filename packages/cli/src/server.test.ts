@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { KolvVault, syncHarnessRules } from "@kolv/core";
 import { startKolvServer } from "./server.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -265,7 +266,29 @@ test("CLI init --no-git & compile --provider validation", () => {
   }
 });
 
-test("CLI attach wires MCP + idempotent CLAUDE.md & drift detects git changes", () => {
+test("CLI --auto-accept leaves contradictory changes in the inbox", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-cli-review-"));
+  const vault = new KolvVault(path.join(root, "vault"));
+  const source = path.join(root, "policy.md");
+  try {
+    vault.init({ autoGitCommit: false });
+    const compile = (text: string) => {
+      fs.writeFileSync(source, text);
+      execFileSync(process.execPath, [cliEntry, "compile", source, "--vault", vault.rootDir, "--auto-accept"]);
+      vault.refreshIfStale();
+    };
+    compile("Production database migrations require manual approval from engineering.");
+    compile("Production database migrations no longer require manual approval from engineering.");
+    assert.equal(vault.listProposals("accepted").length, 1);
+    assert.ok(vault.listProposals("pending")[0].contradictions.length > 0);
+    assert.doesNotMatch(vault.getPage("policy")!.body, /no longer/);
+  } finally {
+    vault.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI attach wires local MCP, defaults to local inference and shares the managed block with Studio", () => {
   const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-cli-attach-test-"));
   try {
     fs.mkdirSync(path.join(tmpRepo, "src", "core"), { recursive: true });
@@ -276,17 +299,30 @@ test("CLI attach wires MCP + idempotent CLAUDE.md & drift detects git changes", 
     execFileSync("git", ["-C", tmpRepo, "-c", "user.name=Test", "-c", "user.email=t@local", "add", "-A"], { stdio: "ignore" });
     execFileSync("git", ["-C", tmpRepo, "-c", "user.name=Test", "-c", "user.email=t@local", "commit", "--no-verify", "-m", "init"], { stdio: "ignore" });
 
-    execFileSync(process.execPath, [cliEntry, "attach", tmpRepo, "--provider", "local-heuristic"], { stdio: "pipe" });
+    const mockFetch = `globalThis.fetch = async url => {
+      if (new URL(url).hostname !== '127.0.0.1') process.exit(2);
+      return Response.json({models:[]});
+    };`;
+    const output = execFileSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(mockFetch)}`, cliEntry, "attach", tmpRepo], {
+      env: { ...process.env, OPENAI_API_KEY: "synthetic-test-key" }, encoding: "utf8",
+    });
+    assert.match(output, /Engine:\s+local-heuristic/);
     assert.ok(fs.existsSync(path.join(tmpRepo, ".mcp.json")));
+    const entry = JSON.parse(fs.readFileSync(path.join(tmpRepo, ".mcp.json"), "utf8")).mcpServers.kolv;
+    assert.deepEqual(entry, { command: process.execPath, args: [cliEntry, "mcp", path.join(tmpRepo, ".wiki")] });
     assert.ok(fs.existsSync(path.join(tmpRepo, ".cursor", "mcp.json")));
     const claudeMd = fs.readFileSync(path.join(tmpRepo, "CLAUDE.md"), "utf8");
     assert.ok(claudeMd.includes("# Existing Project Rules"), "Existing CLAUDE.md prose must be preserved");
-    assert.ok(claudeMd.includes("<!-- kolv:start -->"), "Managed Kolv section must be inserted");
+    assert.ok(claudeMd.includes("<!-- KOLV-MEMORY:START -->"), "Managed Kolv section must be inserted");
+    syncHarnessRules(tmpRepo, "claude", "Studio content");
+    fs.appendFileSync(path.join(tmpRepo, "CLAUDE.md"), "\nKeep this text.\n<!-- kolv:start -->\nLegacy setup\n<!-- kolv:end -->\n");
 
     // Re-running attach must update in-place without duplicating markers
     execFileSync(process.execPath, [cliEntry, "attach", tmpRepo, "--provider", "local-heuristic"], { stdio: "pipe" });
     const claudeMd2 = fs.readFileSync(path.join(tmpRepo, "CLAUDE.md"), "utf8");
-    assert.equal(claudeMd2.split("<!-- kolv:start -->").length - 1, 1, "Managed section must not duplicate");
+    assert.equal(claudeMd2.split("<!-- KOLV-MEMORY:START -->").length - 1, 1, "Managed section must not duplicate");
+    assert.doesNotMatch(claudeMd2, /Studio content|<!-- kolv:start -->/);
+    assert.match(claudeMd2, /Keep this text\./);
 
     // Modify file and run `kolv drift`
     fs.appendFileSync(path.join(tmpRepo, "src", "core", "app.ts"), "\nexport const VERSION = 2;\n", "utf8");
@@ -337,6 +373,17 @@ test("HTTP /api/attach-project safely writes MCP & managed AI rules and blocks h
     });
     assert.equal(blocked.status, 400);
 
+    const configPath = path.join(tmpProject, ".mcp.json");
+    const malformed = JSON.stringify({ mcpServers: ["preserve-me"] });
+    fs.writeFileSync(configPath, malformed);
+    const refused = await fetch(`${url}/api/attach-project`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetDir: tmpProject, targets: ["claude"] }),
+    });
+    assert.equal(refused.status, 400);
+    assert.equal(fs.readFileSync(configPath, "utf8"), malformed);
+
     // 2. Preserve existing user prose & other MCP servers in target project
     fs.writeFileSync(
       path.join(tmpProject, ".mcp.json"),
@@ -361,7 +408,10 @@ test("HTTP /api/attach-project safely writes MCP & managed AI rules and blocks h
       mcpServers: Record<string, unknown>;
     };
     assert.ok(mcpJson.mcpServers.existing, "Existing MCP servers must be preserved");
-    assert.ok(mcpJson.mcpServers.kolv, "Kolv MCP server must be added");
+    assert.deepEqual(mcpJson.mcpServers.kolv, { command: process.execPath, args: [cliEntry, "mcp", tmpVault] });
+    const snippet = await fetch(`${url}/api/mcp-config`);
+    const setup = await snippet.json() as { jsonConfig: string };
+    assert.deepEqual(JSON.parse(setup.jsonConfig).mcpServers.kolv, mcpJson.mcpServers.kolv);
     const claudeMd = fs.readFileSync(path.join(tmpProject, "CLAUDE.md"), "utf8");
     assert.ok(claudeMd.includes("# User Rules"), "User prose must be preserved");
     assert.ok(claudeMd.includes("<!-- KOLV-MEMORY:START -->"), "Managed block must be inserted");

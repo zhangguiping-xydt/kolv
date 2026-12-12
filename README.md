@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](./LICENSE)
 [![Node.js >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![MCP Native](https://img.shields.io/badge/MCP-6%20Tools%20%7C%20Claude%20%C2%B7%20Cursor%20%C2%B7%20Codex-c084fc?style=flat-square)](./packages/mcp)
+[![MCP Native](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20Claude%20%C2%B7%20Cursor%20%C2%B7%20Codex-c084fc?style=flat-square)](./packages/mcp)
 [![Obsidian 100% Compatible](https://img.shields.io/badge/Obsidian-100%25%20Plain%20Markdown-a78bfa?style=flat-square)](./packages/core)
 [![Zero Docker](https://img.shields.io/badge/Zero%20Docker-Built--in%20node%3Asqlite-38bdf8?style=flat-square)](#architecture)
 
@@ -16,7 +16,7 @@
 
 ### Local-First AI Knowledge Compiler · Private DeepWiki · Shared Brain for Every AI
 
-Turn messy PDFs, web pages, Obsidian notes, Git codebases, and local AI coding sessions into a **living, Obsidian-compatible Markdown Wiki** with **live-growing Knowledge Graphs**, **Git-style Contradiction Diff Review**, **line-level Citation Pinning**, and **1-click export to every AI** (Context Packs for ChatGPT / Claude / Gemini + native MCP for Claude Code / Cursor / Codex) — 100% on your machine, zero Docker, zero cloud upload.
+Turn messy PDFs, web pages, Obsidian notes, Git codebases, and local AI coding sessions into a **living, Obsidian-compatible Markdown Wiki** with **live-growing Knowledge Graphs**, **Git-style Contradiction Diff Review**, **line-level Citation Pinning**, and **1-click export to every AI** (Context Packs for ChatGPT / Claude / Gemini + native MCP for Claude Code / Cursor / Codex). Local inference by default; no Docker required.
 
 </div>
 
@@ -37,7 +37,7 @@ Turn messy PDFs, web pages, Obsidian notes, Git codebases, and local AI coding s
 - **Interactive Line-Level Citation Pinning**: Hover inline `[^1]` badges for instant evidence previews, click to pin the matching source card, and expand **Peek source** to inspect real line-numbered local source files right inside the UI.
 - **Use Your Knowledge Everywhere (`Use & Connect AI`)**:
   - **For any chat AI (writing, research, planning)**: Assemble a token-budgeted **Context Pack** (cutting up to 85%–99% context bloat) and copy it in 1 click into ChatGPT, Claude, Gemini, or Doubao.
-  - **For coding agents**: 1-click **Auto-Attach Project** (or `npx kolv attach .`) safely upserts `.mcp.json` / `.cursor/mcp.json` and managed `CLAUDE.md` / `.cursor/rules/kolv-memory.mdc` / `AGENTS.md` blocks — without overwriting your own rules.
+  - **For coding agents**: **Auto-Attach Project** configures MCP and managed rules for Claude, Cursor and Codex. The CLI `attach` command writes the two MCP configurations and a managed `CLAUDE.md` section.
 - **Zero Lock-In, Zero External DBs**: Plain Markdown files as the single source of truth + Node 22 built-in `node:sqlite` (FTS5 + 384d / neural vector RRF + 1-hop graph). `@kolv/core` ships with just **1 runtime dependency (`unpdf`)**.
 
 ---
@@ -45,34 +45,37 @@ Turn messy PDFs, web pages, Obsidian notes, Git codebases, and local AI coding s
 ## Quick Start (30 Seconds)
 
 > Requires **Node.js >= 22.13** (built-in unflagged `node:sqlite` — zero Docker, zero native C++ builds).
+> If the Node build lacks SQLite FTS5, Kolv uses substring matching with vector search instead of BM25.
 
-### Option 1: Explore zero-key built-in demo vaults immediately
+### Build and explore the demo vaults
 
 ```bash
-npx kolv serve
+git clone https://github.com/zhangguiping-xydt/kolv.git
+cd kolv
+pnpm install --frozen-lockfile  # pnpm 9
+pnpm build
+pnpm serve
 # ➜ Open http://127.0.0.1:4789 (2 interactive EN/ZH demo vaults included, zero API key required)
 ```
 
-### Option 2: Attach Kolv to any local codebase (Hero Workflow)
+### Attach a local codebase
+
+Run these commands from the built checkout. Keep it in place: MCP launches this local CLI directly, without downloading an npm package.
 
 ```bash
 # 1. Auto-detect local LLM/Ollama (or run zero-key), compile repo, wire MCP & CLAUDE.md
-npx kolv attach .
+node packages/cli/dist/index.js attach /path/to/project
 
 # 2. Launch the visual Knowledge Graph, DeepWiki, Diff Review & Use/Connect AI Studio
-npx kolv serve --vault ./.wiki
+node packages/cli/dist/index.js serve --vault /path/to/project/.wiki
 
 # 3. After coding, detect which compiled wiki pages drifted
-npx kolv drift .
+node packages/cli/dist/index.js drift /path/to/project
 ```
 
-### Option 3: Build & test from source
+`attach` only auto-selects local Ollama or the offline compiler, even if cloud API keys are set. Use `--provider local-heuristic` to skip model discovery. Explicitly selecting a remote provider sends source excerpts and context to it.
 
-```bash
-pnpm install && pnpm build
-pnpm test    # Runs 19 automated tests across @kolv/core, @kolv/mcp, and kolv CLI/HTTP
-pnpm serve
-```
+`compile --auto-accept` and `watch` leave conflicts and manually edited pages in the inbox. Compiled pages carry a `kolvHash` frontmatter field; an existing page without this fingerprint requires review before replacement.
 
 ---
 
@@ -132,14 +135,14 @@ kolv mcp [vaultDir | --vault <dir>]                    # Start stdio MCP server 
 
 ### 8 Built-in MCP Tools (`@kolv/mcp`, with `readOnlyHint` annotations)
 
-Use the in-app **`Use & Connect AI`** modal (1-click project auto-attach), run `npx kolv attach .`, or register manually:
+Use **`Use & Connect AI`**, run the local `attach` command, or register manually from the built checkout:
 
 ```bash
 # Claude Code
-claude mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
+claude mcp add kolv -- node "$PWD/packages/cli/dist/index.js" mcp "/path/to/your/vault"
 
 # OpenAI Codex CLI (all 7 read-only tools auto-run smoothly with readOnlyHint: true)
-codex mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
+codex mcp add kolv -- node "$PWD/packages/cli/dist/index.js" mcp "/path/to/your/vault"
 ```
 
 Exposed MCP tools (language-agnostic across TS/JS, Python, Go, Rust, Java/Kotlin, C/C++, Swift, Ruby, PHP):
@@ -186,7 +189,7 @@ kolv/
 ## Security & Quality
 
 - **Hardened local-first security**: Loopback-only `Host` / `Origin` / `Sec-Fetch-Site` guards, DNS-validated SSRF protection across redirect hops, owner-only `0600` credential storage (`~/.kolv/credentials.json`), per-vault FIFO write serialization, automatic redaction of API keys / EN & ZH passwords / server IPs, and strict workspace-bounded source preview. See [SECURITY.md](./SECURITY.md).
-- **Automated CI & regression suites**: 19 persistent automated tests across `@kolv/core`, `@kolv/mcp`, and `kolv` CLI/HTTP verified on Node 22 & 24. See [CHANGELOG.md](./CHANGELOG.md).
+- **Automated CI & regression suites**: After building, run `pnpm test` for `@kolv/core`, `@kolv/mcp`, and `kolv` CLI/HTTP. CI runs on Node 22 & 24.
 
 ---
 

@@ -1018,7 +1018,7 @@ export function ingestCodebase(
     kind: "codebase",
     name: analysis.repoName,
     origin: analysis.rootPath,
-    contentHash: sha256(analysis.renderedSnapshot),
+    contentHash: sha256(JSON.stringify(analysis)),
     text: analysis.renderedSnapshot,
     metadata: { codebase: analysis },
   };

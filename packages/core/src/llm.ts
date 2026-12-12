@@ -9,7 +9,7 @@ import type {
 } from "./types.js";
 import type { DeepCodebaseAnalysis, AnalyzedModule } from "./codebase-analyzer.js";
 import { tokenizeMixed } from "./embeddings.js";
-import { parseFrontmatter, serializeMarkdown, slugify } from "./markdown.js";
+import { parseFrontmatter, serializeCompiledMarkdown, slugify } from "./markdown.js";
 import {
   callLLM,
   formatFriendlyLlmError,
@@ -117,7 +117,8 @@ export async function compileSourceToCandidates(
   existingPages: WikiPage[],
   config: KolvConfig,
   runtime?: LLMRuntimeOptions,
-  onEvent?: (ev: CompileEvent) => void
+  onEvent?: (ev: CompileEvent) => void,
+  reservedTargets?: ReadonlyMap<string, readonly string[]>
 ): Promise<CompiledCandidate[]> {
   let lastProgress = 0;
   const emitMonotonic = (ev: CompileEvent) => {
@@ -236,7 +237,7 @@ export async function compileSourceToCandidates(
               updatedAt: now,
               sources: Array.from(new Set([...(existing?.sources ?? []), source.origin])),
             };
-            const newContent = serializeMarkdown(meta, cleanBody);
+            const newContent = serializeCompiledMarkdown(meta, cleanBody);
             candidates.push({
               targetSlug: slug,
               title: meta.title,
@@ -281,7 +282,7 @@ export async function compileSourceToCandidates(
     });
   }
 
-  return compileLocallyHeuristic(source, existingPages, config, isZh);
+  return compileLocallyHeuristic(source, existingPages, config, isZh, reservedTargets);
 }
 
 /**
@@ -475,7 +476,7 @@ async function compileCodebaseDeep(
     summary: archMeta.summary,
     reason: `Pass 1/3: Compiled global architecture, static dependency Mermaid graphs, and module centrality for ${analysis.repoName}`,
     action: existingArch ? "update" : "create",
-    newContent: serializeMarkdown(archMeta, archBody),
+    newContent: serializeCompiledMarkdown(archMeta, archBody),
     contradictions: archDrift,
     citations: archCitations,
     sources: [analysis.rootPath],
@@ -611,7 +612,7 @@ async function compileCodebaseDeep(
       ? `阶段 3/3：为 ${analysis.repoName} 生成 PageRank 阅读路径与 Git 演进记录`
       : `Pass 3/3: Synthesized PageRank "Start Here" reading path and Git evolution timeline for ${analysis.repoName}`,
     action: existingOnboarding ? "update" : "create",
-    newContent: serializeMarkdown(onboardingMeta, onboardingBody),
+    newContent: serializeCompiledMarkdown(onboardingMeta, onboardingBody),
     contradictions: [],
     citations: [
       {
@@ -816,7 +817,7 @@ async function compileSingleModuleDeep(
         ? `阶段 2/3：深度编译模块 ${mod.key}（含 Mermaid 依赖拓扑、导出接口与 PageRank 核心文件分析）`
         : `Pass 2/3: Deep-compiled module ${mod.key} with Mermaid dependency map, exports, and PageRank file analysis`,
       action: existing ? "update" : "create",
-      newContent: serializeMarkdown(meta, body),
+      newContent: serializeCompiledMarkdown(meta, body),
       contradictions,
       citations,
       sources: [analysis.rootPath],
@@ -871,16 +872,18 @@ function compileLocallyHeuristic(
   source: IngestedSource,
   existingPages: WikiPage[],
   config: KolvConfig,
-  isZh = false
+  isZh = false,
+  reservedTargets?: ReadonlyMap<string, readonly string[]>
 ): CompiledCandidate[] {
   const now = new Date().toISOString();
 
   const rawCleanTitle = source.name.replace(/\.(md|txt|json|yaml|pdf)$/i, "").trim();
-  const slug = slugify(rawCleanTitle || source.name);
+  const baseSlug = slugify(rawCleanTitle || source.name);
+  const targets = reservedTargets ?? new Map(existingPages.map((page) => [page.slug, page.sources]));
+  const previous = Array.from(targets).find(([, origins]) => origins.includes(source.origin));
+  const slug = previous?.[0] ?? disambiguateSlug(baseSlug, new Set(targets.keys()));
   const cleanTitle = rawCleanTitle || slug;
-  const existing = existingPages.find(
-    (p) => p.slug === slug || p.title.toLowerCase() === cleanTitle.toLowerCase()
-  );
+  const existing = existingPages.find((page) => page.slug === slug);
 
   const plainLines = stripFencedCodeForScan(source.text)
     .split(/\r?\n/)
@@ -988,7 +991,7 @@ function compileLocallyHeuristic(
         ? `Updated entry with new material from ${source.name}`
         : `Compiled new wiki entry from ${source.name}`,
       action: existing ? "update" : "create",
-      newContent: serializeMarkdown(meta, body),
+      newContent: serializeCompiledMarkdown(meta, body),
       contradictions,
       citations,
       sources: [source.origin],

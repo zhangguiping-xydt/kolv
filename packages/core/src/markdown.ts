@@ -286,6 +286,21 @@ export function serializeMarkdown(meta: WikiPageMeta, body: string): string {
   return lines.join("\n").trimEnd() + "\n";
 }
 
+function markdownHash(markdown: string): string {
+  return createHash("sha256").update(markdown.replace(/\r\n/g, "\n").trimEnd()).digest("hex");
+}
+
+export function serializeCompiledMarkdown(meta: WikiPageMeta, body: string): string {
+  const markdown = serializeMarkdown(meta, body);
+  return markdown.replace(/^---\n/, `---\nkolvHash: ${markdownHash(markdown)}\n`);
+}
+
+export function matchesCompiledMarkdown(markdown: string): boolean {
+  const header = /^---\r?\nkolvHash: ([a-f0-9]{64})\r?\n/;
+  const match = header.exec(markdown);
+  return Boolean(match && match[1] === markdownHash(markdown.replace(header, "---\n")));
+}
+
 export function inferTitleFromBody(body: string, fallbackSlug: string): string {
   const cleaned = stripFencedCodeBlocks(body);
   const h1 = cleaned.match(/^#\s+(.+)$/m);

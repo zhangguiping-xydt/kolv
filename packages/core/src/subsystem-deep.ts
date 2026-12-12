@@ -12,7 +12,7 @@ import {
   isTestFilePath,
 } from "./language-profiles.js";
 import { mineGitHotspots, redactSecrets, type GitHotspotReport } from "./memory-distiller.js";
-import { serializeMarkdown, slugify } from "./markdown.js";
+import { serializeCompiledMarkdown, slugify } from "./markdown.js";
 import { callLLM, formatFriendlyLlmError, resolveProviderSettings, type LLMRuntimeOptions } from "./llm.js";
 
 const IGNORED_DIRS = new Set([
@@ -519,7 +519,7 @@ export async function compileSubsystemDeepPage(
       ? `深度编译子系统 \`${dossier.subsystem}\`（分析 ${dossier.topFiles.length} 个核心/高频修复文件与 ${fixCommits.length} 条历史修复）。`
       : `Deep-compiled subsystem \`${dossier.subsystem}\` (${dossier.topFiles.length} core/high-churn files & ${fixCommits.length} subsystem fix commits).`,
     proposedBy: isZh ? "Kolv 子系统深潜编译器" : "Kolv Deep Subsystem Compiler",
-    newContent: serializeMarkdown(meta, body),
+    newContent: serializeCompiledMarkdown(meta, body),
     citations,
     sources: [dossier.repoDir],
   });

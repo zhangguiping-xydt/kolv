@@ -23,6 +23,7 @@ import {
   extractCitations,
   extractWikiLinks,
   inferTitleFromBody,
+  matchesCompiledMarkdown,
   parseFrontmatter,
   serializeMarkdown,
   slugify,
@@ -41,8 +42,13 @@ function writeFileAtomic(filePath: string, content: string): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`);
-  fs.writeFileSync(tmpPath, content, "utf8");
-  fs.renameSync(tmpPath, filePath);
+  const mode = fs.statSync(filePath, { throwIfNoEntry: false })?.mode;
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode });
+    fs.renameSync(tmpPath, filePath);
+  } finally {
+    fs.rmSync(tmpPath, { force: true });
+  }
 }
 
 export class KolvVault {
@@ -271,7 +277,7 @@ export class KolvVault {
       throw new Error(`Invalid wiki page path for slug: ${slug}`);
     }
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, rawMarkdown.trimEnd() + "\n", "utf8");
+    writeFileAtomic(filePath, rawMarkdown.trimEnd() + "\n");
     this.reindex();
     if (commitMessage) {
       this.tryGitCommit(commitMessage);
@@ -381,7 +387,10 @@ export class KolvVault {
     const proposals: ReviewProposal[] = [];
     const autoMerged: CompileResult["autoMerged"] = [];
     const heldForReview: ReviewProposal[] = [];
-    const sourceProposalIds = new Map<string, { origin: string; contentHash: string; ids: string[]; mergedAny: boolean }>();
+    const reservedTargets = new Map(existingPages.map((page) => [page.slug, page.sources]));
+    for (const pending of this.listProposals("pending")) {
+      if (!reservedTargets.has(pending.targetSlug)) reservedTargets.set(pending.targetSlug, pending.sources);
+    }
 
     for (let idx = 0; idx < allSources.length; idx++) {
       const source = allSources[idx];
@@ -415,7 +424,8 @@ export class KolvVault {
         existingPages,
         config,
         options?.runtime,
-        emit
+        emit,
+        reservedTargets
       );
 
       emit({
@@ -426,16 +436,7 @@ export class KolvVault {
         progress: Math.max(94, Math.min(98, baseProgress + 20)),
       });
 
-      const trackedIds: string[] = [];
-      let mergedAny = false;
-
       for (const c of candidates) {
-        const cleanTarget = slugify(c.targetSlug);
-        const supersededIds = new Set(
-          this.listProposals("pending")
-            .filter((p) => p.targetSlug === cleanTarget)
-            .map((p) => p.id)
-        );
         const proposal = this.stageProposal({
           targetSlug: c.targetSlug,
           title: c.title,
@@ -448,14 +449,7 @@ export class KolvVault {
           sources: c.sources,
         });
 
-        if (supersededIds.size > 0) {
-          for (let k = proposals.length - 1; k >= 0; k--) {
-            if (supersededIds.has(proposals[k].id)) proposals.splice(k, 1);
-          }
-          for (let k = heldForReview.length - 1; k >= 0; k--) {
-            if (supersededIds.has(heldForReview[k].id)) heldForReview.splice(k, 1);
-          }
-        }
+        reservedTargets.set(proposal.targetSlug, proposal.sources);
 
         // Smart Auto-Merge: clean updates merge straight into wiki/ with Git snapshot; contradictions always stop for human review
         if (autoMergeClean && proposal.contradictions.length === 0) {
@@ -467,30 +461,15 @@ export class KolvVault {
             title: accepted.page.title,
             action: accepted.proposal.action,
           });
-          mergedAny = true;
           existingPages = this.listPages();
         } else {
           proposals.push(proposal);
           heldForReview.push(proposal);
-          trackedIds.push(proposal.id);
         }
       }
 
-      sourceProposalIds.set(`${idx}:${source.origin}`, {
-        origin: source.origin,
-        contentHash: effectiveHash,
-        ids: trackedIds,
-        mergedAny,
-      });
+      this.getDB().setSourceHash(source.origin, effectiveHash);
       processedSources++;
-    }
-
-    const survivingPendingIds = new Set(heldForReview.map((p) => p.id));
-    for (const entry of sourceProposalIds.values()) {
-      const hasSurvivingProposal = entry.ids.some((id) => survivingPendingIds.has(id));
-      if (entry.mergedAny || hasSurvivingProposal || entry.ids.length === 0) {
-        this.getDB().setSourceHash(entry.origin, entry.contentHash);
-      }
     }
 
     const doneMsg = autoMergeClean
@@ -543,22 +522,20 @@ export class KolvVault {
     this.refreshIfStale();
     fs.mkdirSync(this.proposalsDir, { recursive: true });
     const slug = slugify(params.targetSlug);
-    // Deduplicate using real directory entries (never untrusted JSON .id)
-    for (const file of fs.readdirSync(this.proposalsDir).filter((f) => f.endsWith(".json"))) {
-      const fullPath = path.resolve(this.proposalsDir, file);
-      if (!fullPath.startsWith(path.resolve(this.proposalsDir) + path.sep)) continue;
-      try {
-        const prev = JSON.parse(fs.readFileSync(fullPath, "utf8")) as ReviewProposal;
-        if (prev.status === "pending" && prev.targetSlug === slug) {
-          fs.rmSync(fullPath, { force: true });
-        }
-      } catch {
-        // skip corrupted file
-      }
-    }
     const existing = this.getPage(slug);
     const oldContent = existing?.rawMarkdown ?? "";
     const diff = computeLineDiff(oldContent, params.newContent);
+    const contradictions = [...(params.contradictions ?? [])];
+    if (existing && matchesCompiledMarkdown(params.newContent) && !matchesCompiledMarkdown(oldContent)) {
+      contradictions.push({
+        id: `local-edits-${slug}`,
+        severity: "high",
+        existingClaim: "The current page has local edits or no recorded compiler fingerprint.",
+        newClaim: "The generated update would replace the current page.",
+        sourceRef: slug,
+        explanation: "Review and preserve any manual changes before accepting this update.",
+      });
+    }
 
     const proposal: ReviewProposal = {
       id: `prop-${randomUUID().slice(0, 8)}`,
@@ -576,7 +553,7 @@ export class KolvVault {
         additions: diff.additions,
         deletions: diff.deletions,
       },
-      contradictions: params.contradictions ?? [],
+      contradictions,
       citations: params.citations ?? extractCitations(params.newContent),
       sources: params.sources ?? [],
     };

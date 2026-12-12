@@ -41,10 +41,12 @@ function normalizeLimit(limit: number): number {
 
 export class KolvIndexDB {
   private db: DatabaseSync;
+  private readonly hasFts5: boolean;
 
   constructor(dbPath: string) {
     this.db = new DatabaseSync(dbPath);
     try {
+      this.hasFts5 = Boolean(this.db.prepare("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'").get());
       this.initSchema();
     } catch (err) {
       try {
@@ -71,16 +73,6 @@ export class KolvIndexDB {
         citation_count INTEGER NOT NULL DEFAULT 0
       );
 
-      CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
-        slug UNINDEXED,
-        title,
-        category,
-        tags,
-        summary,
-        body,
-        tokenize = 'unicode61'
-      );
-
       CREATE TABLE IF NOT EXISTS page_vectors_v2 (
         slug TEXT PRIMARY KEY,
         model TEXT NOT NULL,
@@ -104,6 +96,13 @@ export class KolvIndexDB {
         compiled_at TEXT NOT NULL
       );
     `);
+    if (this.hasFts5) {
+      this.db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
+          slug UNINDEXED, title, category, tags, summary, body, tokenize = 'unicode61'
+        );
+      `);
+    }
   }
 
   rebuild(pages: WikiPage[]): void {
@@ -111,16 +110,17 @@ export class KolvIndexDB {
     this.db.exec("BEGIN IMMEDIATE");
     inTx = true;
     try {
-      this.db.exec("DELETE FROM pages; DELETE FROM pages_fts; DELETE FROM edges;");
+      this.db.exec("DELETE FROM pages; DELETE FROM edges;");
+      if (this.hasFts5) this.db.exec("DELETE FROM pages_fts;");
 
       const insertPage = this.db.prepare(`
         INSERT INTO pages (slug, title, category, tags_json, summary, body, updated_at, citation_count)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      const insertFts = this.db.prepare(`
+      const insertFts = this.hasFts5 ? this.db.prepare(`
         INSERT INTO pages_fts (slug, title, category, tags, summary, body)
         VALUES (?, ?, ?, ?, ?, ?)
-      `);
+      `) : undefined;
       const getExistingVec = this.db.prepare(`
         SELECT model, content_hash FROM page_vectors_v2 WHERE slug = ?
       `);
@@ -146,7 +146,7 @@ export class KolvIndexDB {
           page.updatedAt,
           page.citations.length
         );
-        insertFts.run(
+        insertFts?.run(
           page.slug,
           page.title,
           page.category,
@@ -321,7 +321,7 @@ export class KolvIndexDB {
       .map((t) => `"${t.replace(/"/g, '""')}"*`)
       .join(" OR ");
     try {
-      const ftsRows = this.db
+      const ftsRows = this.hasFts5 ? this.db
         .prepare(`
           SELECT
             pages_fts.slug AS slug,
@@ -332,7 +332,7 @@ export class KolvIndexDB {
           ORDER BY bm25_score ASC
           LIMIT ?
         `)
-        .all(ftsQuery, candidateCap) as Array<Record<string, unknown>>;
+        .all(ftsQuery, candidateCap) as Array<Record<string, unknown>> : [];
 
       ftsRows.forEach((r, idx) => {
         lexicalRank.set(String(r.slug), { rank: idx + 1, snippet: String(r.snippet || "") });
@@ -344,12 +344,11 @@ export class KolvIndexDB {
     // Substring match for CJK bigrams/singles (and special tech tokens like c++/c#)
     // because SQLite unicode61 does not segment Chinese phrases or index punctuation tokens.
     const cjkHitBonus = new Map<string, number>();
-    const likeTerms = Array.from(cjkBigramSet).length > 0
-      ? Array.from(cjkBigramSet)
-      : [
-          ...Array.from(cjkSingleSet),
-          ...cleaned.filter((t) => /[+#]/.test(t)).slice(0, 4),
-        ];
+    const likeTerms = !this.hasFts5
+      ? Array.from(ftsTerms)
+      : cjkBigramSet.size > 0
+        ? Array.from(cjkBigramSet)
+        : [...cjkSingleSet, ...cleaned.filter((term) => /[+#]/.test(term)).slice(0, 4)];
 
     if (likeTerms.length > 0) {
       const likeStmt = this.db.prepare(

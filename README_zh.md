@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](./LICENSE)
 [![Node.js >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![MCP 原生支持](https://img.shields.io/badge/MCP-6%20工具%20%7C%20Claude%20%C2%B7%20Cursor%20%C2%B7%20Codex-c084fc?style=flat-square)](./packages/mcp)
+[![MCP 原生支持](https://img.shields.io/badge/MCP-8%20工具%20%7C%20Claude%20%C2%B7%20Cursor%20%C2%B7%20Codex-c084fc?style=flat-square)](./packages/mcp)
 [![Obsidian 100% 兼容](https://img.shields.io/badge/Obsidian-100%25%20纯%20Markdown-a78bfa?style=flat-square)](./packages/core)
 [![零 Docker](https://img.shields.io/badge/零%20Docker-内置%20node%3Asqlite-38bdf8?style=flat-square)](#系统架构)
 
@@ -16,7 +16,7 @@
 
 ### 本地优先 AI 知识编译器 · 私有版 DeepWiki · 给所有 AI 用的共享外脑
 
-把散乱的 PDF、网页、Obsidian 笔记、私有代码库与本机 AI 对话记录**持续编译成 100% 兼容 Obsidian 的纯 Markdown 活百科**——内置**原地生长知识图谱**、**Git 风格矛盾 Diff 审核门禁**、**行号级原文溯源直读**，并支持**一键带给任意 AI 使用**（ChatGPT / Claude / 豆包 / Gemini 上下文打包 + Claude Code / Cursor / Codex 自动接入 MCP）。零 Docker、零外置数据库、不上传一行私有数据。
+把散乱的 PDF、网页、Obsidian 笔记、私有代码库与本机 AI 对话记录**持续编译成 100% 兼容 Obsidian 的纯 Markdown 活百科**——内置**原地生长知识图谱**、**Git 风格矛盾 Diff 审核门禁**、**行号级原文溯源直读**，并支持**一键带给任意 AI 使用**（ChatGPT / Claude / 豆包 / Gemini 上下文打包 + Claude Code / Cursor / Codex 自动接入 MCP）。默认本地推理，无需 Docker 和外置数据库。
 
 </div>
 
@@ -45,34 +45,37 @@
 ## 快速开始（30 秒上手）
 
 > 环境要求：**Node.js >= 22.13**（原生免 Flag 内置 `node:sqlite`，无需 Docker，无需 C++ 编译）。
+> 如果当前 Node 构建未包含 SQLite FTS5，Kolv 会以子串匹配替代 BM25，并保留向量检索。
 
-### 方式一：零门槛直接体验内置演示库
+### 从源码构建并体验内置演示库
 
 ```bash
-npx kolv serve
+git clone https://github.com/zhangguiping-xydt/kolv.git
+cd kolv
+pnpm install --frozen-lockfile  # 使用 pnpm 9
+pnpm build
+pnpm serve
 # ➜ 浏览器打开 http://127.0.0.1:4789（内置 2 套中英双语交互演示库，无需任何 API Key）
 ```
 
-### 方式二：一行命令接入任意本地代码库（推荐）
+### 接入本地代码库
+
+在完成构建的 Kolv 目录中执行以下命令。MCP 直接使用本地 CLI，不需要从 npm 下载，请保留该目录。
 
 ```bash
-# 1. 自动探测环境 Key / 本地 Ollama（零配置也可跑）、编译仓库并写入 MCP 与 CLAUDE.md
-npx kolv attach .
+# 1. 自动探测本地 Ollama（也可离线编译），写入 MCP 与 CLAUDE.md
+node packages/cli/dist/index.js attach /path/to/project
 
 # 2. 启动可视化知识图谱、百科文档、Diff 审核箱与「使用与连接 AI」工作台
-npx kolv serve --vault ./.wiki
+node packages/cli/dist/index.js serve --vault /path/to/project/.wiki
 
 # 3. 改完代码后，一键检测哪些已编译文档可能过时
-npx kolv drift .
+node packages/cli/dist/index.js drift /path/to/project
 ```
 
-### 方式三：源码构建与测试
+即使环境中存在云端 API Key，`attach` 也只会自动选择本机 Ollama 或离线编译器。使用 `--provider local-heuristic` 可跳过模型探测。显式指定远程模型会向该服务发送源材料片段和上下文。
 
-```bash
-pnpm install && pnpm build
-pnpm test    # 运行 @kolv/core、@kolv/mcp 与 kolv CLI/HTTP 共 19 项自动化测试
-pnpm serve
-```
+`compile --auto-accept` 和 `watch` 会将冲突和手动编辑过的页面留在审核箱。编译页的元数据中包含 `kolvHash` 指纹；旧页面缺少指纹时，首次替换也需要人工审核。
 
 ---
 
@@ -118,19 +121,19 @@ kolv mcp [vaultDir | --vault <dir>]                    # 启动标准 Stdio MCP 
 
 ### 内置 8 个 MCP 工具（`@kolv/mcp`，声明 `readOnlyHint` 注解）
 
-可直接在界面左下角点 **`使用与连接 AI`** 自动写入项目配置、运行 `npx kolv attach .`，或一行命令手动接入：
+可在界面左下角点 **`使用与连接 AI`** 自动写入项目配置、运行本地 `attach` 命令，或在构建后的 Kolv 目录中手动接入：
 
 ```bash
 # Claude Code
-claude mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
+claude mcp add kolv -- node "$PWD/packages/cli/dist/index.js" mcp "/path/to/your/vault"
 
 # OpenAI Codex CLI（7 个只读工具已声明 readOnlyHint: true，只读沙箱免审批丝滑调用）
-codex mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
+codex mcp add kolv -- node "$PWD/packages/cli/dist/index.js" mcp "/path/to/your/vault"
 ```
 
 内置工具（跨语言支持 TS/JS、Python、Go、Rust、Java/Kotlin、C/C++、Swift、Ruby、PHP）：`kolv_search`、`kolv_read_page`、`kolv_graph_neighbors`、`kolv_list_contradictions`、`kolv_propose_knowledge`、`kolv_get_context_pack`、`kolv_mine_hotspots`（热力榜 + 共现耦合）、`kolv_inspect_subsystem`（按需子系统深潜与测试发现）。
 
-### 支持的模型与本机加密权限持久化
+### 支持的模型与本机凭证存储
 
 开箱即用 **零 Key 离线编译器 + 内置本地语义检索**；在右上角「系统设置」配置模型后，会自动以 **`0600` 仅当前用户可读权限** 保存至 `~/.kolv/credentials.json`（不进 Git、明文绝不回传前端，重启浏览器不丢失）：
 - **OpenAI / DeepSeek / OpenRouter**（`OPENAI_API_KEY` + 自定义 Base URL）
@@ -150,7 +153,7 @@ codex mcp add kolv -- npx -y kolv mcp "/path/to/your/vault"
 ## 安全与质量保障
 
 - **严格本地优先安全设计**：仅监听 `127.0.0.1` 并做 `Host`/`Origin`/`Sec-Fetch-Site` 跨站防护、全跳转链路 DNS 级 SSRF 拦截、`0600` 本机凭证持久化与服务端密钥注入、按库 FIFO 异步写锁、中英文密码与服务器 IP 自动脱敏、严格工作区白名单源码预览。详见 [SECURITY.md](./SECURITY.md)。
-- **持续集成与自动化回归**：覆盖 `@kolv/core`、`@kolv/mcp`、`kolv` CLI/HTTP 共 **21+ 项自动化测试**（Node 22 & 24 CI 门禁）。详见 [CHANGELOG.md](./CHANGELOG.md)。
+- **持续集成与自动化回归**：构建后运行 `pnpm test`，覆盖 `@kolv/core`、`@kolv/mcp`、`kolv` CLI/HTTP（Node 22 和 24）。
 
 ---
 

@@ -18,7 +18,7 @@
   "scripts": {
     "build": "pnpm -r --sort build",
     "dev": "pnpm --filter @kolv/web dev",
-    "serve": "pnpm --filter kolv start -- serve",
+    "serve": "node packages/cli/dist/index.js serve",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "clean": "pnpm -r clean"
