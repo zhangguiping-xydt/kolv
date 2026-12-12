@@ -1,0 +1,311 @@
+---
+kolvHash: 20f7347b91c101665c601a6aea0fcf1e0c91b5305b0b499425c4b2788a35c57b
+title: kolv Source Locations (compile snapshot)
+category: Source Locations
+tags: [kolv-source-locations, codebase, kolv]
+summary: "Static function and method declarations with nearby identifiers and line numbers, not a complete call graph."
+updatedAt: "2026-12-12T07:52:57.161Z"
+sources: [/home/runner/work/kolv/kolv]
+---
+
+# kolv Source Locations (compile snapshot)
+
+Static function and method declarations with nearby identifiers and line numbers, not a complete call graph.
+
+- `packages/cli/src/index.ts:52` · `parseCommandArgs` · L68 `Error` · L60 `positionals.push` · L60 `rawArgs.slice` · L63 `arg.startsWith` · L63 `arg.includes` · L64 `arg.indexOf` · L65 `arg.slice` · L67 `VALUE_FLAGS.has`
+- `packages/cli/src/index.ts:98` · `assertExistingVault` · L101 `Error` · L99 `path.resolve` · L100 `fs.existsSync` · L100 `path.join`
+- `packages/cli/src/index.ts:105` · `isPlainObject` · L106 `Array.isArray` · L106 `Boolean`
+- `packages/cli/src/index.ts:109` · `upsertManagedClaudeMd` · L110 `path.relative` · L110 `path.dirname` · L110 `replace` · L121 `join` · L122 `syncHarnessRules`
+- `packages/cli/src/index.ts:125` · `main` · L164 `console.error` · L134 `parseCommandArgs` · L144 `Error` · L134 `args.slice` · L141 `process.cwd` · L143 `VALID_SCHEMAS.has` · L148 `vault.init` · L152 `console.log`
+- `packages/cli/src/index.ts:307` · `trigger` · L326 `console.error` · L316 `vault.compile` · L321 `console.log` · L307 `async`
+- `packages/cli/src/index.ts:314` · `runPromise` · L326 `console.error` · L316 `vault.compile` · L321 `console.log` · L314 `async` · L333 `trigger`
+- `packages/cli/src/index.ts:365` · `shutdown` · L369 `clearTimeout` · L371 `watcher.close` · L377 `vault.close` · L384 `activeCompilePromise.finally` · L381 `resolve` · L386 `finish`
+- `packages/cli/src/index.ts:375` · `finish` · L377 `vault.close` · L381 `resolve`
+- `packages/cli/src/index.ts:692` · `shutdown` · L697 `setTimeout` · L693 `server.close` · L693 `process.exit` · L695 `server.closeAllConnections` · L697 `unref`
+- `packages/cli/src/index.ts:723` · `printHelp` · L724 `console.log`
+- `packages/cli/src/server.ts:40` · `getMcpEntry` · L41 `path.basename` · L41 `path.resolve` · L41 `fs.existsSync` · L42 `path.join`
+- `packages/cli/src/server.ts:57` · `HttpError.constructor` · L58 `super`
+- `packages/cli/src/server.ts:98` · `formatHostForUrl` · L99 `host.includes` · L99 `host.startsWith`
+- `packages/cli/src/server.ts:102` · `isLoopbackHostHeader` · L105 `formatHostForUrl` · L104 `hostHeader.trim` · L107 `trimmed.match` · L111 `allowedHosts.has` · L104 `toLowerCase` · L105 `Set` · L112 `Number`
+- `packages/cli/src/server.ts:116` · `isAllowedOrigin` · L118 `URL` · L120 `toLowerCase` · L120 `replace`
+- `packages/cli/src/server.ts:127` · `decodePathSegment` · L131 `HttpError` · L129 `decodeURIComponent`
+- `packages/cli/src/server.ts:135` · `shellSingleQuote`
+- `packages/cli/src/server.ts:139` · `isPlainObject` · L140 `Array.isArray` · L140 `Boolean`
+- `packages/cli/src/server.ts:143` · `validateCompileInputs` · L145 `HttpError` · L144 `Array.isArray` · L157 `VALID_INPUT_KINDS.has` · L169 `validated.push` · L153 `isPlainObject` · L160 `trim` · L150 `validated`
+- `packages/cli/src/server.ts:179` · `sanitizeConfigPatch` · L184 `HttpError` · L189 `VALID_SCHEMAS.has` · L195 `VALID_PROVIDERS.has` · L207 `VALID_EMBEDDING_PROVIDERS.has` · L183 `trim` · L186 `slice` · L226 `URL`
+- `packages/cli/src/server.ts:252` · `sanitizeRuntimeOptions` · L255 `HttpError` · L343 `loadSavedCredentials` · L259 `VALID_PROVIDERS.has` · L302 `VALID_EMBEDDING_PROVIDERS.has` · L312 `model.trim` · L318 `apiKey.trim` · L324 `baseUrl.trim` · L254 `isPlainObject`
+- `packages/cli/src/server.ts:345` · `sameOrigin` · L349 `URL`
+- `packages/cli/src/server.ts:374` · `mapProposalError` · L377 `i.test` · L376 `String` · L377 `proposal` · L377 `HttpError` · L379 `already`
+- `packages/cli/src/server.ts:383` · `startKolvServer` · L413 `userVault.getConfig` · L410 `userVault.init` · L463 `webDistCandidates.find` · L467 `http.createServer` · L388 `Error` · L449 `HttpError` · L465 `formatHostForUrl` · L473 `error`
+- `packages/cli/src/server.ts:396` · `closeAllVaults` · L397 `registry.values` · L404 `registry.clear` · L399 `close`
+- `packages/cli/src/server.ts:444` · `getVault` · L449 `HttpError` · L447 `registry.get` · L445 `get`
+- `packages/cli/src/server.ts:550` · `onListenError` · L551 `closeAllVaults` · L552 `reject`
+- `packages/cli/src/server.ts:567` · `resolveSafeCitationFile` · L575 `field.trim` · L578 `trimmed.match` · L580 `candidates.push` · L589 `fs.existsSync` · L589 `fs.statSync` · L590 `allowedRoots.push` · L590 `fs.realpathSync` · L597 `path.basename`
+- `packages/cli/src/server.ts:587` · `pushRoot` · L589 `fs.existsSync` · L589 `fs.statSync` · L590 `allowedRoots.push` · L590 `fs.realpathSync` · L589 `isDirectory`
+- `packages/cli/src/server.ts:632` · `withVaultWriteLock` · L647 `vaultWriteLocks.delete` · L632 `task` · L633 `vaultWriteLocks.get` · L633 `Promise.resolve` · L638 `prev.then` · L639 `vaultWriteLocks.set` · L645 `release`
+- `packages/cli/src/server.ts:652` · `handleApi` · L714 `saveUserCredentials` · L670 `loadSavedCredentials` · L675 `readJsonObject` · L677 `HttpError` · L737 `discoverAgentSessions` · L676 `VALID_PROVIDERS.has` · L705 `VALID_EMBEDDING_PROVIDERS.has` · L730 `process.cwd`
+- `packages/cli/src/server.ts:987` · `writeSse` · L990 `res.write`
+- `packages/cli/src/server.ts:1344` · `upsertMcpJson` · L1348 `fs.readFileSync` · L1368 `fs.writeFileSync` · L1351 `JSON.parse` · L1369 `writtenFiles.push` · L1353 `HttpError` · L1345 `fs.mkdirSync` · L1345 `path.dirname` · L1347 `fs.existsSync`
+- `packages/cli/src/server.ts:1420` · `serveStatic` · L1465 `fs.createReadStream` · L1455 `res.writeHead` · L1428 `HttpError` · L1422 `error` · L1427 `decoded.includes` · L1431 `fs.realpathSync` · L1431 `path.resolve` · L1432 `decoded.replace`
+- `packages/cli/src/server.ts:1435` · `isInsideRoot` · L1436 `candidate.startsWith` · L1438 `fs.realpathSync` · L1439 `real.startsWith`
+- `packages/cli/src/server.ts:1479` · `readJsonObject` · L1522 `JSON.parse` · L1484 `HttpError` · L1544 `Error` · L1481 `Number.isFinite` · L1482 `req.pause` · L1483 `Promise.reject` · L1503 `req.on` · L1511 `chunks.push`
+- `packages/cli/src/server.ts:1492` · `finishReject` · L1495 `reject`
+- `packages/cli/src/server.ts:1497` · `finishResolve` · L1500 `resolve`
+- `packages/cli/src/server.ts:1549` · `pickNativeFolder` · L1552 `execFile` · L1565 `HttpError` · L1552 `timeout` · L1561 `i.test` · L1568 `stdout.trim` · L1589 `os.homedir` · L1550 `Promise` · L1556 `onMissing`
+- `packages/cli/src/server.ts:1551` · `run` · L1552 `execFile` · L1565 `HttpError` · L1552 `timeout` · L1561 `i.test` · L1568 `stdout.trim` · L1556 `onMissing` · L1562 `resolve` · L1565 `reject`
+- `packages/cli/src/server.ts:1594` · `sendJson` · L1596 `res.writeHead` · L1600 `res.end` · L1600 `JSON.stringify`
+- `packages/core/src/codebase-analyzer.ts:20` · `readFileHeadUtf8` · L25 `Error` · L21 `fs.openSync` · L23 `fs.fstatSync` · L24 `stat.isFile` · L27 `Math.min` · L28 `Buffer.allocUnsafe` · L29 `fs.readSync` · L30 `buf.subarray`
+- `packages/core/src/codebase-analyzer.ts:36` · `countLinesFast` · L40 `content.charCodeAt`
+- `packages/core/src/codebase-analyzer.ts:136` · `resolveEffectiveRepoRoot` · L137 `PROJECT_ROOT_MARKERS.some` · L137 `fs.existsSync` · L137 `path.join` · L142 `fs.readdirSync` · L149 `entry.isDirectory` · L149 `entry.isSymbolicLink` · L150 `IGNORED_DIRS.has` · L157 `projectChildren.push`
+- `packages/core/src/codebase-analyzer.ts:168` · `analyzeCodebaseDeep` · L202 `readFileHeadUtf8` · L202 `JSON.parse` · L233 `rawFiles.push` · L237 `rawFiles.map` · L176 `Error` · L189 `walkFilesStratified` · L224 `isTestFilePath` · L253 `stripCommentsPreserveLines`
+- `packages/core/src/codebase-analyzer.ts:491` · `deriveModuleKey` · L492 `deriveAdaptiveModuleKey`
+- `packages/core/src/codebase-analyzer.ts:499` · `stripCommentsPreserveLines` · L512 `content.startsWith` · L512 `ch.repeat`
+- `packages/core/src/codebase-analyzer.ts:566` · `extractSymbols` · L567 `stripCommentsPreserveLines` · L571 `clean.matchAll` · L568 `extractLanguageSymbols` · L570 `includes`
+- `packages/core/src/codebase-analyzer.ts:854` · `escapeMermaidParticipant` · L856 `replace`
+- `packages/core/src/credentials.ts:57` · `getDefaultCredentialsPath` · L58 `path.join` · L58 `os.homedir`
+- `packages/core/src/credentials.ts:61` · `maskApiKey` · L62 `trim`
+- `packages/core/src/credentials.ts:68` · `loadSavedCredentials` · L73 `fs.readFileSync` · L74 `JSON.parse` · L71 `fs.existsSync` · L75 `Array.isArray` · L76 `VALID_PROVIDERS.has` · L86 `VALID_EMBEDDING_PROVIDERS.has` · L69 `getDefaultCredentialsPath` · L81 `trim`
+- `packages/core/src/credentials.ts:100` · `toPublicSavedCredentials` · L117 `maskApiKey` · L102 `getDefaultCredentialsPath` · L116 `Boolean`
+- `packages/core/src/credentials.ts:129` · `saveUserCredentials` · L174 `fs.writeFileSync` · L134 `Error` · L137 `loadSavedCredentials` · L133 `VALID_PROVIDERS.has` · L158 `VALID_EMBEDDING_PROVIDERS.has` · L165 `path.dirname` · L166 `fs.mkdirSync` · L168 `fs.chmodSync`
+- `packages/core/src/demo.ts:52` · `buildAiResearchBundle`
+- `packages/core/src/demo.ts:532` · `buildCodebaseWikiBundle`
+- `packages/core/src/demo.ts:955` · `syncDemoVaultLanguage` · L965 `fs.readFileSync` · L990 `fs.writeFileSync` · L987 `JSON.parse` · L999 `existingProposals.filter` · L1032 `vault.savePage` · L1009 `old` · L960 `path.join` · L964 `fs.existsSync`
+- `packages/core/src/demo.ts:1075` · `seedDemoVault` · L1083 `vault.reindex` · L1080 `KolvVault` · L1081 `syncDemoVaultLanguage`
+- `packages/core/src/diff.ts:12` · `computeLineDiff` · L13 `oldText.replace` · L14 `newText.replace` · L29 `oldLines.map` · L22 `newLines.map` · L52 `result.push` · L81 `Array.from` · L13 `split` · L81 `Uint32Array`
+- `packages/core/src/discovery.ts:72` · `countRelevantFilesFast` · L79 `fs.readdirSync` · L85 `SKIP_DIRS.has` · L85 `entry.isSymbolicLink` · L86 `entry.isDirectory` · L87 `path.join` · L88 `entry.isFile` · L89 `path.extname` · L90 `allowed.has`
+- `packages/core/src/discovery.ts:75` · `walk` · L88 `entry.isFile` · L79 `fs.readdirSync` · L85 `SKIP_DIRS.has` · L85 `entry.isSymbolicLink` · L86 `entry.isDirectory` · L87 `path.join` · L89 `path.extname` · L90 `allowed.has`
+- `packages/core/src/discovery.ts:98` · `safeRealpath` · L100 `fs.realpathSync` · L102 `path.resolve` · L100 `native`
+- `packages/core/src/discovery.ts:106` · `dedupKey` · L108 `canon.toLowerCase` · L107 `safeRealpath`
+- `packages/core/src/discovery.ts:111` · `readObsidianRegisteredVaults` · L122 `fs.readFileSync` · L123 `JSON.parse` · L114 `path.join` · L120 `fs.existsSync` · L128 `Object.values` · L130 `out.push` · L129 `trim` · L130 `Number`
+- `packages/core/src/discovery.ts:141` · `isGitRepoDir` · L143 `fs.existsSync` · L143 `path.join`
+- `packages/core/src/discovery.ts:149` · `dirMtimeMs` · L151 `path.join` · L152 `fs.existsSync` · L152 `fs.statSync`
+- `packages/core/src/discovery.ts:164` · `discoverLocalSources`
+- `packages/core/src/discovery.ts:177` · `addCandidate` · L180 `seen.has` · L181 `seen.add` · L183 `candidates.push` · L178 `safeRealpath` · L179 `dedupKey`
+- `packages/core/src/embeddings.ts:46` · `tokenizeMixed` · L47 `text.toLowerCase` · L46 `text` · L48 `Array.from` · L48 `lowered.matchAll`
+- `packages/core/src/index-db.ts:14` · `contentHash` · L15 `createHash` · L15 `update` · L14 `text` · L15 `digest` · L15 `slice`
+- `packages/core/src/index-db.ts:23` · `buildPageEmbedText`
+- `packages/core/src/index-db.ts:32` · `escapeLike` · L33 `s.replace`
+- `packages/core/src/index-db.ts:36` · `normalizeLimit` · L37 `Number.isFinite` · L39 `Math.min` · L39 `Math.floor`
+- `packages/core/src/index-db.ts:46` · `KolvIndexDB.constructor` · L50 `this.initSchema` · L47 `DatabaseSync` · L49 `Boolean` · L49 `prepare` · L49 `get` · L53 `close`
+- `packages/core/src/index-db.ts:61` · `KolvIndexDB.initSchema` · L62 `exec`
+- `packages/core/src/ingestors.ts:70` · `sha256` · L71 `createHash` · L71 `update` · L71 `digest` · L71 `slice`
+- `packages/core/src/ingestors.ts:78` · `isBlockedIp` · L103 `parseInt` · L79 `rawIp.trim` · L80 `net.isIP` · L82 `ip.split` · L83 `parts.some` · L83 `Number.isInteger` · L95 `ip.startsWith` · L99 `ip.match`
+- `packages/core/src/ingestors.ts:112` · `assertSafeHttpUrl` · L143 `dns.lookup` · L117 `Error` · L127 `host.endsWith` · L134 `net.isIP` · L115 `URL` · L123 `toLowerCase` · L123 `replace` · L135 `isBlockedIp`
+- `packages/core/src/ingestors.ts:158` · `readFilePrefixUtf8` · L159 `fs.openSync` · L161 `fs.fstatSync` · L162 `Math.min` · L163 `Buffer.allocUnsafe` · L164 `fs.readSync` · L165 `buf.subarray` · L167 `fs.closeSync` · L165 `toString`
+- `packages/core/src/ingestors.ts:171` · `ingestInput` · L245 `stat.isFile` · L259 `TEXT_EXTENSIONS.has` · L260 `filePaths.push` · L197 `Error` · L246 `ingestFile` · L256 `walkFiles` · L177 `text` · L192 `path.basename`
+- `packages/core/src/ingestors.ts:276` · `ingestFile` · L284 `fs.readFileSync` · L282 `Error` · L287 `readFilePrefixUtf8` · L294 `text` · L277 `path.extname` · L278 `path.basename` · L279 `fs.statSync` · L294 `raw.slice`
+- `packages/core/src/ingestors.ts:298` · `ingestPdfBuffer` · L304 `Error` · L310 `extractText` · L314 `filter` · L310 `text` · L311 `Array.isArray` · L335 `destroyable.destroy` · L306 `Uint8Array` · L309 `getDocumentProxy`
+- `packages/core/src/ingestors.ts:347` · `ingestSmartUrl` · L348 `assertSafeHttpUrl` · L350 `filter` · L356 `RESERVED_GITHUB_PATHS.has` · L356 `owner.toLowerCase` · L349 `toLowerCase` · L350 `split` · L355 `replace` · L356 `test`
+- `packages/core/src/ingestors.ts:412` · `safeFetchBytes` · L427 `validated.toString` · L470 `reader.read` · L482 `reader.releaseLock` · L421 `setTimeout` · L426 `assertSafeHttpUrl` · L440 `Error` · L495 `clearTimeout` · L426 `validated`
+- `packages/core/src/ingestors.ts:499` · `safeFetchJson` · L503 `JSON.parse` · L502 `text` · L502 `Buffer.from` · L500 `safeFetchBytes` · L502 `toString`
+- `packages/core/src/ingestors.ts:506` · `ingestGitHubPrOrIssue` · L532 `Error` · L568 `filter` · L527 `user` · L527 `login` · L570 `text` · L541 `Array.isArray` · L516 `encodeURIComponent` · L544 `map`
+- `packages/core/src/ingestors.ts:594` · `ingestGitHubRepo` · L609 `Error` · L651 `filter` · L639 `text` · L619 `Buffer.from` · L631 `Array.isArray` · L598 `encodeURIComponent` · L619 `toString` · L619 `slice`
+- `packages/core/src/ingestors.ts:669` · `extractBalancedJsonObject` · L670 `source.indexOf` · L678 `Math.min` · L699 `source.slice`
+- `packages/core/src/ingestors.ts:706` · `ingestYouTube` · L726 `JSON.parse` · L732 `tracks.find` · L712 `Error` · L743 `text` · L713 `Buffer.from` · L715 `html.match` · L736 `ALLOWED_YT_CAPTION_HOSTS.has` · L737 `capUrl.toString`
+- `packages/core/src/ingestors.ts:846` · `stripHtmlBlockLinear` · L847 `html.toLowerCase` · L854 `lower.indexOf` · L856 `html.slice` · L860 `test`
+- `packages/core/src/ingestors.ts:874` · `stripHtmlCommentsLinear` · L878 `html.indexOf` · L880 `html.slice`
+- `packages/core/src/ingestors.ts:891` · `stripTagsLinear`
+- `packages/core/src/ingestors.ts:908` · `extractTextFromHtml` · L915 `cleaned.toLowerCase` · L916 `lower.indexOf` · L921 `cleaned.slice` · L909 `stripHtmlCommentsLinear` · L911 `stripHtmlBlockLinear` · L921 `decodeEntities` · L921 `stripTagsLinear` · L921 `replace`
+- `packages/core/src/ingestors.ts:937` · `ingestGenericUrl` · L967 `rawText.slice` · L969 `text.match` · L940 `Error` · L967 `text` · L944 `ct.includes` · L945 `path.basename` · L951 `ct.startsWith` · L960 `Buffer.from`
+- `packages/core/src/language-profiles.ts:16` · `detectLanguageFamily` · L17 `ext.toLowerCase` · L18 `includes`
+- `packages/core/src/language-profiles.ts:63` · `isTestFilePath` · L64 `relPath.replace` · L65 `norm.toLowerCase` · L67 `base.toLowerCase` · L80 `i.test` · L66 `basename` · L86 `_` · L90 `test`
+- `packages/core/src/language-profiles.ts:99` · `isNonProductionFile` · L100 `relPath.replace` · L101 `norm.toLowerCase` · L106 `lower.endsWith` · L120 `lower.startsWith` · L102 `basename` · L104 `isTestFilePath` · L126 `test`
+- `packages/core/src/language-profiles.ts:148` · `detectRepoDisplayName` · L158 `fs.readFileSync` · L158 `JSON.parse` · L172 `text.match` · L213 `text.replace` · L187 `filter` · L171 `text` · L149 `path.basename` · L150 `i.test`
+- `packages/core/src/language-profiles.ts:250` · `deriveAdaptiveModuleKey` · L255 `segs.findIndex` · L251 `filter` · L251 `relPath.replace` · L265 `segs.slice` · L269 `afterLang.slice` · L270 `afterLang.join` · L275 `CONTAINER_TOP_DIRS.has` · L251 `split`
+- `packages/core/src/language-profiles.ts:292` · `extractLanguageSymbols` · L319 `record` · L298 `found.add` · L344 `re.exec` · L346 `Array.from` · L293 `detectLanguageFamily` · L297 `test` · L315 `pub` · L324 `enum`
+- `packages/core/src/language-profiles.ts:295` · `add` · L298 `found.add` · L297 `test`
+- `packages/core/src/language-profiles.ts:385` · `extractLanguageBoundaryLines` · L389 `text` · L399 `skipPrefixes.some` · L399 `trimmed.startsWith` · L401 `re.test` · L402 `hits.push` · L390 `detectLanguageFamily` · L396 `trim` · L400 `b`
+- `packages/core/src/language-profiles.ts:416` · `extractLanguageApiRoutes` · L423 `delete` · L422 `patterns.push` · L417 `detectLanguageFamily`
+- `packages/core/src/llm-client.ts:31` · `safeTruncate` · L34 `text.charCodeAt` · L36 `text.slice` · L31 `text`
+- `packages/core/src/llm-client.ts:39` · `sanitizeErrorMessage` · L40 `raw.replace` · L42 `msg.split` · L42 `join`
+- `packages/core/src/llm-client.ts:51` · `formatFriendlyLlmError` · L63 `authentication` · L73 `timeout` · L58 `i.test` · L79 `clean.match` · L57 `sanitizeErrorMessage` · L57 `replace` · L57 `trim` · L68 `failed`
+- `packages/core/src/llm-client.ts:233` · `buildAnthropicEndpoint` · L234 `baseUrl.toString` · L236 `i.test` · L243 `base.toString` · L234 `URL` · L235 `replace`
+- `packages/core/src/llm-client.ts:246` · `buildGeminiEndpoint` · L247 `baseUrl.toString` · L249 `model.replace` · L250 `cleanPath.includes` · L252 `i.test` · L257 `base.toString` · L247 `URL` · L248 `replace` · L249 `encodeURIComponent`
+- `packages/core/src/llm-client.ts:260` · `isReasoningStyleModel` · L261 `targetModel.split` · L262 `i.test` · L261 `pop` · L261 `trim` · L262 `b`
+- `packages/core/src/llm-client.ts:265` · `testLLMConnection` · L325 `formatFriendlyLlmError` · L266 `config` · L269 `Date.now` · L272 `resolveProviderSettings` · L279 `String` · L294 `callLLM`
+- `packages/core/src/llm-client.ts:330` · `callLLM` · L356 `readBoundedText` · L345 `AbortSignal.timeout` · L357 `Error` · L360 `joinNonEmptyTexts` · L400 `callResponses` · L331 `config` · L391 `text` · L346 `JSON.stringify`
+- `packages/core/src/llm-client.ts:371` · `callResponses` · L386 `readBoundedText` · L378 `AbortSignal.timeout` · L387 `Error` · L394 `joinNonEmptyTexts` · L391 `text` · L379 `JSON.stringify` · L371 `async` · L372 `fetch`
+- `packages/core/src/llm-client.ts:516` · `detectLocalEnvironmentProviders`
+- `packages/core/src/llm.ts:42` · `asNonEmptyString` · L44 `val.trim`
+- `packages/core/src/llm.ts:50` · `normalizeStringArray` · L54 `filter` · L51 `Array.isArray` · L53 `item.trim` · L59 `s.trim` · L53 `map` · L53 `String` · L58 `split`
+- `packages/core/src/llm.ts:65` · `sanitizeContradictions` · L66 `Array.isArray` · L76 `out.push` · L71 `asNonEmptyString`
+- `packages/core/src/llm.ts:88` · `sanitizeCitations` · L89 `Array.isArray` · L96 `out.push` · L94 `asNonEmptyString` · L97 `String`
+- `packages/core/src/llm.ts:106` · `disambiguateSlug` · L108 `used.has` · L113 `used.add`
+- `packages/core/src/llm.ts:117` · `compileSourceToCandidates` · L211 `JSON.parse` · L159 `filter` · L120 `config` · L127 `Math.max` · L127 `Math.min` · L145 `existingPages.map` · L155 `pageTerms.has` · L134 `compileCodebaseDeep`
+- `packages/core/src/llm.ts:126` · `emitMonotonic` · L127 `Math.max` · L127 `Math.min`
+- `packages/core/src/llm.ts:297` · `compileCodebaseDeep` · L313 `existingPages.find` · L365 `sanitizeErrorMessage` · L301 `config` · L316 `usedSlugs.add` · L321 `moduleSlugMap.set` · L355 `llmReply.trim` · L307 `Date` · L307 `toISOString`
+- `packages/core/src/llm.ts:675` · `compileSingleModuleDeep` · L686 `existingPages.find` · L722 `scanText.matchAll` · L711 `sanitizeErrorMessage` · L728 `filter` · L682 `config` · L708 `reply.trim` · L722 `Array.from` · L729 `currentSet.has`
+- `packages/core/src/markdown.ts:6` · `normalizeSlugRaw` · L20 `createHash` · L20 `update` · L20 `hash` · L18 `Buffer.byteLength` · L27 `truncated.replace` · L8 `normalize` · L9 `trim` · L10 `toLowerCase`
+- `packages/core/src/markdown.ts:31` · `slugify` · L32 `normalizeSlugRaw`
+- `packages/core/src/markdown.ts:35` · `stripFencedCodeBlocks` · L36 `markdown.split` · L42 `line.trimStart` · L43 `trimmed.match`
+- `packages/core/src/markdown.ts:65` · `extractWikiLinks` · L71 `regex.exec` · L73 `links.add` · L75 `Array.from` · L66 `stripInlineCode` · L66 `stripFencedCodeBlocks` · L72 `normalizeSlugRaw`
+- `packages/core/src/markdown.ts:78` · `extractCitations` · L81 `cleaned.split` · L85 `i.test` · L85 `rawLine.trim` · L96 `line.match` · L100 `p.trim` · L80 `stripFencedCodeBlocks` · L85 `Sources` · L89 `test`
+- `packages/core/src/memory-compiler.ts:81` · `estimateTokens` · L86 `text.charCodeAt` · L81 `text` · L98 `Math.max` · L98 `Math.ceil`
+- `packages/core/src/memory-compiler.ts:101` · `getTelemetryPath` · L102 `path.join`
+- `packages/core/src/memory-compiler.ts:105` · `appendTelemetryEvent` · L131 `fs.readFileSync` · L133 `fs.writeFileSync` · L126 `fs.appendFileSync` · L131 `filter` · L114 `Math.max` · L114 `Math.round` · L120 `Array.from` · L125 `fs.mkdirSync`
+- `packages/core/src/memory-compiler.ts:142` · `readTelemetryEvents` · L146 `fs.readFileSync` · L151 `JSON.parse` · L146 `filter` · L144 `fs.existsSync` · L147 `lines.slice` · L147 `Math.max` · L153 `events.push` · L161 `Array.isArray`
+- `packages/core/src/memory-compiler.ts:174` · `isGotchaOrAdr` · L175 `toLowerCase` · L176 `test`
+- `packages/core/src/memory-compiler.ts:179` · `isArchitecturePage` · L180 `toLowerCase` · L181 `test`
+- `packages/core/src/memory-compiler.ts:188` · `estimateVaultRawTokens`
+- `packages/core/src/memory-compiler.ts:234` · `detectLinkedGitRepos` · L235 `vault.listPages` · L239 `path.dirname` · L240 `fs.existsSync` · L240 `path.join` · L241 `candidates.add` · L246 `path.isAbsolute` · L259 `Array.from` · L259 `slice`
+- `packages/core/src/memory-compiler.ts:262` · `computeMemoryHealth` · L330 `pages.filter` · L271 `readTelemetryEvents` · L266 `vault.refreshIfStale` · L267 `vault.listPages` · L268 `vault.listProposals` · L269 `pending.reduce` · L283 `hitCounter.get` · L284 `hitCounter.set`
+- `packages/core/src/memory-compiler.ts:349` · `trimMarkdownToBudget` · L350 `markdown.trim` · L357 `markdown.split` · L358 `line.trimStart` · L350 `estimateTokens` · L358 `match`
+- `packages/core/src/memory-compiler.ts:599` · `syncHarnessRules` · L614 `fs.writeFileSync` · L641 `fs.readFileSync` · L606 `Error` · L604 `path.resolve` · L605 `fs.existsSync` · L605 `fs.statSync` · L610 `path.join` · L611 `fs.mkdirSync`
+- `packages/core/src/memory-distiller.ts:116` · `redactSecrets` · L119 `out.replace` · L121 `SERVER_CRED_CONTEXT_RE.test`
+- `packages/core/src/memory-distiller.ts:127` · `decodeHtmlEntities` · L129 `replace`
+- `packages/core/src/memory-distiller.ts:137` · `smartTruncate` · L139 `text.slice` · L137 `text` · L141 `Math.floor` · L142 `Math.max` · L143 `slice.lastIndexOf` · L151 `slice.slice` · L151 `trim`
+- `packages/core/src/memory-distiller.ts:160` · `cleanSessionSnippet` · L163 `text.replace` · L161 `redactSecrets` · L161 `text` · L164 `inner.replace` · L161 `decodeHtmlEntities` · L164 `trim`
+- `packages/core/src/memory-distiller.ts:985` · `decodeClaudeProjectName` · L987 `filter` · L986 `dirName.replace` · L987 `cleaned.split` · L989 `parts.slice` · L989 `join`
+- `packages/core/src/memory-distiller.ts:992` · `walkJsonlFiles` · L993 `fs.existsSync` · L996 `fs.readdirSync` · L1001 `entry.isSymbolicLink` · L1002 `path.join` · L1003 `entry.isDirectory` · L1005 `entry.isFile` · L1006 `out.push` · L1005 `endsWith`
+- `packages/core/src/memory-distiller.ts:1012` · `extractSessionPreview` · L1033 `extractUserTextFromRecord` · L1017 `fs.readSync` · L1025 `JSON.parse` · L1035 `text.replace` · L1019 `filter` · L1035 `redactSecrets` · L1033 `text` · L1014 `fs.openSync`
+- `packages/core/src/memory-distiller.ts:1056` · `extractTurnFromRecord` · L1079 `text.startsWith` · L1068 `filter` · L1063 `text` · L1066 `Array.isArray` · L1108 `allowedBlockTypes.has` · L1065 `trim` · L1070 `Boolean` · L1070 `typeof`
+- `packages/core/src/memory-distiller.ts:1133` · `extractUserTextFromRecord` · L1134 `extractTurnFromRecord`
+- `packages/core/src/memory-distiller.ts:1141` · `discoverAgentSessions` · L1146 `walkJsonlFiles` · L1142 `os.homedir` · L1145 `path.join` · L1147 `path.basename` · L1147 `path.dirname` · L1151 `baseName.startsWith` · L1152 `relDir.includes` · L1157 `candidates.push`
+- `packages/core/src/qa.ts:30` · `extractQueryMatchTerms` · L33 `QA_STOPWORDS.has` · L34 `terms.add` · L37 `tok.slice` · L47 `Array.from` · L32 `tokenizeMixed` · L35 `test`
+- `packages/core/src/qa.ts:54` · `buildGroundedPageContext` · L59 `compacted.split` · L62 `sections.map` · L63 `sec.toLowerCase` · L66 `lower.includes` · L71 `scored.sort` · L76 `chosen.push` · L81 `chosen.sort` · L82 `chosen.map`
+- `packages/core/src/qa.ts:85` · `collectDeduplicatedCitations` · L88 `answerText.includes` · L103 `seen.has` · L104 `seen.add` · L105 `out.push` · L87 `sort` · L99 `slice` · L105 `String`
+- `packages/core/src/qa.ts:115` · `answerQuestionFromPages` · L118 `config` · L124 `GREETING_OR_HELP_RE.test` · L124 `question.trim` · L128 `vaultPages.slice` · L132 `overviewPages.map` · L143 `reply.trim` · L122 `test` · L129 `resolveProviderSettings`
+- `packages/core/src/qa.ts:412` · `cleanSnippet` · L414 `replace` · L416 `trim`
+- `packages/core/src/source-locations.ts:33` · `terms` · L34 `identifier.replace` · L35 `words.toLowerCase` · L36 `aliases.get` · L36 `word.endsWith` · L36 `stopWords.has` · L36 `word.slice` · L34 `replace` · L35 `match`
+- `packages/core/src/source-locations.ts:40` · `isLocationSource` · L42 `isNonProductionFile` · L40 `file` · L41 `u.test` · L41 `i.test`
+- `packages/core/src/source-locations.ts:45` · `declaration` · L49 `text.replace` · L45 `text` · L46 `exec` · L48 `pub`
+- `packages/core/src/source-locations.ts:56` · `references` · L64 `text.startsWith` · L65 `text.slice` · L69 `filter` · L62 `text` · L58 `symbol.split` · L60 `Math.min` · L62 `line.trimStart` · L67 `seen.has`
+- `packages/core/src/source-locations.ts:78` · `collectSourceLocations` · L78 `file` · L84 `text` · L79 `clean.split` · L80 `Math.min` · L84 `line.trimStart` · L97 `rows.push` · L89 `exec` · L94 `declaration`
+- `packages/core/src/source-locations.ts:101` · `queryTerms` · L102 `task.replace` · L103 `words.filter` · L105 `task.includes` · L101 `task` · L103 `stopWords.has` · L105 `u.test` · L105 `query.add` · L102 `terms`
+- `packages/core/src/source-locations.ts:120` · `sourcePriority` · L120 `file` · L121 `Number`
+- `packages/core/src/source-locations.ts:124` · `matchSourceLocations` · L126 `task.slice` · L124 `task` · L134 `file` · L125 `i.test` · L132 `row.startsWith` · L133 `row.split` · L125 `b` · L126 `queryTerms`
+- `packages/core/src/subsystem-deep.ts:75` · `readHeadUtf8` · L79 `stat.isFile` · L76 `fs.openSync` · L78 `fs.fstatSync` · L80 `Math.min` · L81 `Buffer.allocUnsafe` · L82 `fs.readSync` · L83 `buf.subarray` · L85 `fs.closeSync`
+- `packages/core/src/subsystem-deep.ts:89` · `walkSubsystemFiles` · L101 `queue.shift` · L105 `fs.readdirSync` · L109 `entries.sort` · L112 `entry.isSymbolicLink` · L113 `entry.isDirectory` · L114 `IGNORED_DIRS.has` · L115 `queue.push` · L115 `path.join`
+- `packages/core/src/subsystem-deep.ts:138` · `inspectSubsystemDeep` · L163 `stat.isFile` · L180 `churnByFile.set` · L149 `Error` · L186 `walkSubsystemFiles` · L192 `filter` · L146 `fs.realpathSync` · L146 `path.resolve` · L147 `subsystemRelPath.trim`
+- `packages/core/src/subsystem-deep.ts:297` · `compileSubsystemDeepPage` · L338 `vault.getConfig` · L326 `filter` · L334 `text` · L317 `vault.getPage` · L308 `inspectSubsystemDeep` · L313 `slugify` · L318 `Date` · L318 `toISOString`
+- `packages/core/src/vault.ts:41` · `writeFileAtomic` · L42 `path.dirname` · L43 `fs.mkdirSync` · L44 `path.join` · L45 `fs.statSync` · L47 `fs.writeFileSync` · L48 `fs.renameSync` · L50 `fs.rmSync`
+- `packages/core/src/vault.ts:68` · `KolvVault.constructor` · L69 `path.resolve` · L70 `path.join`
+- `packages/core/src/vault.ts:78` · `KolvVault.init` · L95 `fs.writeFileSync` · L85 `this.getConfig` · L105 `execFileSync` · L83 `config` · L79 `fs.mkdirSync` · L84 `fs.existsSync` · L88 `path.basename` · L95 `JSON.stringify`
+- `packages/core/src/vault.ts:115` · `KolvVault.getConfig` · L119 `fs.readFileSync` · L119 `JSON.parse` · L116 `fs.existsSync` · L117 `this.init`
+- `packages/core/src/vault.ts:122` · `KolvVault.updateConfig` · L124 `writeFileAtomic` · L123 `this.getConfig` · L124 `JSON.stringify`
+- `packages/core/src/vault.ts:128` · `KolvVault.getDB` · L130 `fs.mkdirSync` · L131 `KolvIndexDB`
+- `packages/core/src/vault.ts:136` · `KolvVault.close`
+- `packages/core/src/vault.ts:141` · `KolvVault.reindex` · L150 `fs.readFileSync` · L144 `this.collectMarkdownFiles` · L145 `files.sort` · L162 `parseFrontmatter` · L142 `fs.mkdirSync` · L145 `a.localeCompare` · L151 `path.relative` · L152 `rel.replace`
+- `packages/core/src/vault.ts:218` · `KolvVault.refreshIfStale` · L220 `this.reindex` · L223 `this.computeWikiFingerprint`
+- `packages/core/src/vault.ts:231` · `KolvVault.computeWikiFingerprint` · L234 `this.collectMarkdownFiles` · L235 `files.sort` · L232 `fs.existsSync` · L235 `a.localeCompare` · L239 `fs.statSync` · L240 `parts.push` · L245 `parts.join`
+- `packages/core/src/vault.ts:248` · `KolvVault.ensureIndexed` · L250 `this.reindex`
+- `packages/core/src/vault.ts:254` · `KolvVault.listPages` · L255 `this.ensureIndexed` · L256 `Array.from` · L256 `values` · L256 `sort` · L256 `localeCompare`
+- `packages/core/src/vault.ts:259` · `KolvVault.getPage` · L260 `this.ensureIndexed` · L261 `get` · L261 `slugify`
+- `packages/core/src/vault.ts:264` · `KolvVault.savePage` · L276 `filePath.startsWith` · L283 `this.tryGitCommit` · L277 `Error` · L280 `writeFileAtomic` · L265 `this.refreshIfStale` · L268 `path.resolve` · L272 `existingResolved.startsWith` · L279 `fs.mkdirSync`
+- `packages/core/src/vault.ts:290` · `KolvVault.search` · L291 `this.ensureIndexed` · L292 `this.getDB`
+- `packages/core/src/vault.ts:295` · `KolvVault.getNeighbors` · L298 `filter` · L296 `this.ensureIndexed` · L297 `this.getDB` · L298 `slugs.map` · L297 `slugify` · L298 `get` · L298 `Boolean`
+- `packages/core/src/vault.ts:302` · `KolvVault.getGraph` · L337 `filter` · L303 `this.listPages` · L304 `this.listProposals` · L309 `pendingBySlug.get` · L310 `arr.push` · L311 `pendingBySlug.set` · L312 `Array.isArray` · L315 `pages.map`
+- `packages/core/src/vault.ts:499` · `KolvVault.resolveProposalPath` · L501 `Error` · L503 `path.resolve` · L505 `resolved.startsWith` · L500 `test`
+- `packages/core/src/vault.ts:644` · `KolvVault.listProposals` · L650 `fs.readFileSync` · L650 `JSON.parse` · L646 `filter` · L648 `file` · L645 `fs.existsSync` · L646 `fs.readdirSync` · L646 `f.endsWith` · L650 `path.join`
+- `packages/core/src/vault.ts:680` · `KolvVault.getProposal` · L688 `fs.readFileSync` · L688 `JSON.parse` · L681 `file` · L683 `this.resolveProposalPath` · L687 `fs.existsSync`
+- `packages/core/src/vault.ts:736` · `KolvVault.rejectProposal` · L739 `fs.readFileSync` · L744 `writeFileAtomic` · L739 `JSON.parse` · L738 `Error` · L737 `file` · L737 `this.resolveProposalPath` · L738 `fs.existsSync` · L744 `JSON.stringify`
+- `packages/core/src/vault.ts:748` · `KolvVault.ask` · L754 `this.getConfig` · L751 `searchHybrid` · L775 `filter` · L749 `this.refreshIfStale` · L750 `this.listPages` · L751 `this.getDB` · L759 `hits.map` · L760 `matchModes.set`
+- `packages/core/src/vault.ts:796` · `KolvVault.syncEmbeddings` · L797 `this.getConfig` · L797 `this.getDB` · L797 `this.listPages` · L797 `syncSemanticEmbeddings`
+- `packages/core/src/vault.ts:800` · `KolvVault.getGitHistory` · L804 `execFileSync` · L817 `filter` · L800 `hash` · L811 `timeout` · L801 `fs.existsSync` · L801 `path.join` · L802 `Math.max` · L802 `Math.min`
+- `packages/core/src/vault.ts:827` · `KolvVault.commitSnapshot` · L828 `this.tryGitCommit`
+- `packages/core/src/vault.ts:831` · `KolvVault.tryGitCommit` · L832 `this.getConfig` · L837 `execFileSync` · L832 `config` · L840 `timeout` · L834 `fs.existsSync` · L834 `path.join`
+- `packages/core/src/vault.ts:872` · `KolvVault.getCompiledSourceRoots` · L873 `this.getDB` · L878 `fs.existsSync` · L879 `fs.statSync` · L880 `dirs.add` · L880 `st.isDirectory` · L880 `path.dirname` · L885 `Array.from` · L873 `listSourceOrigins`
+- `packages/core/src/vault.ts:888` · `KolvVault.collectMarkdownFiles` · L889 `fs.readdirSync` · L891 `path.join` · L892 `entry.isDirectory` · L893 `this.collectMarkdownFiles` · L894 `entry.isFile` · L895 `acc.push` · L890 `startsWith` · L894 `endsWith`
+- `packages/mcp/src/index.ts:22` · `mcpError` · L25 `text` · L23 `String`
+- `packages/mcp/src/index.ts:30` · `createKolvMcpServer` · L91 `vault.search` · L92 `vault.getConfig` · L106 `mcpError` · L92 `text` · L32 `vault.init` · L39 `vault.close` · L78 `server.registerTool` · L83 `z.string`
+- `packages/mcp/src/index.ts:35` · `closeVault` · L39 `vault.close`
+- `packages/mcp/src/index.ts:337` · `resolveVaultRepoDir` · L346 `Error` · L338 `explicitRepoDir.trim` · L339 `path.resolve` · L341 `vault.refreshIfStale` · L344 `vault.getCompiledSourceRoots` · L342 `detectLinkedGitRepos`
+- `packages/mcp/src/index.ts:478` · `startKolvMcpStdio` · L479 `createKolvMcpServer` · L487 `server.close` · L493 `process.once` · L494 `process.exit` · L507 `server.connect` · L480 `StdioServerTransport` · L483 `async` · L494 `shutdown`
+- `packages/mcp/src/index.ts:483` · `shutdown` · L487 `server.close` · L483 `async`
+- `packages/mcp/src/index.ts:514` · `parseMcpCliArgs` · L526 `Error` · L521 `process.cwd` · L525 `next.startsWith` · L532 `arg.startsWith` · L533 `arg.slice` · L545 `path.resolve` · L533 `trim`
+- `packages/mcp/src/index.ts:549` · `isExecutedDirectly` · L552 `fileURLToPath` · L552 `fs.realpathSync` · L553 `path.resolve`
+- `packages/web/src/App.tsx:74` · `loadSavedRuntime` · L84 `JSON.parse` · L85 `Array.isArray` · L94 `VALID_EMBED_PROVIDERS.has` · L77 `getItem`
+- `packages/web/src/App.tsx:110` · `App` · L139 `window.clearTimeout` · L140 `window.setTimeout` · L126 `text` · L111 `useI18n` · L118 `useState` · L131 `useRef` · L136 `useCallback` · L138 `setRecentCompiledSlugs`
+- `packages/web/src/App.tsx:173` · `dismissOnboarding` · L174 `setShowOnboarding` · L176 `setItem`
+- `packages/web/src/App.tsx:226` · `setRuntime` · L236 `removeItem` · L232 `JSON.stringify` · L233 `apiKey.trim` · L227 `setRuntimeState` · L229 `setItem`
+- `packages/web/src/App.tsx:337` · `onKeyDown` · L339 `e.preventDefault` · L338 `toLowerCase` · L340 `setShowMcp` · L341 `setShowSettings` · L342 `setShowCmdK`
+- `packages/web/src/App.tsx:368` · `handleGlobalFileDrop` · L421 `reader.readAsDataURL` · L383 `dataUrl.includes` · L383 `dataUrl.split` · L390 `api.compileStream` · L405 `merged.map` · L368 `async` · L372 `notify` · L372 `t`
+- `packages/web/src/App.tsx:424` · `handleQuickCompileUrl` · L430 `api.compileStream` · L445 `merged.map` · L424 `async` · L427 `notify` · L427 `t` · L428 `setLiveCompileStatus` · L433 `toRuntimePayload` · L442 `refreshState`
+- `packages/web/src/App.tsx:456` · `switchVault` · L465 `api.getPage` · L456 `async` · L458 `setVaultId` · L461 `refreshState` · L467 `setActivePage` · L477 `notify` · L477 `String`
+- `packages/web/src/App.tsx:481` · `handleSavePage` · L485 `api.savePage` · L481 `async` · L487 `setActivePage` · L489 `refreshState` · L490 `notify` · L490 `t` · L492 `String`
+- `packages/web/src/App.tsx:497` · `handleAcceptProposal` · L500 `api.acceptProposal` · L497 `async` · L501 `refreshState` · L503 `setActivePage` · L505 `notify` · L505 `t`
+- `packages/web/src/App.tsx:508` · `handleRejectProposal` · L511 `api.rejectProposal` · L508 `async` · L512 `refreshState` · L513 `notify` · L513 `t`
+- `packages/web/src/App.tsx:516` · `handleAcceptAllProposals` · L523 `failed` · L519 `api.acceptAllProposals` · L516 `async` · L520 `refreshState` · L523 `notify` · L523 `t`
+- `packages/web/src/App.tsx:529` · `handleOpenLocalVault` · L530 `api.openVault` · L529 `async` · L531 `switchVault` · L532 `notify` · L532 `t`
+- `packages/web/src/App.tsx:535` · `formatVaultLabel` · L536 `t`
+- `packages/web/src/api.ts:159` · `ApiError.constructor` · L160 `super`
+- `packages/web/src/api.ts:165` · `toRuntimePayload` · L172 `lang.toLowerCase` · L172 `startsWith` · L178 `trim`
+- `packages/web/src/api.ts:191` · `readErrorMessage` · L193 `res.text` · L196 `JSON.parse` · L194 `raw.trim` · L197 `trim` · L196 `error`
+- `packages/web/src/api.ts:208` · `req` · L214 `readErrorMessage` · L216 `res.text` · L219 `JSON.parse` · L214 `ApiError` · L217 `raw.trim` · L209 `fetch`
+- `packages/web/src/api.ts:452` · `processFrame` · L468 `JSON.parse` · L470 `Error` · L453 `rawFrame.split` · L457 `line.startsWith` · L459 `line.slice` · L461 `dataLines.push` · L465 `dataLines.join` · L459 `trim`
+- `packages/web/src/components/CommandPalette.tsx:26` · `isValidHttpUrl` · L27 `test` · L29 `URL` · L30 `Boolean`
+- `packages/web/src/components/CommandPalette.tsx:36` · `CommandPalette`
+- `packages/web/src/components/CommandPalette.tsx:65` · `onGlobalKey` · L67 `e.preventDefault` · L68 `onClose`
+- `packages/web/src/components/CommandPalette.tsx:219` · `onKeyDown` · L223 `e.preventDefault` · L229 `Math.min` · L234 `Math.max` · L224 `onClose` · L229 `setActiveIndex` · L237 `onSelect`
+- `packages/web/src/components/CompileAskView.tsx:35` · `detectUrlBadge` · L36 `url.trim` · L38 `i.test`
+- `packages/web/src/components/CompileAskView.tsx:53` · `CompileAskView`
+- `packages/web/src/components/CompileAskView.tsx:134` · `buildRuntimePayload` · L134 `toRuntimePayload`
+- `packages/web/src/components/CompileAskView.tsx:257` · `loadFile` · L258 `setCompileError` · L272 `result.includes` · L272 `result.split` · L280 `Math.max` · L280 `Math.round` · L291 `reader.readAsDataURL` · L260 `t` · L268 `FileReader`
+- `packages/web/src/components/CompileAskView.tsx:294` · `handlePickFolder` · L297 `setCompileError` · L299 `api.pickFolder` · L294 `async` · L296 `setPickingFolder` · L301 `setFolderPath` · L302 `setFolderKind` · L305 `String`
+- `packages/web/src/components/CompileAskView.tsx:311` · `submitQuestion` · L312 `qText.trim` · L319 `setAskError` · L321 `api.ask` · L311 `async` · L314 `setQuestion` · L315 `abort` · L316 `AbortController` · L318 `setAsking`
+- `packages/web/src/components/CompileAskView.tsx:332` · `handleAsk` · L333 `e.preventDefault` · L332 `async` · L334 `submitQuestion`
+- `packages/web/src/components/CompileAskView.tsx:736` · `shortTitle`
+- `packages/web/src/components/GraphView.tsx:46` · `colorFor`
+- `packages/web/src/components/GraphView.tsx:50` · `charDisplayWidth` · L51 `test`
+- `packages/web/src/components/GraphView.tsx:54` · `truncateDisplay` · L58 `charDisplayWidth`
+- `packages/web/src/components/GraphView.tsx:70` · `wrapLabel` · L95 `filter` · L79 `lines.push` · L95 `title.split` · L108 `lines.slice` · L115 `current.trim` · L77 `charDisplayWidth` · L81 `truncateDisplay` · L97 `test`
+- `packages/web/src/components/GraphView.tsx:75` · `pushCharByChar` · L79 `lines.push` · L77 `charDisplayWidth` · L81 `truncateDisplay`
+- `packages/web/src/components/GraphView.tsx:136` · `GraphView`
+- `packages/web/src/components/GraphView.tsx:188` · `rebuildBgCache` · L189 `document.createElement` · L195 `bctx.createRadialGradient` · L190 `Math.max` · L190 `Math.round` · L192 `off.getContext` · L194 `bctx.scale` · L203 `bgGrad.addColorStop` · L206 `bctx.fillRect`
+- `packages/web/src/components/GraphView.tsx:247` · `clampCoord` · L248 `Math.min` · L248 `Math.max`
+- `packages/web/src/components/GraphView.tsx:257` · `wake` · L261 `requestAnimationFrame`
+- `packages/web/src/components/GraphView.tsx:265` · `resize` · L273 `rebuildBgCache` · L267 `Math.max` · L269 `Math.round` · L274 `wake`
+- `packages/web/src/components/GraphView.tsx:277` · `step` · L345 `ctx.save` · L291 `Math.cos` · L292 `Math.sin` · L296 `Math.max` · L297 `Math.sqrt` · L311 `nodeMap.get` · L335 `Math.min` · L343 `canvas.getContext`
+- `packages/web/src/components/GraphView.tsx:461` · `findNodeAt` · L462 `canvas.getBoundingClientRect`
+- `packages/web/src/components/GraphView.tsx:474` · `onDown` · L477 `findNodeAt` · L479 `wake`
+- `packages/web/src/components/GraphView.tsx:481` · `onMove` · L496 `findNodeAt` · L482 `canvas.getBoundingClientRect` · L490 `clampCoord` · L493 `wake`
+- `packages/web/src/components/GraphView.tsx:504` · `onUp` · L506 `setSelectedId`
+- `packages/web/src/components/GraphView.tsx:510` · `onBlur`
+- `packages/web/src/components/MarkdownContent.tsx:5` · `normalizeWikiSlug` · L7 `split` · L8 `normalize` · L9 `trim` · L10 `toLowerCase` · L11 `replace`
+- `packages/web/src/components/MarkdownContent.tsx:18` · `MarkdownContent`
+- `packages/web/src/components/MarkdownContent.tsx:40` · `inline` · L40 `renderInline`
+- `packages/web/src/components/MarkdownContent.tsx:330` · `renderInline` · L331 `text`
+- `packages/web/src/components/MermaidDiagram.tsx:8` · `loadMermaid` · L11 `mermaid.initialize` · L10 `import` · L10 `then`
+- `packages/web/src/components/MermaidDiagram.tsx:67` · `stripUnsafeCssUrls` · L70 `css.replace` · L75 `rawArg.trim` · L72 `replace`
+- `packages/web/src/components/Modals.tsx:21` · `useEscapeClose` · L27 `window.removeEventListener` · L26 `window.addEventListener` · L22 `useEffect` · L24 `onClose`
+- `packages/web/src/components/Modals.tsx:23` · `onKey` · L24 `onClose`
+- `packages/web/src/components/Modals.tsx:31` · `McpModal` · L74 `taskText.trim` · L90 `setLoadError` · L114 `writeText` · L105 `window.clearTimeout` · L117 `window.setTimeout` · L70 `setPackError` · L93 `getMcpConfig` · L111 `setCopyError`
+- `packages/web/src/components/Modals.tsx:68` · `generatePack` · L74 `taskText.trim` · L70 `setPackError` · L73 `task` · L78 `format` · L72 `api.buildContextPack` · L68 `async` · L69 `setPacking` · L80 `setPackData`
+- `packages/web/src/components/Modals.tsx:110` · `copy` · L114 `writeText` · L116 `window.clearTimeout` · L117 `window.setTimeout` · L111 `setCopyError` · L113 `Error` · L110 `text` · L110 `async` · L115 `setCopied`
+- `packages/web/src/components/Modals.tsx:123` · `handlePickAttachDir` · L125 `setAttachError` · L127 `api.pickFolder` · L123 `async` · L124 `setPickingAttachDir` · L129 `setAttachDir` · L130 `setAttachResult` · L133 `String`
+- `packages/web/src/components/Modals.tsx:139` · `handleAttachProject` · L140 `filter` · L143 `setAttachError` · L141 `attachDir.trim` · L146 `api.attachProject` · L139 `async` · L142 `setAttaching` · L144 `setAttachResult` · L153 `String`
+- `packages/web/src/components/Modals.tsx:504` · `SettingsModal`
+- `packages/web/src/components/Modals.tsx:571` · `handleTest` · L579 `api.testConnection` · L571 `async` · L573 `abort` · L574 `AbortController` · L576 `setTesting` · L577 `setTestResult` · L579 `toRuntimePayload` · L585 `String`
+- `packages/web/src/components/Modals.tsx:592` · `handleOpen` · L595 `setOpenError` · L593 `localDir.trim` · L592 `async` · L594 `setOpening` · L597 `onOpenLocalVault` · L598 `onClose` · L600 `String`
+- `packages/web/src/components/OnboardingModal.tsx:36` · `OnboardingModal`
+- `packages/web/src/components/OnboardingModal.tsx:67` · `onKeyDown` · L68 `onClose`
+- `packages/web/src/components/OnboardingModal.tsx:114` · `handleScanUserFolders` · L121 `prev.filter` · L122 `preserved.map` · L117 `setError` · L121 `preserved` · L119 `api.discoverSources` · L125 `seenPaths.has` · L126 `seenPaths.add` · L127 `merged.push`
+- `packages/web/src/components/OnboardingModal.tsx:140` · `toggleItem` · L144 `next.delete` · L144 `next.has` · L145 `next.add` · L142 `setSelectedIds` · L143 `Set`
+- `packages/web/src/components/OnboardingModal.tsx:150` · `addFolderEntry` · L153 `items.find` · L158 `filter` · L170 `setError` · L151 `folderPath.trim` · L158 `normalized.split` · L151 `replace` · L155 `setSelectedIds` · L155 `Set`
+- `packages/web/src/components/OnboardingModal.tsx:173` · `handleAddCustom` · L174 `customPath.trim` · L175 `addFolderEntry` · L176 `setCustomPath`
+- `packages/web/src/components/OnboardingModal.tsx:179` · `handleBrowseNativeFolder` · L182 `setError` · L184 `api.pickFolder` · L179 `async` · L181 `setPickingFolder` · L186 `addFolderEntry` · L189 `String`
+- `packages/web/src/components/OnboardingModal.tsx:197` · `handleCompileSelected` · L212 `api.distillSessions` · L200 `setError` · L228 `api.openVault` · L243 `api.compile` · L197 `async` · L199 `setRunning` · L201 `setProgress` · L215 `toRuntimePayload`
+- `packages/web/src/components/ReviewInboxView.tsx:6` · `ReviewInboxView`
+- `packages/web/src/components/ReviewInboxView.tsx:66` · `actionLabel` · L67 `t`
+- `packages/web/src/components/ReviewInboxView.tsx:69` · `statusLabel` · L70 `t`
+- `packages/web/src/components/WikiView.tsx:7` · `WikiView`
+- `packages/web/src/components/WikiView.tsx:80` · `onBeforeUnload` · L81 `e.preventDefault`
+- `packages/web/src/components/WikiView.tsx:90` · `onKeyDown` · L91 `setRailOpen`
+- `packages/web/src/components/WikiView.tsx:114` · `safeNavigate` · L115 `window.confirm` · L115 `t` · L118 `onNavigate`
+- `packages/web/src/components/WikiView.tsx:121` · `handleSelectCitation` · L124 `window.requestAnimationFrame` · L122 `setActiveCitation` · L123 `setRailOpen` · L125 `get` · L125 `scrollIntoView`
+- `packages/web/src/components/WikiView.tsx:129` · `handleToggleCitationPreview` · L134 `delete` · L141 `api.previewCitation` · L129 `async` · L132 `setCitationPreview`
+- `packages/web/src/components/WikiView.tsx:151` · `handleSave` · L161 `window.clearTimeout` · L162 `window.setTimeout` · L154 `setSaveError` · L159 `setRemoteUpdatePending` · L151 `async` · L153 `setSaving` · L156 `onSave` · L158 `setEditing`
+- `packages/web/src/i18n.tsx:575` · `detectInitialLocale` · L577 `getItem` · L579 `toLowerCase` · L579 `startsWith`
+- `packages/web/src/i18n.tsx:586` · `I18nProvider` · L612 `text.replaceAll` · L609 `text` · L611 `Object.entries` · L590 `setLocaleState` · L592 `setItem` · L598 `useEffect` · L606 `setLocale` · L612 `String`
+- `packages/web/src/i18n.tsx:589` · `setLocale` · L590 `setLocaleState` · L592 `setItem`
+- `packages/web/src/i18n.tsx:606` · `toggleLocale` · L606 `setLocale`
+- `packages/web/src/i18n.tsx:608` · `t` · L612 `text.replaceAll` · L609 `text` · L611 `Object.entries` · L612 `String`
+- `packages/web/src/i18n.tsx:625` · `useI18n` · L627 `Error` · L626 `useContext`
+- `packages/web/src/i18n.tsx:653` · `localizeCategory`
+- `packages/web/src/i18n.tsx:658` · `localizeMatchMode` · L666 `mode.toLowerCase`
+- `packages/web/src/i18n.tsx:669` · `localizeSeverity` · L670 `sev.toUpperCase` · L671 `sev.toLowerCase`
+- `packages/web/src/i18n.tsx:674` · `localizeSourceHint`
+- `apps/desktop/src-tauri/build.rs:1` · `main` · L2 `build`
+- `apps/desktop/src-tauri/src/lib.rs:8` · `run` · L22 `lock` · L16 `app.manage` · L23 `guard.take` · L24 `child.kill` · L9 `default` · L10 `setup` · L12 `new` · L13 `args`
+- `apps/desktop/src-tauri/src/main.rs:3` · `main` · L4 `run`
+- `scripts/benchmark.mjs:20` · `benchRepo` · L54 `vault.search` · L72 `avgSearchMs.toFixed` · L21 `fs.mkdtempSync` · L21 `path.join` · L21 `os.tmpdir` · L23 `performance.now` · L31 `vault.init` · L34 `vault.compile`
