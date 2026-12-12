@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { collectSourceLocations, isLocationSource, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
 import {
   SUPPORTED_CODE_EXTENSIONS,
   deriveAdaptiveModuleKey,
@@ -113,6 +114,7 @@ export interface DeepCodebaseAnalysis {
   modules: AnalyzedModule[];
   moduleEdges: Array<{ from: string; to: string; weight: number }>;
   readingPath: Array<{ relPath: string; moduleKey: string; pageRank: number; reason: string }>;
+  sourceLocations?: string[];
   recentCommits: string[];
   readmeExcerpt: string;
   overviewExcerpt: string;
@@ -234,6 +236,7 @@ export function analyzeCodebaseDeep(
 
   const fileSet = new Set(rawFiles.map((f) => f.relPath));
   const files: AnalyzedFile[] = [];
+  const sourceLocations: string[] = [];
   let totalLines = 0;
 
   for (const rf of rawFiles) {
@@ -246,6 +249,9 @@ export function analyzeCodebaseDeep(
     languages[rf.ext] = (languages[rf.ext] ?? 0) + 1;
     const lineCount = countLinesFast(content);
     totalLines += lineCount;
+    if (sourceLocations.length < MAX_SOURCE_LOCATIONS && isLocationSource(rf.relPath)) {
+      collectSourceLocations(sourceLocations, rf.relPath, rf.ext, stripCommentsPreserveLines(content, rf.ext, true));
+    }
     const clipped = content.slice(0, 24_000);
 
     const exports = extractSymbols(clipped, rf.ext);
@@ -469,6 +475,7 @@ export function analyzeCodebaseDeep(
     modules,
     moduleEdges,
     readingPath,
+    sourceLocations,
     recentCommits,
     readmeExcerpt,
     overviewExcerpt,
@@ -489,7 +496,7 @@ function deriveModuleKey(relPath: string): string {
  * Linear O(N) comment stripper preserving string literals and line count so commented-out
  * imports/exports never create ghost dependency edges or phantom symbols.
  */
-export function stripCommentsPreserveLines(content: string, ext: string): string {
+export function stripCommentsPreserveLines(content: string, ext: string, maskStrings = false): string {
   const isHashLang = ext === ".py" || ext === ".rb";
   const isCStyle = !isHashLang;
   let out = "";
@@ -502,18 +509,20 @@ export function stripCommentsPreserveLines(content: string, ext: string): string
 
     // Preserve string / template literals intact (skipping escapes)
     if (ch === '"' || ch === "'" || (isCStyle && ch === "`")) {
-      const quote = ch;
-      out += ch;
-      i++;
+      const quote = isHashLang && content.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+      out += maskStrings ? " " : quote;
+      i += quote.length;
       while (i < n) {
         const c = content[i];
-        out += c;
+        if (content.startsWith(quote, i)) {
+          if (!maskStrings) out += quote;
+          i += quote.length;
+          break;
+        }
+        if (!maskStrings || c === "\n") out += c;
         if (c === "\\" && i + 1 < n) {
           i++;
-          out += content[i];
-        } else if (c === quote) {
-          i++;
-          break;
+          if (!maskStrings || content[i] === "\n") out += content[i];
         }
         i++;
       }

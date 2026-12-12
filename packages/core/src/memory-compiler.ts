@@ -3,6 +3,7 @@ import path from "node:path";
 import type { KolvVault } from "./vault.js";
 import type { WikiPage } from "./types.js";
 import { analyzeGitDiffDrift, type GitDiffDriftReport } from "./codebase-analyzer.js";
+import { LOCATION_TAG, matchSourceLocations } from "./source-locations.js";
 
 export type TelemetrySource = "mcp" | "context-pack" | "web-ask" | "cli";
 export type HarnessFormat = "markdown" | "claude" | "cursor" | "agents";
@@ -392,7 +393,9 @@ export function buildContextPack(
   const { compiledWikiTokens, estimatedRawTokens } = estimateVaultRawTokens(vault, allPages);
 
   // 1. Primary hybrid search hits
-  const searchHits = vault.search(task, 6);
+  const locationPages = allPages.filter((page) => page.tags.includes(LOCATION_TAG));
+  const isOverview = (page: Pick<WikiPage, "tags">) => !page.tags.includes(LOCATION_TAG);
+  const searchHits = vault.search(task, 6 + locationPages.length).filter(isOverview).slice(0, 6);
   const selected = new Map<string, { page: WikiPage; reason: "search" | "gotcha" | "neighbor" | "contradiction" }>();
 
   for (const hit of searchHits) {
@@ -403,7 +406,7 @@ export function buildContextPack(
   // 2. Always pull in Gotchas & ADRs (engineering landmines that save the most debugging hours)
   for (const p of allPages) {
     if (selected.size >= 8) break;
-    if (!selected.has(p.slug) && isGotchaOrAdr(p)) {
+    if (isOverview(p) && !selected.has(p.slug) && isGotchaOrAdr(p)) {
       selected.set(p.slug, { page: p, reason: "gotcha" });
     }
   }
@@ -411,7 +414,7 @@ export function buildContextPack(
   // 3. 1-hop graph neighbors of top search hit
   if (searchHits[0]) {
     const { pages: neighbors } = vault.getNeighbors(searchHits[0].slug, 1);
-    for (const n of neighbors.slice(0, 3)) {
+    for (const n of neighbors.filter(isOverview).slice(0, 3)) {
       if (selected.size >= 10) break;
       if (!selected.has(n.slug)) {
         selected.set(n.slug, { page: n, reason: "neighbor" });
@@ -421,7 +424,7 @@ export function buildContextPack(
 
   // Fallback: if search returned nothing, include architecture & top connected pages
   if (selected.size === 0) {
-    for (const p of allPages.slice(0, 5)) {
+    for (const p of allPages.filter(isOverview).slice(0, 5)) {
       selected.set(p.slug, { page: p, reason: isGotchaOrAdr(p) ? "gotcha" : "search" });
     }
   }
@@ -481,7 +484,10 @@ export function buildContextPack(
   let usedTokens = estimateTokens(sections[0] + "\n\n");
   const includedPages: ContextPackResult["includedPages"] = [];
 
-  const entries = Array.from(selected.values());
+  const entries = [
+    ...matchSourceLocations(locationPages, task).map((page) => ({ page, reason: "search" as const })),
+    ...selected.values(),
+  ];
   // Reserve ~120 tokens for footer instructions
   const usableBudget = Math.max(300, maxTokens - 120);
 

@@ -77,6 +77,22 @@ node packages/cli/dist/index.js drift /path/to/project
 
 `compile --auto-accept` and `watch` leave conflicts and manually edited pages in the inbox. Compiled pages carry a `kolvHash` frontmatter field; an existing page without this fingerprint requires review before replacement.
 
+### Find an implementation offline
+
+From the built Kolv checkout, point the CLI at a local project and a separate vault. No model, API key, `attach` or manual subsystem selection is needed.
+
+```bash
+cli="$PWD/packages/cli/dist/index.js"
+vault="$HOME/kolv-project-notes"
+node "$cli" init "$vault" --schema codebase --no-git
+node "$cli" compile /path/to/project --vault "$vault" --provider local-heuristic --auto-accept
+node "$cli" pack "Where do we retry a file upload after a timeout?" --vault "$vault" --budget 3000
+```
+
+Ask in English or Chinese, or include a symbol name. For a strong match, `pack` shows `file:line`, the function or method, and matching identifiers (`L42` means line 42 in that file) before overviews. For onboarding, ask for startup commands and entry points. The budget uses Kolv's local token estimate.
+
+Recompile after upgrading or changing code. Check the accepted `wiki/*-source-locations.md` snapshot if a result is missing. It indexes common JS/TS, Python, Go and Rust declarations beyond the public export list, using the existing scan (up to 256 KiB per file, 96 declarations per file and 2,048 per project). This is a heuristic, not a call graph. `pack` does not reopen source files. The index stores paths and identifiers, not whole function bodies; review the vault and pack before sharing.
+
 ---
 
 ## Visual Tour (Real App Screenshots)

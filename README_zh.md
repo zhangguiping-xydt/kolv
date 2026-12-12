@@ -77,6 +77,22 @@ node packages/cli/dist/index.js drift /path/to/project
 
 `compile --auto-accept` 和 `watch` 会将冲突和手动编辑过的页面留在审核箱。编译页的元数据中包含 `kolvHash` 指纹；旧页面缺少指纹时，首次替换也需要人工审核。
 
+### 离线定位源码实现
+
+在构建好的 Kolv 目录中指定本地项目和独立知识库。不需要模型、API Key、`attach` 或预先指定子系统。
+
+```bash
+cli="$PWD/packages/cli/dist/index.js"
+vault="$HOME/kolv-project-notes"
+node "$cli" init "$vault" --schema codebase --no-git
+node "$cli" compile /path/to/project --vault "$vault" --provider local-heuristic --auto-accept
+node "$cli" pack "上传文件超时后在哪里重试？" --vault "$vault" --budget 3000 --lang zh
+```
+
+可用中英文描述意图，也可直接给出符号名。匹配度较高时，`pack` 会在综述前列出 `文件:行号`、函数或方法及相关标识符（`L42` 表示同文件第 42 行）。新手可直接问启动命令和主要入口。预算按 Kolv 本地估算的 token 数计算。
+
+升级或修改代码后请重新编译。若包里没找到目标，可先检查已接受的 `wiki/*-source-locations.md` 快照。定位页从原有扫描结果中提取 JS/TS、Python、Go 和 Rust 的常见声明，不限于前几个导出符号；每个文件最多读前 256 KiB、收录 96 个声明，每个项目最多 2,048 个。这是启发式定位，并非完整调用图。`pack` 不重新打开源码文件。定位页记录路径和标识符，不复制整段函数体；对外分享前请检查知识库和上下文包。
+
 ---
 
 ## 真实界面实拍

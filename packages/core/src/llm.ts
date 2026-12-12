@@ -10,6 +10,8 @@ import type {
 import type { DeepCodebaseAnalysis, AnalyzedModule } from "./codebase-analyzer.js";
 import { tokenizeMixed } from "./embeddings.js";
 import { parseFrontmatter, serializeCompiledMarkdown, slugify } from "./markdown.js";
+import { redactSecrets } from "./memory-distiller.js";
+import { LOCATION_TAG } from "./source-locations.js";
 import {
   callLLM,
   formatFriendlyLlmError,
@@ -135,7 +137,8 @@ export async function compileSourceToCandidates(
       existingPages,
       config,
       runtime,
-      emitMonotonic
+      emitMonotonic,
+      reservedTargets
     );
   }
 
@@ -297,7 +300,8 @@ async function compileCodebaseDeep(
   existingPages: WikiPage[],
   config: KolvConfig,
   runtime?: LLMRuntimeOptions,
-  onEvent?: (ev: CompileEvent) => void
+  onEvent?: (ev: CompileEvent) => void,
+  reservedTargets?: ReadonlyMap<string, readonly string[]>
 ): Promise<CompiledCandidate[]> {
   const emit = onEvent ?? (() => {});
   const now = new Date().toISOString();
@@ -306,6 +310,10 @@ async function compileCodebaseDeep(
   const archSlug = slugify(`${analysis.repoName}-architecture`);
   const onboardingSlug = slugify(`${analysis.repoName}-reading-guide`);
   const usedSlugs = new Set<string>([archSlug, onboardingSlug]);
+  const existingLocations = existingPages.find((page) =>
+    page.tags.includes(LOCATION_TAG) && page.sources.includes(analysis.rootPath)
+  );
+  if (existingLocations) usedSlugs.add(existingLocations.slug);
   const topModules = analysis.modules.slice(0, 5);
   const moduleSlugMap = new Map<string, string>();
   for (const m of topModules) {
@@ -626,6 +634,40 @@ async function compileCodebaseDeep(
     ],
     sources: [analysis.rootPath],
   });
+
+  const rows = analysis.sourceLocations;
+  if (rows && (rows.length > 0 || existingLocations)) {
+    for (const page of existingPages) usedSlugs.add(page.slug);
+    for (const [slug, origins] of reservedTargets ?? []) {
+      if (!origins.includes(analysis.rootPath)) usedSlugs.add(slug);
+    }
+    const locationSlug = existingLocations?.slug ?? disambiguateSlug(slugify(`${analysis.repoName}-source-locations`), usedSlugs);
+    const title = isZh ? `${analysis.repoName} 源码定位（编译快照）` : `${analysis.repoName} Source Locations (compile snapshot)`;
+    const summary = rows.length === 0
+      ? isZh ? "本次扫描未找到支持的函数或方法声明。" : "This scan found no supported function or method declarations."
+      : isZh
+        ? "静态提取的函数和方法声明，附附近标识符及行号。并非完整调用图。"
+        : "Static function and method declarations with nearby identifiers and line numbers, not a complete call graph.";
+    const meta = {
+      slug: locationSlug,
+      title,
+      summary,
+      updatedAt: now,
+      sources: [analysis.rootPath],
+      category: isZh ? "源码定位" : "Source Locations",
+      tags: [LOCATION_TAG, "codebase", slugify(analysis.repoName)],
+    };
+    const body = [`# ${title}`, "", summary, "", ...rows].join("\n");
+    candidates.push({
+      ...meta,
+      targetSlug: locationSlug,
+      reason: summary,
+      action: existingLocations ? "update" : "create",
+      newContent: serializeCompiledMarkdown(meta, redactSecrets(body)),
+      contradictions: [],
+      citations: [],
+    });
+  }
 
   return candidates;
 }

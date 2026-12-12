@@ -11,7 +11,7 @@ import {
   isNonProductionFile,
 } from "./language-profiles.js";
 import { serializeCompiledMarkdown, slugify } from "./markdown.js";
-import { callLLM, formatFriendlyLlmError, resolveProviderSettings, type LLMRuntimeOptions } from "./llm.js";
+import { callLLM, formatFriendlyLlmError, resolveProviderSettings, type LLMRuntimeOptions } from "./llm-client.js";
 
 export interface DiscoveredAgentSession {
   id: string;
