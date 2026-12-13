@@ -13,3 +13,6 @@ packages/cli/LICENSE
 *.tgz
 apps/desktop/src-tauri/target/
 package-lock.json
+.venv/
+__pycache__/
+.ruff_cache/

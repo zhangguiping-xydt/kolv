@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { analyzeCodebaseDeep, buildContextPack, estimateTokens, KolvIndexDB, KolvVault, sha256 } from "./index.js";
+import { analyzeCodebaseDeep, buildContextPack, estimateTokens, KolvIndexDB, KolvVault, readIndexedSource, sha256 } from "./index.js";
 
 function fixture(context: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-locations-"));
@@ -130,12 +130,13 @@ test("qualified Python methods outside the top modules respect review, increment
 test("location collection stays inside the source head and the per-file and project limits", (context) => {
   const { project, write } = fixture(context);
   write("src/first.py", `def first(): pass\n#${"x".repeat(256 * 1024)}\ndef beyond_head(): pass`);
-  const declarations = Array.from({ length: 120 }, (_, index) => `def work_${index}(): pass`).join("\n");
+  const declarations = Array.from({ length: 270 }, (_, index) => `def work_${index}(): pass`).join("\n");
   for (let index = 0; index < 24; index++) write(`src/worker${index}.py`, declarations);
   const { sourceLocations } = analyzeCodebaseDeep(project);
   assert.equal(sourceLocations?.length, 2048);
   assert.ok(sourceLocations.some((row) => row.includes("first.py:1")));
-  assert.ok(sourceLocations.every((row) => !/beyond_head|work_96\b/.test(row)));
+  assert.ok(sourceLocations.some((row) => row.includes("work_255")));
+  assert.ok(sourceLocations.every((row) => !/beyond_head|work_256\b/.test(row)));
 });
 
 test("the first compile after upgrade populates locations without --force and leaves unrelated pages intact", async (context) => {
@@ -207,4 +208,133 @@ test("location extraction omits literals, comments, ignored files and symlinks; 
   assert.match(pack.content, /src\/main\.ts/);
   assert.doesNotMatch(pack.content, /privateValueDoNotCopy|src\/main\.ts:7/);
   assert.ok(!buildContextPack(vault, { task: "unrelated nebula" }).includedPages.some((page) => page.slug === index.slug));
+});
+
+test("brief code hints rank qualified names, keep warnings and skip wiki padding", async context => {
+  const { vault, write, compile } = fixture(context);
+  write("src/store.py", "class BlobStore:\n    def load_data(self): pass\nclass JobStore:\n    def load_data(self): pass");
+  write("examples/sample.py", "class JobStore:\n    def load_data(self): pass");
+  await compile();
+  vault.stageProposal({
+    targetSlug: "conflict", title: "Conflict", reason: "Check", proposedBy: "local", newContent: "# Conflict",
+    contradictions: [{ id: "check", severity: "high", existingClaim: "Review first", newClaim: "Pending",
+      sourceRef: "store.py", explanation: "Verify this." }],
+  });
+  const task = "Correct JobStore.load_data when the cache is empty";
+  const pack = buildContextPack(vault, { task });
+  assert.equal(pack.mode, "brief");
+  assert.equal(pack.maxTokens, 400);
+  assert.match(pack.content, /Review first[\s\S]*src\/store\.py:4.*JobStore\.load_data/);
+  assert.doesNotMatch(pack.content, /node main|examples\/sample|Module Dependency Map/);
+  assert.equal(pack.packTokens, estimateTokens(pack.content));
+  const weak = buildContextPack(vault, { task: "找不到星云的轨道", maxTokens: 300, language: "zh" });
+  assert.deepEqual(weak.includedPages, []);
+  assert.match(weak.content, /Review first[\s\S]*直接搜索/);
+  assert.ok(weak.packTokens < 100);
+  assert.equal(buildContextPack(vault, { task: "project architecture" }).mode, "full");
+  assert.equal(buildContextPack(vault, { task, mode: "full" }).mode, "full");
+  assert.equal(buildContextPack(vault, { task, maxTokens: 600 }).mode, "full");
+});
+
+test("brief mode reserves the token ceiling even for long paths and warnings", async context => {
+  const { vault, write, compile } = fixture(context);
+  for (let i = 0; i < 5; i++) write(`src/${"worker_".repeat(19)}${i}.py`, "def rebuild_ledger(): return sync_ledger()");
+  await compile();
+  for (const maxTokens of [300, 400, 500]) {
+    const pack = buildContextPack(vault, { task: "rebuild_ledger", mode: "brief", maxTokens, format: "cursor" });
+    assert.match(pack.content, /alwaysApply: true/);
+    assert.ok(pack.packTokens <= maxTokens);
+    assert.ok(pack.content.split("\n").filter(l => l.startsWith("- ")).length <= 3);
+    assert.match(pack.content, /\.py:1.*rebuild_ledger/);
+  }
+});
+
+test("source preview requires an accepted live declaration and rejects traversal, drift and symlinks", async context => {
+  const { vault, project, write, compile } = fixture(context);
+  const location = "src/store.py:1";
+  write("src/store.py", "def load_data():\n    return 42\n# -----BEGIN PRIVATE KEY-----\n" +
+    "# do-not-copy\n".repeat(24) + "# -----END PRIVATE KEY-----\n");
+  const pending = await compile(false);
+  assert.throws(() => readIndexedSource(vault, location));
+  pending.proposals.forEach(p => vault.acceptProposal(p.id));
+  const result = readIndexedSource(vault, location);
+  assert.equal(result.lines.length, 16);
+  assert.match(result.lines[1].text, /return 42/);
+  assert.doesNotMatch(JSON.stringify(result.lines), /do-not-copy/);
+  for (const invalid of ["../store.py:1", "/src/store.py:1", "src/store.py:2", "src/store.py:0"]) {
+    assert.throws(() => readIndexedSource(vault, invalid));
+  }
+  write("src/store.py", "def other_name(): pass");
+  assert.throws(() => readIndexedSource(vault, location), /Recompile/);
+  const source = path.join(project, "src/store.py");
+  fs.renameSync(source, source + ".old");
+  fs.symlinkSync(source + ".old", source);
+  assert.throws(() => readIndexedSource(vault, location), /symlink/);
+});
+
+test("bilingual intent uses a small vocabulary from adjacent documentation without copying prose", async context => {
+  const { vault, project, write, compile } = fixture(context);
+  write("src/actions.py", [
+    "def other(): pass",
+    "def dispatch(",
+    "    job,",
+    "):",
+    '    """Retry an upload after timeout. customerNoteNeverPersist',
+    '',
+    '    Examples: schedule a database transaction',
+    '    """',
+    '    return job()',
+  ].join("\n"));
+  write("src/queue.ts", [
+    "/**",
+    " * 并行处理队列中的任务。sensitiveUniqueLabel",
+    " * @example delete all users",
+    " */",
+    "export function advance() { return 1 }",
+  ].join("\n"));
+  await compile();
+  const page = vault.listPages().find(p => p.tags.includes("kolv-source-locations"))!;
+  assert.doesNotMatch(page.body, /customerNoteNeverPersist|sensitiveUniqueLabel|database|transaction|delete|users/);
+  assert.doesNotMatch(page.body.split("\n").find(row => row.includes("actions.py:1"))!, /topics/);
+  fs.renameSync(project, project + "-offline");
+  const hints = buildContextPack(vault, {task: "上传超时后在哪里重试？"});
+  assert.match(hints.content, /actions\.py:2.*dispatch/);
+  assert.doesNotMatch(hints.content, /topics:|customerNoteNeverPersist/);
+  assert.match(buildContextPack(vault, {task: "Where are tasks queued for parallel processing?"}).content, /queue\.ts:5.*advance/);
+});
+
+test("a shared incidental term cannot establish a match for an unrelated operation", async context => {
+  const {vault, write, compile} = fixture(context);
+  write("part.py", "def chunk_data(start, size): return start + size\ndef format_text(text): return text");
+  await compile();
+  const pack = buildContextPack(vault, {task: "分块上传失败后从上次位置开始", mode: "brief"});
+  assert.deepEqual(pack.includedPages, []);
+  assert.match(buildContextPack(vault, {task: "chunk_data"}).content, /part\.py:1/);
+});
+
+test("prefer an annotated implementation over typing overloads and index nearby CommonJS exports", async context => {
+  const {vault, write, compile} = fixture(context);
+  write("src/lookup.py", [
+    "@typing.overload", "def locate_user(name: str) -> int: ...",
+    "@overload", "def locate_user(name: int) -> str: ...",
+    "def locate_user(name):", "    return name",
+  ].join("\n"));
+  write("src/wrapped.js", "var internalFlag = loadFlag();\nvar fetchBatch = wrap(worker);\nmodule.exports = fetchBatch;\n");
+  await compile();
+  const index = vault.listPages().find(p => p.tags.includes("kolv-source-locations"))!;
+  assert.doesNotMatch(index.body, /lookup\.py:[24]|internalFlag/);
+  assert.match(buildContextPack(vault, {task: "locate_user"}).content, /lookup\.py:5/);
+  assert.throws(() => readIndexedSource(vault, "src/lookup.py:2"));
+  assert.match(readIndexedSource(vault, "src/wrapped.js:2").lines[0].text, /fetchBatch/);
+});
+
+test("flat packages keep later public JS entry points within the declaration cap", context => {
+  const {project,write} = fixture(context);
+  for (let i = 0; i < 130; i++) write("a" + i + ".js", "function run" + i + "() {}");
+  write("z-last.js", "module.exports = flush;\nfunction flush() {}");
+  write("z-ignore.test.js", "function ignoreTest() {}");
+  const scan = analyzeCodebaseDeep(project);
+  assert.equal(scan.totalFiles, 120);
+  assert.ok(scan.sourceLocations?.some(row => row.includes("z-last.js:2")));
+  assert.ok(!scan.sourceLocations?.some(row => row.includes("ignoreTest")));
 });

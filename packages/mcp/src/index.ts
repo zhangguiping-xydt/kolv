@@ -14,6 +14,7 @@ import {
   estimateVaultRawTokens,
   inspectSubsystemDeep,
   mineGitHotspots,
+  readIndexedSource,
 } from "@kolv/core";
 
 const MAX_NEIGHBORS = 50;
@@ -290,19 +291,24 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
   server.registerTool(
     "kolv_get_context_pack",
     {
-      description: "Compile a token-budgeted, task-scoped Context Pack containing top relevant pages, mandatory Gotchas/ADRs, and active contradiction warnings.",
+      description: "Get short source hints for code tasks. Pass a returned path:line as task with mode=source to read up to 16 current lines. Use mode=full for architecture and ADRs.",
       inputSchema: {
         task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
-        maxTokens: z.number().int().min(600).max(16000).optional().describe("Maximum token budget (default 3000)"),
+        mode: z.enum(["brief", "full", "source"]).optional(),
+        maxTokens: z.number().int().min(300).max(16000).optional().describe("Estimated tokens. Brief defaults to 400, full to 3000."),
         language: z.enum(["en", "zh"]).optional().describe("Output framing language ('en' or 'zh')"),
         format: z.enum(["markdown", "claude", "cursor", "agents"]).optional().describe("Target agent format"),
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ task, maxTokens, language, format }) => {
+    async ({ task, maxTokens, language, format, mode }) => {
       try {
+        if (mode === "source") {
+          return { content: [{ type: "text", text: JSON.stringify(readIndexedSource(vault, task)) }] };
+        }
         const pack = buildContextPack(vault, {
           task,
+          mode,
           maxTokens,
           language,
           format,
@@ -313,7 +319,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
             {
               type: "text",
               text: JSON.stringify(
-                {
+                pack.mode === "brief" ? { mode: pack.mode, content: pack.content, packTokens: pack.packTokens } : {
                   packTokens: pack.packTokens,
                   baselineTokens: pack.baselineTokens,
                   tokensSaved: pack.tokensSaved,

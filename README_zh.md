@@ -86,12 +86,23 @@ cli="$PWD/packages/cli/dist/index.js"
 vault="$HOME/kolv-project-notes"
 node "$cli" init "$vault" --schema codebase --no-git
 node "$cli" compile /path/to/project --vault "$vault" --provider local-heuristic --auto-accept
-node "$cli" pack "上传文件超时后在哪里重试？" --vault "$vault" --budget 3000 --lang zh
+node "$cli" pack "上传文件超时后在哪里重试？" --vault "$vault" --mode brief --budget 400 --lang zh
 ```
 
-可用中英文描述意图，也可直接给出符号名。匹配度较高时，`pack` 会在综述前列出 `文件:行号`、函数或方法及相关标识符（`L42` 表示同文件第 42 行）。新手可直接问启动命令和主要入口。预算按 Kolv 本地估算的 token 数计算。
+有源码索引时，代码问题默认使用简短模式。可用中英文描述行为，也可直接给出符号名。Kolv 最多返回三个候选声明及相关标识符，置信度低时提示直接搜索。300～500 Token 是按本地估算的预算上限，内容短时无需补齐。
 
-升级或修改代码后请重新编译。若包里没找到目标，可先检查已接受的 `wiki/*-source-locations.md` 快照。定位页从原有扫描结果中提取 JS/TS、Python、Go 和 Rust 的常见声明，不限于前几个导出符号；每个文件最多读前 256 KiB、收录 96 个声明，每个项目最多 2,048 个。这是启发式定位，并非完整调用图。`pack` 不重新打开源码文件。定位页记录路径和标识符，不复制整段函数体；对外分享前请检查知识库和上下文包。
+将下面的示例位置换成实际返回的声明位置。只有请求预览时才读取当前源码，每次最多返回 16 行。询问项目架构、入门方式时默认加载完整上下文。未指定模式且显式预算达到 600 时也会使用完整模式。
+
+```bash
+node "$cli" excerpt src/upload.ts:42 --vault "$vault"
+node "$cli" pack "项目架构" --mode full --budget 3000 --vault "$vault" --lang zh
+```
+
+网页端点击**源码定位**，再点击**查看源码**。通过 MCP 调用 `kolv_get_context_pack` 时，设置 `mode=source` 并把返回的 `路径:行号` 传给 `task` 即可预览。需要架构背景时用 `mode=full`。升级或修改代码后请重新编译。可在已接受的 `wiki/*-source-locations.md` 快照中核对索引。定位页通过启发式规则提取 JS/TS、Python、Go 和 Rust 的常见声明，每个文件最多读前 256 KiB、收录 256 个声明，每个项目最多 2,048 个。分享前请检查路径、标识符和源码片段。
+
+只描述行为时，Kolv 还会匹配函数说明里的中英文概念。源码定位页每条声明最多保留 12 个固定词表中的主题词，不写入说明原文。对于根目录下文件密集的项目，定位器会额外扫描最多 512 个根目录 JS/TS 文件，每个最多读前 16 KiB，只用于补充声明索引。
+
+[100 道修复题与 30 道定位题的评测](scripts/ab/README.md) 分开统计源码命中率、提示长度和客户端用量。仅凭知识库压缩率无法推出模型节省了多少 Token。
 
 ---
 
@@ -123,7 +134,8 @@ node "$cli" pack "上传文件超时后在哪里重试？" --vault "$vault" --bu
 ```bash
 kolv serve [--port 4789] [--vault <dir>]               # 启动本地 Web Studio（仅监听 127.0.0.1）
 kolv attach [dir] [--vault <dir>] [--no-claude-md]     # 编译仓库并自动写入 MCP 配置与 CLAUDE.md
-kolv pack <task> [--vault <dir>] [--budget 3000]       # 按任务与 Token 预算打包高密度上下文
+kolv pack <task> [--vault <dir>] [--mode brief|full] [--budget N]
+kolv excerpt <path:line> [--vault <dir>]             # 预览已索引的声明
 kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] # 挖掘 Git 故障热点/共现耦合或本机 AI 对话（自动脱敏）
 kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept]     # 深度编译指定子系统（不变量、高危文件与 file:line 边界）
 kolv drift [dir] [--vault <dir>] [--base <git-ref>]    # 基于 git diff 检测受影响的过时百科词条

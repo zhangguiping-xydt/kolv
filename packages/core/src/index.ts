@@ -11,6 +11,7 @@ export * from "./vault.js";
 export * from "./demo.js";
 export * from "./language-profiles.js";
 export * from "./memory-compiler.js";
+export * from "./source-excerpt.js";
 export * from "./memory-distiller.js";
 export * from "./subsystem-deep.js";
 export * from "./credentials.js";

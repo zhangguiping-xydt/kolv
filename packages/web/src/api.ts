@@ -314,6 +314,7 @@ export interface MemoryHealthReport {
 export type HarnessFormat = "markdown" | "claude" | "cursor" | "agents";
 
 export interface ContextPackResult {
+  mode: "brief" | "full";
   task: string;
   format: HarnessFormat;
   language: "zh" | "en";
@@ -604,7 +605,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  previewCitation: (vaultId: string, payload: { source: string; location: string; excerpt?: string }) =>
+  previewCitation: (vaultId: string, payload: { source: string; location: string; excerpt?: string; indexed?: boolean }) =>
     req<{
       found: boolean;
       binary?: boolean;

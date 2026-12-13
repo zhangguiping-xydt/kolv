@@ -86,12 +86,23 @@ cli="$PWD/packages/cli/dist/index.js"
 vault="$HOME/kolv-project-notes"
 node "$cli" init "$vault" --schema codebase --no-git
 node "$cli" compile /path/to/project --vault "$vault" --provider local-heuristic --auto-accept
-node "$cli" pack "Where do we retry a file upload after a timeout?" --vault "$vault" --budget 3000
+node "$cli" pack "Where do we retry a file upload after a timeout?" --vault "$vault" --mode brief --budget 400
 ```
 
-Ask in English or Chinese, or include a symbol name. For a strong match, `pack` shows `file:line`, the function or method, and matching identifiers (`L42` means line 42 in that file) before overviews. For onboarding, ask for startup commands and entry points. The budget uses Kolv's local token estimate.
+For an indexed project, code questions default to brief mode. Include a symbol name or describe the behavior in English or Chinese. Kolv suggests up to three declarations with matching identifiers, or asks you to search when confidence is low. A brief budget of 300–500 estimated tokens is a ceiling. Short answers stay short.
 
-Recompile after upgrading or changing code. Check the accepted `wiki/*-source-locations.md` snapshot if a result is missing. It indexes common JS/TS, Python, Go and Rust declarations beyond the public export list, using the existing scan (up to 256 KiB per file, 96 declarations per file and 2,048 per project). This is a heuristic, not a call graph. `pack` does not reopen source files. The index stores paths and identifiers, not whole function bodies; review the vault and pack before sharing.
+Use the returned declaration location in place of the example below. Only the preview reads current source, up to 16 lines. Architecture and onboarding queries default to full mode. Without a mode, an explicit budget of 600 or more also selects full mode.
+
+```bash
+node "$cli" excerpt src/upload.ts:42 --vault "$vault"
+node "$cli" pack "Project architecture" --mode full --budget 3000 --vault "$vault"
+```
+
+In the UI select **Locate**, then **Preview**. With MCP, call `kolv_get_context_pack` with `mode=source` and the returned `path:line` as `task`, or use `mode=full` for background. Recompile after code changes or upgrades. Check the accepted `wiki/*-source-locations.md` snapshot for missing results. It indexes common JS/TS, Python, Go and Rust declarations heuristically, up to 256 KiB and 256 declarations per file and 2,048 declarations per project. Review paths, identifiers and source previews before sharing.
+
+For behavior-only queries, Kolv can match terms from adjacent documentation in English or Chinese. Source location pages store up to 12 terms per declaration from a fixed vocabulary. Raw documentation stays out of these fields. In crowded flat packages an additional bounded pass reads up to 512 root JS/TS scripts (16 KiB each) for declarations only.
+
+The [100-task repair and 30-query lookup benchmarks](scripts/ab/README.md) measure retrieval, prompt length and CLI usage separately. Vault compression alone does not measure model savings.
 
 ---
 
@@ -137,7 +148,8 @@ Measured locally on Apple Silicon (Node 24, zero-key static compilation + embedd
 ```bash
 kolv serve [--port 4789] [--vault <dir>]               # Launch local Studio UI (127.0.0.1 only)
 kolv attach [dir] [--vault <dir>] [--no-claude-md]     # Compile repo, wire .mcp.json/.cursor/mcp.json & CLAUDE.md
-kolv pack <task> [--vault <dir>] [--budget 3000]       # Assemble a token-budgeted Context Pack for any AI
+kolv pack <task> [--vault <dir>] [--mode brief|full] [--budget N]
+kolv excerpt <path:line> [--vault <dir>]             # Preview an indexed declaration
 kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] # Mine Git hotspots/co-change coupling or local AI sessions (redacted)
 kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept]     # Deep-compile a subsystem (invariants, churn, file:line boundaries)
 kolv drift [dir] [--vault <dir>] [--base <git-ref>]    # Report wiki pages impacted by git changes

@@ -1,41 +1,11 @@
+import { aliases, queryTerms, stopWords, terms } from "./source-terms.js";
 import { isNonProductionFile } from "./language-profiles.js";
 import type { WikiPage } from "./types.js";
 
 export const LOCATION_TAG = "kolv-source-locations";
 export const MAX_SOURCE_LOCATIONS = 2048;
-const MAX_PER_FILE = 96;
+const MAX_PER_FILE = 256;
 const MAX_REFERENCES = 8;
-
-const CONCEPTS = [
-  ["check", "verify", "verified", "verification", "validate", "validated", "validation", "assert", "检查", "验证", "校验", "校对"],
-  ["parse", "parser", "parsing", "解析"], ["format", "formatter", "格式化"],
-  ["read", "load", "读取", "加载"], ["write", "save", "persist", "保存", "写入", "持久化"],
-  ["create", "创建", "新建"], ["delete", "remove", "删除", "移除"], ["update", "更新", "修改"],
-  ["search", "find", "lookup", "搜索", "检索", "查找"], ["filter", "过滤"],
-  ["auth", "authenticate", "authentication", "鉴权", "认证"], ["login", "登录"],
-  ["user", "用户"], ["request", "请求"], ["response", "响应"], ["session", "会话"],
-  ["redact", "redaction", "redacted", "scrub", "mask", "masking", "脱敏", "打码", "遮蔽"],
-  ["upload", "上传"], ["download", "下载"], ["cache", "cached", "缓存"], ["file", "文件"],
-  ["config", "configuration", "配置"], ["record", "记录"], ["transaction", "事务"],
-  ["commit", "提交"], ["rollback", "restore", "restored", "revert", "undo", "恢复", "回退", "回滚", "还原"],
-  ["previous", "old", "prior", "上次", "旧"], ["install", "installer", "installation", "installed", "安装"],
-  ["fail", "fails", "failure", "failed", "error", "失败", "错误"], ["retry", "重试"], ["timeout", "超时"],
-  ["task", "任务"], ["skill", "技能"], ["evidence", "证据"], ["chain", "链"], ["hash", "哈希"],
-  ["lock", "locked", "locking", "锁"], ["text", "paragraph", "文本", "文字", "段落"],
-  ["preserve", "preserved", "unchanged", "保留", "保持", "原样"],
-];
-const aliases = new Map(CONCEPTS.flatMap((group) => group.map((word) => [word, group[0]] as const)));
-const stopWords = new Set([
-  "the", "and", "from", "what", "where", "which", "when", "how", "this", "that", "are", "was", "does", "do", "we",
-  "is", "in", "to", "on", "of", "an", "if", "at", "by", "it", "can", "with", "for", "function", "method", "code", "implementation",
-]);
-
-function terms(identifier: string): string[] {
-  const words = identifier.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
-  return (words.toLowerCase().match(/[a-z][a-z\d]+/g) ?? []).map((word) =>
-    aliases.get(word) ?? (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") && !stopWords.has(word) ? word.slice(0, -1) : word)
-  );
-}
 
 export function isLocationSource(file: string): boolean {
   return /^[\p{L}\p{N}_@+./ -]{1,180}$/u.test(file) && !/(^|\/)\.|\.(?:min|generated|d)\./i.test(file)
@@ -65,9 +35,10 @@ function references(lines: string[], start: number, indent: number, symbol: stri
     for (const match of text.slice(0, 512).matchAll(/\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)([ \t]*\()?/g)) {
       const name = match[1];
       if (name === declarationName || seen.has(name) || name.length > 64 || /^(?:if|for|while|catch|switch|return|def|function)$/.test(name)) continue;
-      if (!match[2] && !aliases.has(name)) continue;
+      if (/password|passwd|secret|credential|api_?key/i.test(name)) continue;
+      if (!match[2] && !aliases.has(name) && !/[a-z]_[a-z]|[a-z][A-Z]|\./.test(name)) continue;
       const novel = terms(name).filter((term) => aliases.has(term) && !declared.has(term));
-      const weight = novel.length * 3 + Number(!!match[2]) + Number(name.includes("."));
+      const weight = novel.length * 3 + Number(!!match[2]) + Number(name.includes(".")) + Number(name.includes("_"));
       seen.set(name, { line: index + 1, weight });
     }
   }
@@ -75,8 +46,57 @@ function references(lines: string[], start: number, indent: number, symbol: stri
     .map(([name, ref]) => `L${ref.line} \`${name}\``);
 }
 
-export function collectSourceLocations(rows: string[], file: string, ext: string, clean: string): void {
+// A documentation summary can describe an operation absent from the function name.
+// Retain only canonical vocabulary terms. Never place prose or examples in the index.
+function documentationTerms(lines: string[], index: number, ext: string): string[] {
+  const summary: string[] = [];
+  if (ext === ".py") {
+    let i = index;
+    for (; i < Math.min(lines.length, index + 12); i++) {
+      const signature = lines[i].slice(0, 512);
+      if (i > index && /^\s*(?:async\s+)?(?:def|class)\s/.test(signature)) return [];
+      if (/\)\s*(?:->[^#]*?)?:/.test(signature)) break;
+    }
+    if (i >= lines.length || i >= index + 12 || !/:\s*(?:#.*)?$/.test(lines[i])) return [];
+    const start = i + 1;
+    const quote = /^\s+[ru]?("""|''')/i.exec(lines[start] ?? "")?.[1];
+    if (!quote) return [];
+    for (let n = start; n < Math.min(start + 5, lines.length); n++) {
+      const line: string = n === start ? lines[n].slice(lines[n].indexOf(quote) + 3) : lines[n];
+      if ((!line.trim() && n > start) || /^\s*(?:>>>|:|@|Examples?\b)/i.test(line)) break;
+      summary.push(line.split(quote, 1)[0].slice(0, 300));
+      if (line.includes(quote)) break;
+    }
+  } else if (/\*\/\s*$/.test(lines[index - 1] ?? "")) {
+    for (let n = index - 1; n >= Math.max(0, index - 40); n--) {
+      const line = lines[n].trim();
+      if (line.startsWith("/*")) {
+        if (line.startsWith("/**") || line.startsWith("/*!")) {
+          summary.push(...lines.slice(n, Math.min(index, n + 6)));
+        }
+        break;
+      }
+      if (!line.startsWith("*")) break;
+    }
+  } else {
+    for (let n = index - 1; n >= Math.max(0, index - 6) && /^\s*\/\//.test(lines[n]); n--) {
+      summary.unshift(lines[n]);
+    }
+  }
+  if (!summary.length) return [];
+  const prose = summary.join("\n").slice(0, 512).split(/@|>>>|```|\n\s*\*?\s*\n|\bexamples?\s*:/i, 1)[0];
+  return [...queryTerms(prose)].filter(term => aliases.has(term)).slice(0, 12);
+}
+
+export function collectSourceLocations(rows: string[], file: string, ext: string, clean: string, source?: string): void {
   const lines = clean.split(/\r?\n/);
+  const raw = source?.split(/\r?\n/);
+  const exported = new Set<string>();
+  if (/\.[cm]?js$/.test(ext)) {
+    for (const match of clean.matchAll(/^[ \t]*module\.exports[ \t]*=[ \t]*([\w$]+)[ \t]*;?[ \t]*$/gm)) {
+      exported.add(match[1]);
+    }
+  }
   const limit = Math.min(MAX_SOURCE_LOCATIONS, rows.length + MAX_PER_FILE);
   let owner: { name: string; indent: number } | undefined;
   for (let index = 0; index < lines.length && rows.length < limit; index++) {
@@ -91,20 +111,18 @@ export function collectSourceLocations(rows: string[], file: string, ext: string
       owner = { name: className, indent };
       continue;
     }
-    const name = declaration(text, ext, !!owner);
+    // A typing overload is a signature stub. Prefer the implementation below it.
+    if (ext === ".py" && index && /^\s*@(?:[\w.]+\.)?overload\s*$/.test(lines[index - 1])) continue;
+    const wrapper = exported.size && !indent
+      ? /^(?:var|let|const)\s+([\w$]+)\s*=\s*[\w$.]+\s*\(/.exec(text)?.[1] : undefined;
+    const name = wrapper && exported.has(wrapper) ? wrapper : declaration(text, ext, !!owner);
     if (!name || name.length > 80 || /^(if|while|for|switch|catch)$/.test(name)) continue;
     const symbol = owner ? `${owner.name}.${name}` : name;
-    rows.push([`- \`${file}:${index + 1}\``, `\`${symbol}\``, ...references(lines, index, indent, symbol)].join(" · "));
+    const fields = [`- \`${file}:${index + 1}\``, `\`${symbol}\``, ...references(lines, index, indent, symbol)];
+    const topics = raw ? documentationTerms(raw, index, ext) : [];
+    if (topics.length) fields.push("topics: " + topics.join(" "));
+    rows.push(fields.join(" · "));
   }
-}
-
-function queryTerms(task: string): Set<string> {
-  const words = terms(task.replace(/\broll(?:ed|s)?\s+back\b/gi, "rollback"));
-  const query = new Set(words.filter((word) => !stopWords.has(word)).slice(0, 32));
-  for (const [alias, concept] of aliases) {
-    if (/\p{Script=Han}/u.test(alias) && task.includes(alias)) query.add(concept);
-  }
-  return query;
 }
 
 interface LocationMatch {
@@ -115,18 +133,42 @@ interface LocationMatch {
   file: string;
   references: Array<{ fragment: string; name: string; line: number; matches: string[]; weight: number }>;
   score: number;
+  exact: boolean;
+  primaryMatches: string[];
+  evidence: string[];
 }
 
 function sourcePriority(file: string): number {
   return 2 * Number(/(?:^|\/)(?:src|sources?)\//i.test(file)) + Number(/\.tsx?$/i.test(file));
 }
 
-export function matchSourceLocations(pages: WikiPage[], task: string): WikiPage[] {
-  if (!pages.length || /入门|上手|快速开始|启动命令|安装命令|\b(?:getting started|quick\s*start|onboarding|startup commands?)\b/i.test(task)) return [];
+// A broad type, property or CRUD verb cannot identify an operation by itself.
+const generic = new Set([
+  "get", "set", "create", "add", "delete", "update", "read", "write", "check", "search", "value", "key",
+  "input", "output", "item", "string", "text", "number", "list", "default", "file", "name", "fail", "data",
+  "time", "date", "format", "length", "size", "index", "start", "end", "type", "convert", "first", "last",
+  "path", "user", "connect", "preserve", "order", "previous",
+]);
+
+// Require separate support for the requested action when the other match only
+// describes a failure, a common verb or a boundary shared by unrelated tasks.
+const weakContext = new Set(["fail", "start", "end", "update", "check", "get", "create", "read", "write", "add"]);
+
+export function isOverviewTask(task: string): boolean {
+  return /入门|上手|快速开始|启动命令|安装命令|安装和启动|主要入口|项目架构|架构总览|\b(?:architecture|getting started|quick\s*start|onboarding|startup commands?)\b/i.test(task);
+}
+
+export function matchSourceLocations(pages: WikiPage[], task: string, brief = false): WikiPage[] {
+  if (!pages.length || isOverviewTask(task)) return [];
   const query = queryTerms(task.slice(0, 512));
   if (!query.size) return [];
-  const identifiers = new Set(task.slice(0, 512).toLowerCase().match(/[\w$]+/g));
+  const text = task.slice(0, 512).toLowerCase();
+  const identifiers = new Set(text.match(/[\w$]+/g));
+  const qualifiedNames = new Set(text.match(/[\w$]+\.[\w$]+/g));
   const hits: LocationMatch[] = [];
+  const frequency = new Map<string, number>();
+  const nameFrequency = new Map<string, number>();
+  let declarations = 0;
   for (const page of pages) {
     for (const row of page.body.slice(0, 2_000_000).split("\n", MAX_SOURCE_LOCATIONS + 8)) {
       if (!row.startsWith("- `") || row.length > 1024) continue;
@@ -139,6 +181,8 @@ export function matchSourceLocations(pages: WikiPage[], task: string): WikiPage[
       const primary = terms(name);
       const owner = terms(names.join("."));
       const path = terms(file.replace(/\.\w+$/, ""));
+      const topics = fragments.find(f => f.startsWith("topics: "))?.slice(8).split(" ", 12)
+        .filter(term => aliases.has(term) && query.has(term)) ?? [];
       const refs = fragments.slice(0, MAX_REFERENCES).flatMap((fragment) => {
         const match = /^L(\d+) `([\w$.]+)`$/.exec(fragment);
         if (!match) return [];
@@ -149,32 +193,67 @@ export function matchSourceLocations(pages: WikiPage[], task: string): WikiPage[
         return [{ fragment, name: identifier.split(".").pop()!, line: Number(match[1]), matches, weight }];
       });
       const nearby = new Set(refs.flatMap((ref) => ref.matches));
-      const exact = identifiers.has(name.toLowerCase());
-      let score = exact ? 6 : 0;
+      const lower = name.toLowerCase();
+      const exact = identifiers.has(lower) && !stopWords.has(lower) && lower.length > 1;
+      const evidence = [...new Set([...primary, ...owner, ...nearby, ...topics])].filter((word) => query.has(word));
+      const primaryMatches = primary.filter(word => query.has(word));
+      for (const word of primaryMatches) nameFrequency.set(word, (nameFrequency.get(word) ?? 0) + 1);
+      declarations++;
+      for (const word of evidence) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+      let score = exact ? (generic.has(lower) ? 10 : 25) : 0;
+      if (qualifiedNames.has(qualified.toLowerCase())) score += 18;
+      if (refs.some((ref) => ref.name.includes("_") && identifiers.has(ref.name.toLowerCase()))) score += 8;
       if (nearby.size > 1 && refs.some((ref) => new Set(ref.matches).size > 1)) score += 3;
       for (const word of query) {
-        if (primary.includes(word)) score += 8;
+        if (primary.includes(word)) score += 10;
         else if (owner.includes(word)) score += 5;
+        else if (topics.includes(word)) score += 4;
         else if (nearby.has(word)) score += 3;
         else if (path.includes(word)) score += 2;
       }
       if (score < 5) continue;
+      // Prefer independent corroborating evidence over a coincidental identifier.
+      if (evidence.length >= 3) score += 2;
+      if (primaryMatches.some(word => topics.includes(word))) score += 2;
       score -= Math.min(2, primary.filter((word) => !query.has(word)).length * 0.5);
-      hits.push({ page, name, qualified, file, score, declaration: `${location} · ${symbol}`, references: refs });
+      hits.push({ page, name, qualified, file, score, exact, primaryMatches, evidence, declaration: `${location} · ${symbol}`, references: refs });
     }
+  }
+  // Downweight terms shared by most declarations. A rare local identifier helps
+  // distinguish functions with the same name without persisting source text.
+  for (const hit of hits) {
+    for (const word of hit.evidence) {
+      const specificity = Math.log2((1 + declarations) / (1 + frequency.get(word)!));
+      hit.score += Math.min(4, specificity) - (generic.has(word) ? 2 : 0);
+      if (hit.primaryMatches.includes(word) && !generic.has(word)) {
+        hit.score += Math.min(5, Math.log2((1 + declarations) / (1 + nameFrequency.get(word)!)));
+      }
+    }
+    if (/(?:^|\/)(?:examples?|demos?|designs?|fixtures?|benchmarks?)(?:\/|$)/i.test(hit.file)) hit.score *= 0.55;
   }
   hits.sort((left, right) => right.score - left.score || sourcePriority(right.file) - sourcePriority(left.file));
   const best = hits[0];
   const wantsCode = /哪里|哪[个里]|实现|函数|方法|定位|源码|\b(?:where|which|function|method|implementation)\b/i.test(task);
   if (!best || best.score < (wantsCode ? 7 : 8)) return [];
+  if (brief && (!best.exact || generic.has(best.name.toLowerCase()))) {
+    if (best.evidence.length < 2) {
+      const word = best.evidence[0];
+      if (!best.primaryMatches.length || (generic.has(word) && !best.exact)) return [];
+      if (!identifiers.has(word) && (nameFrequency.get(word) !== 1 || query.size > 2)) return [];
+      if (generic.has(word) && query.size > 1 && nameFrequency.get(word)! > 1) return [];
+    } else if (best.evidence.length === 2 && !wantsCode) {
+      if (!best.primaryMatches.length && best.score < 18) return [];
+      if (query.size >= 4 && best.primaryMatches.length < 2 && best.evidence.some(word => weakContext.has(word))) return [];
+    }
+  }
   const related = (hit: LocationMatch) => hit.page === best.page && hit.references.some((ref) => ref.name === best.name);
   const typed = new Set<string>();
   const matches = hits.filter((hit) => {
-    if (hit.score < best.score * 0.6 && !related(hit)) return false;
+    if (hit.score < best.score * (brief ? 0.55 : 0.6) && !related(hit)) return false;
     const key = `${hit.page.slug}:${hit.qualified}`;
     if (/\.tsx?$/i.test(hit.file)) typed.add(key);
     return !(/\.[cm]?jsx?$/i.test(hit.file) && typed.has(key));
-  }).slice(0, 5);
+  }).slice(0, brief ? 3 : 5);
   const blocks = new Map<WikiPage, string[]>();
   for (const hit of matches) {
     const refs = hit.references.filter((ref) => ref.matches.length || ref.name === best.name)

@@ -17,6 +17,7 @@ import {
   distillAgentSessions,
   distillGitHistory,
   loadSavedCredentials,
+  readIndexedSource,
   redactSecrets,
   resolveEffectiveRepoRoot,
   saveUserCredentials,
@@ -1120,7 +1121,13 @@ async function handleApi(
   if (req.method === "POST" && pathname === "/api/memory/context-pack") {
     const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     const task = typeof body.task === "string" ? body.task.trim() : "";
-    const maxTokens = typeof body.maxTokens === "number" ? body.maxTokens : 3000;
+    const maxTokens = typeof body.maxTokens === "number" ? body.maxTokens : undefined;
+    if (body.mode !== undefined && body.mode !== "brief" && body.mode !== "full") {
+      throw new HttpError(400, "Expected mode brief or full");
+    }
+    if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < (body.mode === "full" ? 600 : 300) || maxTokens > 16000)) {
+      throw new HttpError(400, "Invalid context pack budget");
+    }
     const language = body.language === "zh" ? "zh" : "en";
     const validFormats = new Set<HarnessFormat>(["markdown", "claude", "cursor", "agents"]);
     const format: HarnessFormat =
@@ -1129,6 +1136,7 @@ async function handleApi(
         : "markdown";
     const pack = buildContextPack(vault, {
       task: task || (language === "zh" ? "项目架构与核心踩坑规范" : "project architecture & gotchas"),
+      mode: body.mode === "brief" || body.mode === "full" ? body.mode : undefined,
       maxTokens,
       language,
       format,
@@ -1241,6 +1249,14 @@ async function handleApi(
     const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     const source = typeof body.source === "string" ? body.source : "";
     const location = typeof body.location === "string" ? body.location : "";
+    if (body.indexed === true) {
+      try {
+        sendJson(res, 200, { found: true, ...readIndexedSource(vault, location) });
+      } catch {
+        sendJson(res, 200, { found: false });
+      }
+      return;
+    }
     const excerpt = typeof body.excerpt === "string" ? body.excerpt : "";
     const resolved = resolveSafeCitationFile(active.dir, source, location, vault.getCompiledSourceRoots());
     if (!resolved) {

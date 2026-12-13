@@ -42,6 +42,18 @@ jobs:
       - name: Run automated test suites (core, mcp, cli)
         run: pnpm test
 
+      - uses: actions/setup-python@v5
+        if: matrix.node-version == 24
+        with:
+          python-version: "3.11"
+
+      - name: Check source locations and short prompts on 100 pinned tasks (no model calls)
+        if: matrix.node-version == 24
+        run: |
+          python3 -m pip install -r scripts/ab/requirements.txt
+          pnpm bench:repair
+          pnpm bench:repair --locations
+
       - name: Verify npm publishable tarballs exclude test artifacts
         run: |
           node scripts/stage-cli-bundle.mjs

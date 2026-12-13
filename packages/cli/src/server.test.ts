@@ -12,6 +12,37 @@ import { startKolvServer } from "./server.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliEntry = path.resolve(__dirname, "index.js");
 
+test("CLI and HTTP can expand short hints on demand without adding source to the initial response", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-brief-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, "sample");
+  const root = path.join(dir, "vault");
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, "work.py"), "def fetch_invoice():\n    return 987654\n");
+  const vault = new KolvVault(root);
+  vault.init({ schema: "codebase", autoGitCommit: false });
+  try {
+    await vault.compile([{ kind: "codebase", value: project }], { autoMergeClean: true, runtime: { provider: "local-heuristic" } });
+  } finally { vault.close(); }
+  const cli = (...args: string[]) => execFileSync(process.execPath, [cliEntry, ...args, "--vault", root], {
+    encoding: "utf8", stdio: "pipe",
+  });
+  const hint = cli("pack", "fetch_invoice", "--budget", "400");
+  assert.match(hint, /work\.py:1/);
+  assert.doesNotMatch(hint, /987654/);
+  assert.match(cli("excerpt", "work.py:1"), /987654/);
+  assert.match(cli("pack", "fetch_invoice", "--mode", "full"), /Compiled Context Pack/);
+  assert.throws(() => cli("pack", "fetch_invoice", "--mode", "other"));
+  const { server, url } = await startKolvServer({ port: 0, host: "127.0.0.1", vaultDir: root });
+  try {
+    const result = await fetch(new URL("/api/citation-preview?vault=workspace", url), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ indexed: true, location: "work.py:1" }),
+    });
+    assert.match(await result.text(), /987654/);
+  } finally { server.close(); }
+});
+
 function rawHttpRequest(options: {
   port: number;
   method?: string;

@@ -13,6 +13,7 @@ import {
   distillGitHistory,
   estimateCodebaseCompileCost,
   loadSavedCredentials,
+  readIndexedSource,
   resolveEffectiveRepoRoot,
   syncHarnessRules,
   type CompileInput,
@@ -38,6 +39,7 @@ const VALUE_FLAGS = new Set([
   "--base",
   "--commits",
   "--budget",
+  "--mode",
   "--format",
   "--lang",
 ]);
@@ -636,14 +638,31 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === "excerpt") {
+    const dir = path.resolve(parsed.values.get("--vault") ?? process.cwd());
+    assertExistingVault(dir);
+    const vault = new KolvVault(dir);
+    try {
+      vault.init();
+      const excerpt = readIndexedSource(vault, parsed.positionals.join(" "));
+      for (const { line, text } of excerpt.lines) console.log(`${line}  ${text}`);
+    } finally {
+      vault.close();
+    }
+    return;
+  }
+
   if (command === "pack") {
     const task = parsed.positionals.join(" ").trim();
     if (!task) {
-      throw new Error('Usage: kolv pack "<task description>" [--vault <dir>] [--budget 3000] [--format claude|cursor|agents|markdown]');
+      throw new Error('Usage: kolv pack "<task description>" [--vault <dir>] [--mode brief|full] [--budget N] [--format claude|cursor|agents|markdown]');
     }
     const vaultDir = path.resolve(parsed.values.get("--vault") ?? process.cwd());
     assertExistingVault(vaultDir);
-    const budget = Number(parsed.values.get("--budget") ?? 3000);
+    const budget = parsed.values.has("--budget") ? Number(parsed.values.get("--budget")) : undefined;
+    const mode = parsed.values.get("--mode");
+    if (mode !== undefined && mode !== "brief" && mode !== "full") throw new Error("Expected --mode brief or full");
+    if (budget !== undefined && (!Number.isInteger(budget) || budget < 300 || budget > 16000)) throw new Error("Expected --budget 300..16000");
     const fmt = (parsed.values.get("--format") ?? "markdown") as HarnessFormat;
     const lang = parsed.values.get("--lang") === "zh" ? "zh" : "en";
     const vault = new KolvVault(vaultDir);
@@ -651,13 +670,14 @@ async function main(): Promise<void> {
     try {
       const pack = buildContextPack(vault, {
         task,
-        maxTokens: Number.isFinite(budget) ? budget : 3000,
+        maxTokens: budget,
+        mode,
         format: ["markdown", "claude", "cursor", "agents"].includes(fmt) ? fmt : "markdown",
         language: lang,
         source: "cli",
       });
       process.stderr.write(
-        `[kolv] Context Pack: ${pack.packTokens.toLocaleString()} tokens (baseline ${pack.baselineTokens.toLocaleString()}, saved ${pack.compressionPercent}%)\n`
+        `[kolv] ${pack.mode} pack: ~${pack.packTokens} tokens (local estimate, not model usage)\n`
       );
       process.stdout.write(pack.content);
     } finally {
@@ -730,7 +750,8 @@ Usage:
   kolv drift [dir] [--vault <dir>] [--base <git-ref>] Check which compiled wiki pages drifted after git changes
   kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] Mine Git bug-pattern hotspots or AI sessions into Review Inbox
   kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept] Deep-compile a specific subsystem (invariants, churn & audit checklist)
-  kolv pack "<task>" [--vault <dir>] [--budget 3000] [--format claude|cursor|agents] Compile a token-budgeted Context Pack
+  kolv pack "<task>" [--vault <dir>] [--mode brief|full] [--budget N] [--format claude|cursor|agents] Source hints or full wiki context
+  kolv excerpt <relative-path:line> [--vault <dir>]   Read up to 16 current lines from an accepted declaration
   kolv watch [dir] [--vault <dir>]                    Silently watch files & auto-merge clean updates (halt only on conflicts)
   kolv init [dir] [--schema personal|codebase] [--no-git] Initialize a new local Markdown vault
   kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] [--auto-accept] Only auto-accept clean proposals

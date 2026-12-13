@@ -152,6 +152,15 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
     assert.ok(packJson.packTokens > 0 && packJson.packTokens <= 1700);
     assert.ok(packJson.includedPages.some((p) => p.slug === "core-architecture"));
     assert.match(packJson.content, /Kolv Compiled Context Pack/);
+    const brief = await client.callTool({
+      name: "kolv_get_context_pack", arguments: { task: "nebula", mode: "brief", maxTokens: 400 },
+    });
+    assert.equal(JSON.parse(getFirstText(brief)).mode, "brief");
+    assert.doesNotMatch(getFirstText(brief), /core-architecture|tokensSaved/);
+    const missingSource = await client.callTool({
+      name: "kolv_get_context_pack", arguments: { task: "../outside.py:1", mode: "source" },
+    });
+    assert.equal(missingSource.isError, true);
 
     const contradictions = await client.callTool({
       name: "kolv_list_contradictions",

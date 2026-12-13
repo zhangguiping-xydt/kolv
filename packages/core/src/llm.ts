@@ -646,8 +646,8 @@ async function compileCodebaseDeep(
     const summary = rows.length === 0
       ? isZh ? "本次扫描未找到支持的函数或方法声明。" : "This scan found no supported function or method declarations."
       : isZh
-        ? "静态提取的函数和方法声明，附附近标识符及行号。并非完整调用图。"
-        : "Static function and method declarations with nearby identifiers and line numbers, not a complete call graph.";
+        ? "静态提取的函数和方法声明，附附近标识符、行号和从说明中识别的主题词。"
+        : "Static declarations with nearby identifiers, line numbers and vocabulary terms from documentation.";
     const meta = {
       slug: locationSlug,
       title,

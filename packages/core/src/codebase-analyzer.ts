@@ -72,6 +72,9 @@ const TIER0_CORE_ROOTS = new Set(["src", "packages", "core", "crates", "server",
 const TIER1_EXTENSION_ROOTS = new Set(["apps", "extensions", "plugins", "modules"]);
 const MAX_TOTAL_FILES = 2500;
 const MAX_FILES_PER_MODULE = 120;
+// A flat package can contain hundreds of small, separately exported JS modules.
+// Limit the additional declaration-only pass to 8 MiB and a quarter of the index.
+const MAX_EXTRA_ROOT_SCRIPTS = 512;
 
 const CODE_EXTENSIONS = SUPPORTED_CODE_EXTENSIONS;
 
@@ -183,6 +186,7 @@ export function analyzeCodebaseDeep(
   const packageNameToModule = new Map<string, string>();
   const moduleToPackageName = new Map<string, string>();
   const rawFiles: Array<{ fullPath: string; relPath: string; ext: string }> = [];
+  const extraScripts: typeof rawFiles = [];
 
   const moduleCounts = new Map<string, number>();
   let goModulePath = "";
@@ -226,6 +230,10 @@ export function analyzeCodebaseDeep(
     const modKey = deriveModuleKey(relPath);
     const curCount = moduleCounts.get(modKey) ?? 0;
     if (curCount >= MAX_FILES_PER_MODULE || rawFiles.length >= MAX_TOTAL_FILES) {
+      if (modKey === "root" && extraScripts.length < MAX_EXTRA_ROOT_SCRIPTS && !base.startsWith("_")
+        && /\.[jt]sx?$/.test(ext) && isLocationSource(relPath)) {
+        extraScripts.push({ fullPath, relPath, ext });
+      }
       return rawFiles.length < MAX_TOTAL_FILES;
     }
 
@@ -239,6 +247,19 @@ export function analyzeCodebaseDeep(
   const sourceLocations: string[] = [];
   let totalLines = 0;
 
+  for (const { fullPath, relPath, ext } of extraScripts) {
+    if (sourceLocations.length >= MAX_SOURCE_LOCATIONS / 4) break;
+    let source: string;
+    try {
+      source = readFileHeadUtf8(fullPath, 16 * 1024);
+    } catch {
+      continue;
+    }
+    const rows: string[] = [];
+    collectSourceLocations(rows, relPath, ext, stripCommentsPreserveLines(source, ext, true), source);
+    sourceLocations.push(...rows.slice(0, MAX_SOURCE_LOCATIONS / 4 - sourceLocations.length));
+  }
+
   for (const rf of rawFiles) {
     let content = "";
     try {
@@ -250,7 +271,7 @@ export function analyzeCodebaseDeep(
     const lineCount = countLinesFast(content);
     totalLines += lineCount;
     if (sourceLocations.length < MAX_SOURCE_LOCATIONS && isLocationSource(rf.relPath)) {
-      collectSourceLocations(sourceLocations, rf.relPath, rf.ext, stripCommentsPreserveLines(content, rf.ext, true));
+      collectSourceLocations(sourceLocations, rf.relPath, rf.ext, stripCommentsPreserveLines(content, rf.ext, true), content);
     }
     const clipped = content.slice(0, 24_000);
 
