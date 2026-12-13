@@ -657,7 +657,10 @@ async function compileCodebaseDeep(
       category: isZh ? "源码定位" : "Source Locations",
       tags: [LOCATION_TAG, "codebase", slugify(analysis.repoName)],
     };
-    const body = [`# ${title}`, "", summary, "", ...rows].join("\n");
+    const calls = analysis.sourceCalls ?? [];
+    const body = [`# ${title}`, "", summary, "", ...rows,
+      ...(calls.length ? ["", isZh ? "## 跨文件调用（静态推断）" : "## Cross-file calls (static)", "", ...calls] : []),
+    ].join("\n");
     candidates.push({
       ...meta,
       targetSlug: locationSlug,

@@ -6,6 +6,7 @@ import path from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import type { CompileInput, IngestedSource } from "./types.js";
 import { analyzeCodebaseDeep, resolveEffectiveRepoRoot, type DeepCodebaseAnalysis } from "./codebase-analyzer.js";
+import type { SourceCache } from "./source-calls.js";
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -170,7 +171,7 @@ function readFilePrefixUtf8(filePath: string, maxBytes: number): string {
 
 export async function ingestInput(
   input: CompileInput,
-  options?: { language?: "en" | "zh" }
+  options?: { language?: "en" | "zh"; sourceCache?: SourceCache }
 ): Promise<IngestedSource[]> {
   const lang = options?.language ?? "en";
   if (input.kind === "text") {
@@ -232,7 +233,7 @@ export async function ingestInput(
   }
 
   if (input.kind === "codebase") {
-    return [ingestCodebase(input.value, input.title, lang)];
+    return [ingestCodebase(input.value, input.title, lang, options?.sourceCache)];
   }
 
   // kind === "path"
@@ -249,7 +250,7 @@ export async function ingestInput(
   const effectiveDir = resolveEffectiveRepoRoot(resolved);
   const codebaseMarkers = [".git", "package.json", "Cargo.toml", "go.mod", "pyproject.toml", "pom.xml"];
   if (codebaseMarkers.some((m) => fs.existsSync(path.join(effectiveDir, m)))) {
-    return [ingestCodebase(effectiveDir, input.title, lang)];
+    return [ingestCodebase(effectiveDir, input.title, lang, options?.sourceCache)];
   }
 
   const filePaths: string[] = [];
@@ -1010,9 +1011,10 @@ export type CodebaseSummary = DeepCodebaseAnalysis;
 export function ingestCodebase(
   repoDir: string,
   explicitTitle?: string,
-  lang: "en" | "zh" = "en"
+  lang: "en" | "zh" = "en",
+  cache?: SourceCache
 ): IngestedSource {
-  const analysis = analyzeCodebaseDeep(repoDir, explicitTitle, lang);
+  const analysis = analyzeCodebaseDeep(repoDir, explicitTitle, lang, cache);
   return {
     id: `repo-${sha256(analysis.rootPath)}`,
     kind: "codebase",

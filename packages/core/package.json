@@ -17,6 +17,7 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
+    "semantic/encoder.py",
     "!dist/**/*.test.*"
   ],
   "exports": {

@@ -23,6 +23,15 @@ export function readIndexedSource(vault: KolvVault, location: string) {
   });
   if (entries.length !== 1) throw new Error("Missing or ambiguous location in accepted snapshots");
   const [{ root, symbol }] = entries;
+  const { rows, text } = loadDeclarationFile(root, file);
+  if (!rows.some(row => row.startsWith(prefix) && row.split(" · ")[1] === symbol)) {
+    throw new Error("Declaration moved or changed. Recompile the project.");
+  }
+  return previewLines(text, line, location);
+}
+
+export function loadDeclarationFile(root: string, file: string) {
+  if (!isLocationSource(file) || path.isAbsolute(file)) throw new Error("Expected a relative source file");
   const target = path.join(root, file);
   if (fs.realpathSync(target) !== path.join(fs.realpathSync(root), file) || !fs.lstatSync(target).isFile()) {
     throw new Error("Expected a regular source file without symlinks");
@@ -40,9 +49,10 @@ export function readIndexedSource(vault: KolvVault, location: string) {
   const ext = path.extname(file).toLowerCase();
   const rows: string[] = [];
   collectSourceLocations(rows, file, ext, stripCommentsPreserveLines(text, ext, true));
-  if (!rows.some(row => row.startsWith(prefix) && row.split(" · ")[1] === symbol)) {
-    throw new Error("Declaration moved or changed. Recompile the project.");
-  }
+  return { rows, text };
+}
+
+function previewLines(text: string, line: number, location: string) {
   // Redact before slicing. A key block can cross either edge of the preview.
   const safe = text.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
     block => block.replace(/[^\r\n]+/g, "[REDACTED_PRIVATE_KEY]"));

@@ -91,7 +91,7 @@ node "$cli" pack "上传文件超时后在哪里重试？" --vault "$vault" --mo
 
 有源码索引时，代码问题默认使用简短模式。可用中英文描述行为，也可直接给出符号名。Kolv 最多返回三个候选声明及相关标识符，置信度低时提示直接搜索。300～500 Token 是按本地估算的预算上限，内容短时无需补齐。
 
-将下面的示例位置换成实际返回的声明位置。只有请求预览时才读取当前源码，每次最多返回 16 行。询问项目架构、入门方式时默认加载完整上下文。未指定模式且显式预算达到 600 时也会使用完整模式。
+将下面的示例位置换成实际返回的声明位置。普通定位使用快照，预览会读取当前源码，每次最多返回 16 行。询问项目架构、入门方式时默认加载完整上下文。未指定模式且显式预算达到 600 时也会使用完整模式。
 
 ```bash
 node "$cli" excerpt src/upload.ts:42 --vault "$vault"
@@ -100,9 +100,37 @@ node "$cli" pack "项目架构" --mode full --budget 3000 --vault "$vault" --lan
 
 网页端点击**源码定位**，再点击**查看源码**。通过 MCP 调用 `kolv_get_context_pack` 时，设置 `mode=source` 并把返回的 `路径:行号` 传给 `task` 即可预览。需要架构背景时用 `mode=full`。升级或修改代码后请重新编译。可在已接受的 `wiki/*-source-locations.md` 快照中核对索引。定位页通过启发式规则提取 JS/TS、Python、Go 和 Rust 的常见声明，每个文件最多读前 256 KiB、收录 256 个声明，每个项目最多 2,048 个。分享前请检查路径、标识符和源码片段。
 
-只描述行为时，Kolv 还会匹配函数说明里的中英文概念。源码定位页每条声明最多保留 12 个固定词表中的主题词，不写入说明原文。对于根目录下文件密集的项目，定位器会额外扫描最多 512 个根目录 JS/TS 文件，每个最多读前 16 KiB，只用于补充声明索引。
+只描述行为时，Kolv 还会匹配函数说明里的中英文概念。源码定位页每条声明最多保留 12 个固定词表中的主题词，不写入说明原文。对于文件密集的项目，定位器会优先从根目录额外扫描最多 512 个 JS/TS 文件，每个最多读前 16 KiB，用于补充声明和静态调用索引。
 
-[100 道修复题与 30 道定位题的评测](scripts/ab/README.md) 分开统计源码命中率、提示长度和客户端用量。仅凭知识库压缩率无法推出模型节省了多少 Token。
+### 跟踪跨文件调用和业务变更
+
+用已审核快照返回的函数声明位置替换示例位置。Python、JS、TS 支持部分静态导入。结果包含调用方、调用行号和被调用方。MCP 使用 `kolv_get_context_pack`，传入 `mode=trace`、`task=路径:行号` 和 `depth=2`。
+
+```bash
+node "$cli" trace src/upload.ts:42 --depth 2 --vault "$vault"
+node "$cli" learn-history /path/to/project --vault "$vault"
+node "$cli" related "退款复核" --vault "$vault"
+node "$cli" pack "退款复核" --history --lang zh --vault "$vault"
+node "$cli" trace src/upload.ts:42 --history --vault "$vault"
+```
+
+历史学习需主动开启，每个知识库仅支持一个已审核的 Git 项目。默认用最近 500 条非合并主线提交更新本地关联。变更后重新运行 `learn-history`。用 `forget-history /path/to/project --vault "$vault"` 清理。`coChanges` 仅表示曾一起修改，请结合调用行号核实。
+
+编译时会按文件内容复用声明和调用记录。安装下方可选模型后，`index-semantic` 只编码新的描述。给 `mcp`、`serve` 或 `pack-stream` 添加 `--warm` 可在启动时预热并常驻 MiniLM。首次启动仍需加载模型。详见[工作流程、隐私和回放方法](scripts/ab/chain/README.md)。
+
+### 可选的本地跨语言检索
+
+在源码工作区使用 Python 3.11 安装 CPU 模型，指定已编译并接受源码定位页的知识库。模型不会自动下载。索引存放在知识库之外，升级或重新编译后需更新。
+
+```bash
+python3 scripts/setup-semantic.py --rerank
+node "$cli" index-semantic --vault "$vault"
+node "$cli" pack "如何按条件批量撤销待处理记录" --vault "$vault" --lang zh --retrieval rerank
+```
+
+默认 `auto` 保留已有词法结果，缺少候选或收到英文改写时再使用本地向量。`semantic` 会优先使用向量，可能拒答。`rerank` 会读取最多 20 个候选的当前文档说明，并在本机重新排序。MCP 和 HTTP 可接收 `intent.description` 及最多 3 个 `intent.symbols`。这些字段由调用方提供，Kolv 不会自行请求其他助手。详见[安装、隐私和评测说明](scripts/ab/semantic/README.md)。
+
+[100 道修复题与 30 道定位题的评测](scripts/ab/README.md) 分开统计源码命中率、提示长度和客户端用量。另有 10 个项目的 50 道跨语言定位题及[7 个历史 Issue 的成对修复实验](scripts/ab/history/README.md)。仅凭知识库压缩率无法推出模型节省了多少 Token。
 
 ---
 

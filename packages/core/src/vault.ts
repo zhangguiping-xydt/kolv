@@ -378,7 +378,10 @@ export class KolvVault {
 
     const allSources = [];
     for (const input of inputs) {
-      const ingested = await ingestInput(input, { language: isZh ? "zh" : "en" });
+      const ingested = await ingestInput(input, {
+        language: isZh ? "zh" : "en",
+        sourceCache: this.getDB().sourceCache(options?.force),
+      });
       allSources.push(...ingested);
     }
 

@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import {
   KolvVault,
   buildContextPack,
+  buildContextPackAsync,
+  parseSourceIntent,
   compileSubsystemDeepPage,
   computeMemoryHealth,
   detectLocalEnvironmentProviders,
@@ -18,6 +20,7 @@ import {
   distillGitHistory,
   loadSavedCredentials,
   readIndexedSource,
+  traceSourceCalls,
   redactSecrets,
   resolveEffectiveRepoRoot,
   saveUserCredentials,
@@ -1118,6 +1121,19 @@ async function handleApi(
   }
 
   // Task-Scoped Token-Budgeted Context Pack Compiler
+  if (req.method === "POST" && pathname === "/api/memory/call-chain") {
+    const { location, depth = 2, useHistory = false } = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof location !== "string" || location.length > 190 || typeof useHistory !== "boolean" || typeof depth !== "number") {
+      throw new HttpError(400, "Expected a declaration location and numeric depth");
+    }
+    try {
+      sendJson(res, 200, traceSourceCalls(vault, location, depth, useHistory));
+    } catch {
+      throw new HttpError(400, "Expected a unique accepted declaration and depth 1..3");
+    }
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/api/memory/context-pack") {
     const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     const task = typeof body.task === "string" ? body.task.trim() : "";
@@ -1134,7 +1150,23 @@ async function handleApi(
       typeof body.format === "string" && validFormats.has(body.format as HarnessFormat)
         ? (body.format as HarnessFormat)
         : "markdown";
-    const pack = buildContextPack(vault, {
+    const retrieval = body.retrieval ?? "auto";
+    if (body.useHistory !== undefined && typeof body.useHistory !== "boolean") {
+      throw new HttpError(400, "Invalid history option");
+    }
+    if (retrieval !== "auto" && retrieval !== "semantic" && retrieval !== "lexical") {
+      throw new HttpError(400, "Invalid retrieval policy");
+    }
+    let intent;
+    try {
+      intent = parseSourceIntent(body.intent);
+    } catch {
+      throw new HttpError(400, "Invalid search intent");
+    }
+    const pack = await buildContextPackAsync(vault, {
+      intent,
+      useHistory: body.useHistory === true,
+      retrieval,
       task: task || (language === "zh" ? "项目架构与核心踩坑规范" : "project architecture & gotchas"),
       mode: body.mode === "brief" || body.mode === "full" ? body.mode : undefined,
       maxTokens,

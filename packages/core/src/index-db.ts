@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import type { FileFacts, SourceCache } from "./source-calls.js";
 import type { KolvConfig, SearchHit, WikiPage } from "./types.js";
 import {
   computeLocalSemanticVector,
@@ -94,6 +95,10 @@ export class KolvIndexDB {
         origin TEXT PRIMARY KEY,
         content_hash TEXT NOT NULL,
         compiled_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS source_files (
+        root TEXT NOT NULL, file TEXT NOT NULL, digest TEXT NOT NULL, facts TEXT NOT NULL,
+        PRIMARY KEY (root,file)
       );
     `);
     if (this.hasFts5) {
@@ -533,6 +538,62 @@ export class KolvIndexDB {
     }
 
     return { slugs: Array.from(visited), edges: collectedEdges };
+  }
+
+  sourceCache(force = false): SourceCache {
+    const db = this.db;
+    const pending = new Map<string, Map<string, [string, string]>>();
+    const read = this.db.prepare("SELECT facts FROM source_files WHERE root=? AND file=? AND digest=?");
+    const write = this.db.prepare("INSERT OR REPLACE INTO source_files VALUES (?,?,?,?)");
+    const all = this.db.prepare("SELECT file FROM source_files WHERE root=?");
+    const remove = this.db.prepare("DELETE FROM source_files WHERE root=? AND file=?");
+    return {
+      load(root, file, digest) {
+        if (force) return;
+        const row = read.get(root, file, digest);
+        if (typeof row?.facts !== "string") return;
+        try {
+          const f = JSON.parse(row.facts) as FileFacts;
+          if (
+            Array.isArray(f.rows) &&
+            f.rows.length <= 256 &&
+            f.rows.every((row) => typeof row === "string") &&
+            Array.isArray(f.calls) &&
+            f.calls.length <= 4096 &&
+            f.calls.every(
+              (c) =>
+                typeof c?.module === "string" &&
+                typeof c.name === "string" &&
+                Number.isInteger(c.from) &&
+                Number.isInteger(c.line),
+            ) &&
+            Array.isArray(f.exports)
+          )
+            return f;
+        } catch {
+          /* reparse an unreadable cache entry */
+        }
+      },
+      save(root, file, digest, facts) {
+        if (!pending.has(root)) pending.set(root, new Map());
+        pending.get(root)!.set(file, [digest, JSON.stringify(facts)]);
+      },
+      prune(root, files) {
+        const stale = all.all(root).filter(({ file }) => typeof file === "string" && !files.has(file));
+        const changes = pending.get(root);
+        if (!changes && !stale.length) return;
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          for (const [file, [digest, facts]] of changes ?? []) write.run(root, file, digest, facts);
+          for (const { file } of stale) remove.run(root, file);
+          db.exec("COMMIT");
+          pending.delete(root);
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      },
+    };
   }
 
   getSourceHash(origin: string): string | null {

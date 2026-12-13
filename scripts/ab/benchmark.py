@@ -47,6 +47,7 @@ def main():
     if args.locations:
         run(sys.executable, root / "locations.py", "--check")
         return
+    run(sys.executable, root / "calls.py", "--check")
     if args.call_clis:
         run(sys.executable, root / "score.py", "--check")
         run(

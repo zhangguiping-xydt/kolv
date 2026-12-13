@@ -1,0 +1,128 @@
+{
+  "5736": {
+    "repo": "pallets/flask",
+    "issue": 5729,
+    "title": "The `template_filter` decorator doesn't work if you don't pass an argument",
+    "before": "85c5d93cbd049c4bd0679c36fd1ddcae8c37b642",
+    "after": "ed1c9e953e2d67c0994e32e6c8d878291e36d4f7",
+    "task": "Flask 的 @app.template_filter 不加括号时没有注册过滤器。请让应用和蓝图的模板过滤器、全局函数和测试这三类装饰器都支持直接装饰，保留空括号、位置参数和 name 关键字指定名称的用法。",
+    "first": "base",
+    "total": 92,
+    "fail": 6,
+    "tests": [
+      "tests/test_blueprints.py",
+      "tests/test_templating.py"
+    ],
+    "sha256": "e8fb7ff1c4ad8cfeb7f0b86e5989ff49b39c699ac2286de0c27160b7ea1ee7ed",
+    "src_patch": "a23202866b272afb3ce2906d8079b9fc93daec0d88ba29fe100082cb69c1bf0b",
+    "tests_patch": "3feb2d70347f1dc9a0031bca5bd56c2872588139b16facd1e4b3e3c63be9d410"
+  },
+  "6096": {
+    "repo": "pallets/flask",
+    "issue": 6093,
+    "title": "IPv6 addresses parsed incorrectly because of `.partition(\":\")`?",
+    "before": "514fc6b3e8402e4c646d5284e97a4f0ab50a7c4b",
+    "after": "05e9c6bd630ecf4ec0ec884b1fc7901663737bc7",
+    "task": "Flask 的 IPv6 地址解析有问题。SERVER_NAME 为 [::1]:8080 时 Flask.run() 应得到主机 ::1 和端口 8080。测试客户端通过 session_transaction(base_url='http://[::1]:8000/') 写入的值也应能从相同地址读取。保留现有 IPv4 和普通主机名行为。",
+    "first": "kolv",
+    "total": 159,
+    "fail": 2,
+    "tests": [
+      "tests/test_basic.py",
+      "tests/test_testing.py"
+    ],
+    "sha256": "771d0493203024fd34174042658290f85f99e4189f976ea7e91d083881f944f9",
+    "src_patch": "5ec7d8dbdbb782d919436beb56f98867a5aee630eb4180b465e36fd1940d62ff",
+    "tests_patch": "910fddbc5a989376d81ff096e24553c9e2d6c3ba5e31d87ea971e683f1ce14ed"
+  },
+  "3109": {
+    "repo": "pallets/werkzeug",
+    "issue": 3105,
+    "title": "duplicate rule check needs to consider more",
+    "before": "bf7529e62685e0b87350481703ddae5b6351072d",
+    "after": "620ae56fd8876a9c52f0d84560dbf0495fd441d4",
+    "task": "Werkzeug 路由检测重复时忽略了 HTTP 方法。同一路径下 GET 和 POST 能共存，GET/POST 与 POST/PUT 应报告重复。仅共享自动 HEAD 或 OPTIONS 不算冲突，但完全相同的 HEAD/OPTIONS 集合仍算重复。保持现有路由相等语义及其他匹配条件。",
+    "first": "base",
+    "total": 147,
+    "fail": 2,
+    "tests": [
+      "tests/test_routing.py"
+    ],
+    "sha256": "eca9ee2844052b05ffb80c78716eb44a8039a73bdc1f76e9af9400ef1dc888c3",
+    "src_patch": "e91c5100c82c177c6a558d070648a8f6a932f417d3c53beba1fe49c566d5b87b",
+    "tests_patch": "11ce30e9f713f4018fe6f56481ad82503b6341fbf08387e65c4a72cc82e48986"
+  },
+  "2792": {
+    "repo": "marshmallow-code/marshmallow",
+    "issue": 2170,
+    "title": "Inconsistent field_name when validating schema",
+    "before": "a578ed23092bd558acfbd9cd09a164108689326d",
+    "after": "9f751e1cef943e2ca1a77f93d3483b4a171d4303",
+    "task": "Marshmallow 字段定义了外部 data_key 时，@validates 和 @validates_schema 抛出的 ValidationError 对 field_name 的解释不一致。指定内部字段名应把错误归到外部键，和已有的字段校验消息及显式使用外部键的字典错误合并，保留未知键和 schema 级错误。",
+    "first": "kolv",
+    "total": 37,
+    "fail": 1,
+    "tests": [
+      "tests/test_decorators.py"
+    ],
+    "sha256": "c5d605e707fd4837a4ba475947cb7467c0783fd5f4651732faf40b9f19a31733",
+    "src_patch": "d2cfbbb17cf5c33d1b0ca07efc2c5d75d283c8e92ce06262696738252ade5b82",
+    "tests_patch": "53aa8bd3a4976594b4aadadc350b7ba859618445422938543abfc791331f5a3a"
+  },
+  "2797": {
+    "repo": "marshmallow-code/marshmallow",
+    "issue": 1755,
+    "title": "Modified data silently truncated when using pass_original=True with multiple post_load methods ",
+    "before": "0f073e6413f3ace8d44e3c7be55df02b696eb30f",
+    "after": "94234acd1a98e5fd8b21ba3e8f78ac87a4996949",
+    "task": "Marshmallow 批量加载时，集合级 post_load 会追加记录，下一个逐项执行且 pass_original=True 的钩子会静默丢弃新增记录。请保留所有处理后的记录，让新增记录的 original_data 为 None，同时避免处理已被删除的记录。",
+    "first": "base",
+    "total": 38,
+    "fail": 1,
+    "tests": [
+      "tests/test_decorators.py"
+    ],
+    "sha256": "39e426696d7ec45040d675c861466f20d0ed9a131ef237abac6f7b119ceed874",
+    "src_patch": "35fcbb38f6721f1b1c0bef71eca62211b9da58bdcf14f446e04225d9ffc4ca45",
+    "tests_patch": "7817c731b1b70aad104fc740cca5b9932a7aba35f2ccbb89fe99cc05a6d051e8"
+  },
+  "3678": {
+    "repo": "pallets/click",
+    "issue": 2819,
+    "title": "help not resolving automatically",
+    "before": "8c1a0a7abbc1c36f70d1f65f3604acc46c5ce6ab",
+    "after": "b67832c2167e5b0ff6764a8c04a0a9087e697b5a",
+    "task": "Click 自动帮助选项会和名为 help 的参数或选项争用存储名称，自定义 help_option_names 同样受影响。自动帮助应使用保留名称 _click_default_help，显式占用保留名应告警。参数和选项共享名称也应告警，多个选项共用名称的合法用法不应告警。用户自己声明 --help 时仍要覆盖自动帮助。",
+    "first": "kolv",
+    "total": 776,
+    "fail": 10,
+    "tests": [
+      "tests/test_basic.py",
+      "tests/test_info_dict.py",
+      "tests/test_options.py"
+    ],
+    "sha256": "507fd3d1d86618bd747c568cf3aad7b51b2b64298f5e7c924e09bf273f7c123f",
+    "src_patch": "2d23b9f4b6096cb140bf926c44c0b1683975b3d8c291882c10a24df844101c07",
+    "tests_patch": "f79e80482c60afc580a2411f439ca90363037670c47d7b8fed907b839ada85a5"
+  },
+  "5917": {
+    "repo": "pallets/flask",
+    "issue": 5916,
+    "title": "`provide_automatic_options` is weird",
+    "before": "d3b78fd18a8d9e224cb9ef58a23cec9b1ffc9ce9",
+    "after": "12e95c93b488725f80753f34b2e0d24838ca4646",
+    "task": "Flask 关闭全局 PROVIDE_AUTOMATIC_OPTIONS 后，对单个路由显式设置 provide_automatic_options=True 不能正确重新开启。应支持视图函数、类视图和路由参数，GET 的 Allow 应包含 GET、HEAD 和 OPTIONS。仍要支持单独禁用，并尊重显式处理 OPTIONS 的视图。",
+    "first": "base",
+    "total": 265,
+    "fail": 2,
+    "tests": [
+      "tests/test_basic.py",
+      "tests/test_blueprints.py",
+      "tests/test_cli.py",
+      "tests/test_views.py"
+    ],
+    "sha256": "8c9458a6f387a17b9e52db8f668aa8faf148e37889d509651b4e58560f90252b",
+    "src_patch": "1b9c4fd85280215b3542d66756a83cce285b2b6189d05e0ab5c0a42431a4527d",
+    "tests_patch": "0e3f15e806db7065fa16ca3afd67b676906955371e4a3e1f00916df5358bd431"
+  }
+}

@@ -4,6 +4,9 @@ import type { KolvVault } from "./vault.js";
 import type { WikiPage } from "./types.js";
 import { analyzeGitDiffDrift, type GitDiffDriftReport } from "./codebase-analyzer.js";
 import { isOverviewTask, LOCATION_TAG, matchSourceLocations } from "./source-locations.js";
+import { parseDeclaration, tracePageCalls } from "./source-calls.js";
+import { historyHints } from "./project-history.js";
+import { parseSourceIntent, semanticLocations, snapshot, type SourceIntent } from "./semantic-source.js";
 
 export type TelemetrySource = "mcp" | "context-pack" | "web-ask" | "cli";
 export type HarnessFormat = "markdown" | "claude" | "cursor" | "agents";
@@ -372,17 +375,44 @@ function trimMarkdownToBudget(markdown: string, tokenBudget: number): string {
  * Compiles a token-budgeted, task-scoped Context Pack for Claude Code / Cursor / Codex / MCP agents.
  * Always prioritizes active Contradiction warnings and relevant Gotchas/ADRs alongside hybrid search hits.
  */
-export function buildContextPack(
+export interface ContextPackOptions {
+  task: string;
+  maxTokens?: number;
+  mode?: "brief" | "full";
+  language?: "zh" | "en";
+  format?: HarnessFormat;
+  source?: TelemetrySource;
+  useHistory?: boolean;
+}
+
+export function buildContextPack(vault: KolvVault, options: ContextPackOptions): ContextPackResult {
+  return renderPack(vault,options);
+}
+
+export type RetrievalPolicy = "auto" | "semantic" | "lexical" | "rerank";
+
+export async function buildContextPackAsync(
   vault: KolvVault,
-  options: {
-    task: string;
-    maxTokens?: number;
-    mode?: "brief" | "full";
-    language?: "zh" | "en";
-    format?: HarnessFormat;
-    source?: TelemetrySource;
+  options: ContextPackOptions & { intent?: SourceIntent; retrieval?: RetrievalPolicy },
+) {
+  const task = options.task.trim();
+  const intent = parseSourceIntent(options.intent);
+  const brief = options.mode ? options.mode === "brief" : options.maxTokens === undefined || Math.round(options.maxTokens) < 600;
+  if (options.retrieval !== "lexical" && brief && task && !isOverviewTask(task)) {
+    vault.refreshIfStale();
+    const result = await semanticLocations(vault, vault.listPages(), task, intent, options.retrieval)
+      .catch(() => undefined);
+    if (result) {
+      vault.refreshIfStale();
+      if (snapshot(vault.listPages()).fingerprint === result.fingerprint) {
+        return { ...renderPack(vault, options, result.hits), retrieval: result.reranked ? "rerank" : result.neural ? "semantic" : "intent" };
+      }
+    }
   }
-): ContextPackResult {
+  return { ...buildContextPack(vault, options), retrieval: "lexical" };
+}
+
+function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiPage[]): ContextPackResult {
   vault.refreshIfStale();
   const task = options.task.trim() || "project architecture & gotchas";
   const language = options.language ?? "en";
@@ -422,7 +452,7 @@ export function buildContextPack(
     const tokensSaved = Math.max(0, baselineTokens - packTokens);
     const compressionPercent = baselineTokens > 0 ? Number(((tokensSaved / baselineTokens) * 100).toFixed(1)) : 0;
     appendTelemetryEvent(vault.rootDir, {
-      source: options.source ?? "context-pack", tool: "kolv_get_context_pack", query: task,
+      source: options.source ?? "context-pack", tool: "kolv_get_context_pack", query: options.useHistory ? undefined : task,
       returnedTokens: packTokens, baselineTokens, tokensSaved, hitSlugs: includedPages.map((p) => p.slug),
     });
     return {
@@ -433,7 +463,14 @@ export function buildContextPack(
 
   if (brief) {
     // Keep complete evidence lines. Never pad a low-confidence result with unrelated wiki pages.
-    const hits = matchSourceLocations(locationPages, task, true);
+    const history = options.useHistory ? historyHints(vault, locationPages, task) : [];
+    let hits = ranked ?? matchSourceLocations(locationPages, task, true);
+    // A third inferred candidate must not crowd out the best local association.
+    // Leave explicit lexical results and already corroborated files untouched.
+    if (history.length && ranked && ranked.length >= 3) {
+      const files = new Set(ranked.map(page => parseDeclaration(page.body)?.file));
+      if (files.size >= 3 && !files.has(history[0])) hits = ranked.slice(0, 2);
+    }
     let content = format === "cursor" ? "---\nalwaysApply: true\n---\n" : "";
     const append = (line: string) => {
       const next = content + line + "\n";
@@ -457,7 +494,27 @@ export function buildContextPack(
         });
       }
     }
-    if (!includedPages.length) append(isZh ? "Kolv 未找到可靠的源码位置，请直接搜索。" : "No confident source location. Search the repository directly.");
+    const first = hits[0];
+    const anchor = first && parseDeclaration(first.body.split("\n", 1)[0]);
+    if (anchor && includedPages[0]?.slug === first.slug && (
+      task.match(/[\w$]+/g)?.includes(anchor.symbol.split(".").pop()!) ||
+      /调用链|上下游|谁调用|影响范围|\b(?:callers?|callees?|call chain|upstream|downstream)\b/i.test(task)
+    )) {
+      const page = locationPages.find(p => p.slug === first.slug);
+      const graph = page && tracePageCalls(page, anchor.location, 1, 2);
+      for (const edge of graph?.edges ?? []) {
+        if (!append((isZh ? "静态调用 " : "Static call ") + edge.caller + " " + edge.callerSymbol +
+          " @L" + edge.line + " → " + edge.callee + " " + edge.calleeSymbol)) break;
+      }
+    }
+    if (history.length) {
+      const listed = new Set(hits.flatMap(p => p.body.split("\n").map(row => parseDeclaration(row)?.file).filter(Boolean)));
+      const files = history.filter(file => !listed.has(file)).slice(0, Math.max(0, 3 - listed.size));
+      for (const file of files) {
+        if (!append((isZh ? "历史相关文件（待核实） " : "Past changes (verify) ") + file)) break;
+      }
+    }
+    if (!includedPages.length) append(isZh ? "Kolv 未找到可靠的函数位置，请直接搜索。" : "No confident source location. Search the repository directly.");
     if (includedPages.length) append(isZh ? "按文件和行号读取源码；需要架构时改用 mode=full。" : "Read by file and line. For architecture use mode=full.");
     return finish(content);
   }

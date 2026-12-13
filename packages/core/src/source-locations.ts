@@ -48,19 +48,19 @@ function references(lines: string[], start: number, indent: number, symbol: stri
 
 // A documentation summary can describe an operation absent from the function name.
 // Retain only canonical vocabulary terms. Never place prose or examples in the index.
-function documentationTerms(lines: string[], index: number, ext: string): string[] {
+export function documentationSummary(lines: string[], index: number, ext: string): string {
   const summary: string[] = [];
   if (ext === ".py") {
     let i = index;
     for (; i < Math.min(lines.length, index + 12); i++) {
       const signature = lines[i].slice(0, 512);
-      if (i > index && /^\s*(?:async\s+)?(?:def|class)\s/.test(signature)) return [];
+      if (i > index && /^\s*(?:async\s+)?(?:def|class)\s/.test(signature)) return "";
       if (/\)\s*(?:->[^#]*?)?:/.test(signature)) break;
     }
-    if (i >= lines.length || i >= index + 12 || !/:\s*(?:#.*)?$/.test(lines[i])) return [];
+    if (i >= lines.length || i >= index + 12 || !/:\s*(?:#.*)?$/.test(lines[i])) return "";
     const start = i + 1;
     const quote = /^\s+[ru]?("""|''')/i.exec(lines[start] ?? "")?.[1];
-    if (!quote) return [];
+    if (!quote) return "";
     for (let n = start; n < Math.min(start + 5, lines.length); n++) {
       const line: string = n === start ? lines[n].slice(lines[n].indexOf(quote) + 3) : lines[n];
       if ((!line.trim() && n > start) || /^\s*(?:>>>|:|@|Examples?\b)/i.test(line)) break;
@@ -72,7 +72,10 @@ function documentationTerms(lines: string[], index: number, ext: string): string
       const line = lines[n].trim();
       if (line.startsWith("/*")) {
         if (line.startsWith("/**") || line.startsWith("/*!")) {
-          summary.push(...lines.slice(n, Math.min(index, n + 6)));
+          const block = lines.slice(n, Math.min(index, n + 8));
+          const synopsis = block.find(line => /^\s*\*\s*@summary\s+/.test(line));
+          if (synopsis) summary.push(synopsis.split("@summary")[1]);
+          else summary.push(...block);
         }
         break;
       }
@@ -83,9 +86,9 @@ function documentationTerms(lines: string[], index: number, ext: string): string
       summary.unshift(lines[n]);
     }
   }
-  if (!summary.length) return [];
+  if (!summary.length) return "";
   const prose = summary.join("\n").slice(0, 512).split(/@|>>>|```|\n\s*\*?\s*\n|\bexamples?\s*:/i, 1)[0];
-  return [...queryTerms(prose)].filter(term => aliases.has(term)).slice(0, 12);
+  return prose.replace(/^[ \t]*[/*]+/gm, "").replace(/\s+/g, " ").trim();
 }
 
 export function collectSourceLocations(rows: string[], file: string, ext: string, clean: string, source?: string): void {
@@ -93,22 +96,23 @@ export function collectSourceLocations(rows: string[], file: string, ext: string
   const raw = source?.split(/\r?\n/);
   const exported = new Set<string>();
   if (/\.[cm]?js$/.test(ext)) {
-    for (const match of clean.matchAll(/^[ \t]*module\.exports[ \t]*=[ \t]*([\w$]+)[ \t]*;?[ \t]*$/gm)) {
+    for (const match of clean.matchAll(/^[ \t]*(?:module\.exports[ \t]*=[ \t]*|export[ \t]+default[ \t]+)([\w$]+)[ \t]*;?[ \t]*$/gm)) {
       exported.add(match[1]);
     }
   }
   const limit = Math.min(MAX_SOURCE_LOCATIONS, rows.length + MAX_PER_FILE);
-  let owner: { name: string; indent: number } | undefined;
+  const owners: { name: string; indent: number }[] = [];
   for (let index = 0; index < lines.length && rows.length < limit; index++) {
     const line = lines[index];
     const text = line.trimStart();
     if (!text) continue;
     const indent = line.length - text.length;
-    if (owner && indent <= owner.indent) owner = undefined;
+    while (owners.length && indent <= owners[owners.length - 1].indent) owners.pop();
+    const owner = owners.at(-1);
     if (text.length > 512) continue;
     const className = /^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([\w$]{1,64})\b/.exec(text)?.[1];
     if (className) {
-      owner = { name: className, indent };
+      owners.push({ name: className, indent });
       continue;
     }
     // A typing overload is a signature stub. Prefer the implementation below it.
@@ -119,7 +123,7 @@ export function collectSourceLocations(rows: string[], file: string, ext: string
     if (!name || name.length > 80 || /^(if|while|for|switch|catch)$/.test(name)) continue;
     const symbol = owner ? `${owner.name}.${name}` : name;
     const fields = [`- \`${file}:${index + 1}\``, `\`${symbol}\``, ...references(lines, index, indent, symbol)];
-    const topics = raw ? documentationTerms(raw, index, ext) : [];
+    const topics = raw ? [...queryTerms(documentationSummary(raw, index, ext))].filter(term => aliases.has(term)).slice(0, 12) : [];
     if (topics.length) fields.push("topics: " + topics.join(" "));
     rows.push(fields.join(" · "));
   }

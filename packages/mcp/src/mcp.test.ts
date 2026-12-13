@@ -157,10 +157,27 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
     });
     assert.equal(JSON.parse(getFirstText(brief)).mode, "brief");
     assert.doesNotMatch(getFirstText(brief), /core-architecture|tokensSaved/);
+    const badIntent = await client.callTool({
+      name: "kolv_get_context_pack", arguments: { task: "test", intent: { description: "test", symbols: ["path/to/code"] } },
+    });
+    assert.equal(badIntent.isError, true);
     const missingSource = await client.callTool({
       name: "kolv_get_context_pack", arguments: { task: "../outside.py:1", mode: "source" },
     });
     assert.equal(missingSource.isError, true);
+    fs.writeFileSync(path.join(tmpVault,"wiki","trace-sample.md"),
+      "---\ntitle: Trace sample\ntags: [kolv-source-locations]\n---\n\n# Trace sample\n\n" +
+      "- \x60a.py:1\x60 · \x60call_job\x60\n- \x60b.py:2\x60 · \x60run_job\x60\n  call a.py:1 @3 -> b.py:2\n");
+    const trace = await client.callTool({
+      name: "kolv_get_context_pack", arguments: { task: "a.py:1", mode: "trace", depth: 1 },
+    });
+    assert.equal(JSON.parse(getFirstText(trace)).edges[0].callee, "b.py:2");
+    for (const depth of [1, 4]) {
+      const missingTrace = await client.callTool({
+        name: "kolv_get_context_pack", arguments: { task: "outside.py:1", mode: "trace", depth },
+      });
+      assert.equal(missingTrace.isError, true);
+    }
 
     const contradictions = await client.callTool({
       name: "kolv_list_contradictions",

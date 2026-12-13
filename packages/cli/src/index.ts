@@ -5,7 +5,12 @@ import {
   KolvVault,
   analyzeCodebaseDeep,
   analyzeGitDiffDrift,
-  buildContextPack,
+  buildContextPackAsync,
+  indexSourceSemantics,
+  warmSourceEncoder,
+  learnProjectHistory,
+  forgetProjectHistory,
+  relatedProjectFiles,
   compileSubsystemDeepPage,
   detectLocalEnvironmentProviders,
   discoverAgentSessions,
@@ -14,6 +19,7 @@ import {
   estimateCodebaseCompileCost,
   loadSavedCredentials,
   readIndexedSource,
+  traceSourceCalls,
   resolveEffectiveRepoRoot,
   syncHarnessRules,
   type CompileInput,
@@ -31,6 +37,7 @@ const VALID_PROVIDERS = new Set(["local-heuristic", "openai", "anthropic", "gemi
 const VALUE_FLAGS = new Set([
   "--vault",
   "--port",
+  "--depth",
   "--schema",
   "--ci-report",
   "--accept",
@@ -40,10 +47,25 @@ const VALUE_FLAGS = new Set([
   "--commits",
   "--budget",
   "--mode",
+  "--intent",
+  "--retrieval",
+  "--symbols",
   "--format",
   "--lang",
 ]);
-const BOOL_FLAGS = new Set(["--force", "--auto-accept", "--no-git", "--no-claude-md", "--sessions", "--help", "-h"]);
+const BOOL_FLAGS = new Set(["--history", "--warm", "--force", "--auto-accept", "--no-git", "--no-claude-md", "--sessions", "--help", "-h"]);
+
+// Keep stdin bounded even if a client never sends a newline.
+async function* requestLines() {
+  process.stdin.setEncoding("utf8");
+  let pending = "";
+  for await (const chunk of process.stdin) {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop()!.slice(0, 8193);
+    yield* lines;
+  }
+  if (pending) yield pending;
+}
 
 interface ParsedCliArgs {
   positionals: string[];
@@ -638,15 +660,95 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (command === "excerpt") {
+  if (
+    ["index-semantic", "excerpt", "trace", "learn-history", "forget-history", "related"].includes(command)
+  ) {
     const dir = path.resolve(parsed.values.get("--vault") ?? process.cwd());
     assertExistingVault(dir);
     const vault = new KolvVault(dir);
     try {
       vault.init();
+      if (command === "index-semantic") {
+        console.log(JSON.stringify(await indexSourceSemantics(vault)));
+        return;
+      }
+      if (command === "learn-history" || command === "forget-history") {
+        const [project] = parsed.positionals;
+        if (!project || parsed.positionals.length !== 1) throw new Error("Specify the compiled Git root");
+        if (command === "forget-history") forgetProjectHistory(vault, project);
+        else
+          console.log(
+            JSON.stringify(
+              learnProjectHistory(vault, project, Number(parsed.values.get("--commits") ?? 500)),
+            ),
+          );
+        return;
+      }
+      if (command === "related") {
+        console.log(JSON.stringify(relatedProjectFiles(vault, parsed.positionals.join(" "))));
+        return;
+      }
+      if (command === "trace") {
+        const depth = Number(parsed.values.get("--depth") ?? 2);
+        console.log(
+          JSON.stringify(
+            traceSourceCalls(vault, parsed.positionals.join(" "), depth, parsed.booleans.has("--history")),
+            null,
+            2,
+          ),
+        );
+        return;
+      }
       const excerpt = readIndexedSource(vault, parsed.positionals.join(" "));
       for (const { line, text } of excerpt.lines) console.log(`${line}  ${text}`);
     } finally {
+      vault.close();
+    }
+    return;
+  }
+
+  if (command === "pack-stream") {
+    const dir = path.resolve(parsed.values.get("--vault") ?? process.cwd());
+    assertExistingVault(dir);
+    const vault = new KolvVault(dir);
+    let release: (() => void) | undefined;
+    try {
+      vault.init();
+      if (parsed.booleans.has("--warm")) release = await warmSourceEncoder();
+      for await (const line of requestLines()) {
+        try {
+          if (line.length > 8192) throw new Error();
+          const { task, retrieval = "auto", language = "en", intent } = JSON.parse(line);
+          if (
+            typeof task !== "string" ||
+            !task.trim() ||
+            task.length > 1000 ||
+            !["auto", "semantic", "lexical"].includes(retrieval) ||
+            !["zh", "en"].includes(language)
+          )
+            throw new Error();
+          const {
+            content,
+            packTokens,
+            retrieval: used,
+          } = await buildContextPackAsync(vault, {
+            task,
+            intent,
+            retrieval,
+            language,
+            mode: "brief",
+            source: "cli",
+            useHistory: parsed.booleans.has("--history"),
+          });
+          console.log(JSON.stringify({ content, packTokens, retrieval: used }));
+        } catch {
+          console.log(
+            JSON.stringify({ error: "Brief request failed. Check task, intent, language and retrieval." }),
+          );
+        }
+      }
+    } finally {
+      release?.();
       vault.close();
     }
     return;
@@ -668,7 +770,15 @@ async function main(): Promise<void> {
     const vault = new KolvVault(vaultDir);
     vault.init();
     try {
-      const pack = buildContextPack(vault, {
+      const description = parsed.values.get("--intent");
+      const retrieval = parsed.values.get("--retrieval") ?? "auto";
+      if (retrieval !== "auto" && retrieval !== "semantic" && retrieval !== "lexical" && retrieval !== "rerank") throw new Error("Expected --retrieval auto, semantic, rerank or lexical");
+      const symbols = parsed.values.get("--symbols")?.split(",").map(s => s.trim());
+      if (symbols && !description) throw new Error("--symbols requires --intent");
+      const pack = await buildContextPackAsync(vault, {
+        retrieval,
+        intent: description ? { description, symbols } : undefined,
+        useHistory: parsed.booleans.has("--history"),
         task,
         maxTokens: budget,
         mode,
@@ -677,7 +787,7 @@ async function main(): Promise<void> {
         source: "cli",
       });
       process.stderr.write(
-        `[kolv] ${pack.mode} pack: ~${pack.packTokens} tokens (local estimate, not model usage)\n`
+        `[kolv] ${pack.mode} pack: ~${pack.packTokens} tokens (local estimate, not model usage), retrieval=${pack.retrieval}\n`
       );
       process.stdout.write(pack.content);
     } finally {
@@ -690,6 +800,8 @@ async function main(): Promise<void> {
     const vaultDir = path.resolve(
       parsed.values.get("--vault") ?? parsed.positionals[0] ?? process.env.KOLV_VAULT ?? process.cwd()
     );
+    const release = parsed.booleans.has("--warm") ? await warmSourceEncoder() : undefined;
+    if (release) process.stdin.once("close", release);
     await startKolvMcpStdio(vaultDir);
     return;
   }
@@ -707,7 +819,9 @@ async function main(): Promise<void> {
       }
     }
     const vaultDir = parsed.values.get("--vault");
+    const release = parsed.booleans.has("--warm") ? await warmSourceEncoder() : undefined;
     const { url, server } = await startKolvServer({ port, vaultDir });
+    if (release) server.once("close", release);
 
     const shutdown = () => {
       server.close(() => process.exit(0));
@@ -745,19 +859,27 @@ function printHelp(): void {
 Kolv — The Local-First AI Knowledge Compiler
 
 Usage:
-  kolv serve [--port 4789] [--vault <dir>]            Start the flagship Web UI & API server
+  kolv serve [--port 4789] [--vault <dir>] [--warm]   Start the Web UI & API server
+  kolv pack-stream [--vault <dir>] [--warm]           Read brief JSONL tasks from stdin. --warm keeps MiniLM loaded
   kolv attach [dir] [--vault <dir>] [--provider <p>]  Use local models by default; compile repo, wire MCP & CLAUDE.md
   kolv drift [dir] [--vault <dir>] [--base <git-ref>] Check which compiled wiki pages drifted after git changes
   kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] Mine Git bug-pattern hotspots or AI sessions into Review Inbox
   kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept] Deep-compile a specific subsystem (invariants, churn & audit checklist)
   kolv pack "<task>" [--vault <dir>] [--mode brief|full] [--budget N] [--format claude|cursor|agents] Source hints or full wiki context
+            [--intent "<English description>" [--symbols "Class.method,other"]]  Optional search hints
+            [--retrieval auto|semantic|lexical|rerank]    Rerank reads current documentation for up to 20 candidates
+  kolv index-semantic [--vault <dir>]    Build a private local index after installing the optional MiniLM encoder
+  kolv learn-history <repo> [--vault <dir>] [--commits 500]   Learn local associations for pack or pack-stream --history
+  kolv forget-history <repo> [--vault <dir>]          Delete this vault's project history index
+  kolv related "<task>" [--vault <dir>]              List up to three files from local history
   kolv excerpt <relative-path:line> [--vault <dir>]   Read up to 16 current lines from an accepted declaration
+  kolv trace <relative-path:line> [--depth 1..3] [--history] [--vault <dir>]  Show upstream and downstream static calls
   kolv watch [dir] [--vault <dir>]                    Silently watch files & auto-merge clean updates (halt only on conflicts)
   kolv init [dir] [--schema personal|codebase] [--no-git] Initialize a new local Markdown vault
   kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] [--auto-accept] Only auto-accept clean proposals
   kolv review [--accept <id> [--force] | --reject <id>] Inspect or approve pending diff proposals
   kolv search <query> [--vault <dir>]                 Search compiled wiki pages via SQLite FTS5
-  kolv mcp [vaultDir | --vault <dir>]                 Start stdio MCP server for AI coding agents
+  kolv mcp [vaultDir | --vault <dir>] [--warm]        Start stdio MCP server for AI coding agents
 `);
 }
 

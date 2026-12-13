@@ -2,6 +2,8 @@
 
 This suite separates three questions. Does a hint name the correct declaration? How long is the hint? Do coding clients solve the same task with less time or fewer tokens when given the hint?
 
+See the [optional local model comparison](semantic/README.md) and [historical GitHub issue replays](history/README.md) for separate transfer and repair experiments.
+
 ## Reproduce the retrieval check
 
 Use a disposable Linux environment with Git, Node 24, pnpm 9 and a current Python 3.11 patch release with tar extraction filters. Run from the repository root.

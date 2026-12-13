@@ -224,8 +224,8 @@ def main():
         and len(Counter(x["repo"] for x in controls.values())) == 10
     )
     result = {}
-    for folder in ("prior", "packs"):
-        if folder == "prior" and not (OUT / folder).exists():
+    for folder in ("prior", "packs", "semantic", "auto"):
+        if folder != "packs" and not (OUT / folder).exists():
             continue
         result[folder] = retrieval(controls, folder)
         print(folder, {k: v for k, v in result[folder].items() if k != "tasks"})
@@ -247,6 +247,15 @@ def main():
             raise ValueError("More tasks received misleading locations")
         if any(t["candidates"] > 3 for t in result["packs"]["tasks"].values()):
             raise ValueError("Too many locations in a brief hint")
+        if "auto" in result:
+            auto = result["auto"]["all"]
+            if (
+                auto["top3"] < now["top3"]
+                or auto["answered"] - auto["top3"] > goal["max_wrong_suggestions"]
+            ):
+                raise ValueError(
+                    "Automatic semantic fallback worsened the lexical baseline"
+                )
     if opts.paired or opts.replay:
         records = merged(controls)
         result["clients"] = summarize(records)

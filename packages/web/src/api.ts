@@ -315,6 +315,7 @@ export type HarnessFormat = "markdown" | "claude" | "cursor" | "agents";
 
 export interface ContextPackResult {
   mode: "brief" | "full";
+  retrieval?: "lexical" | "intent" | "semantic";
   task: string;
   format: HarnessFormat;
   language: "zh" | "en";
@@ -552,7 +553,7 @@ export const api = {
   },
   buildContextPack: (
     vaultId: string,
-    payload: { task: string; maxTokens: number; language: "zh" | "en"; format: HarnessFormat }
+    payload: { task: string; maxTokens: number; language: "zh" | "en"; format: HarnessFormat; mode?: "brief" | "full"; retrieval?: "auto" | "semantic" | "lexical"; intent?: { description: string; symbols?: string[] } }
   ) =>
     req<ContextPackResult>(`/api/memory/context-pack?vault=${encodeURIComponent(vaultId)}`, {
       method: "POST",

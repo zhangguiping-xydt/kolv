@@ -54,6 +54,21 @@ jobs:
           pnpm bench:repair
           pnpm bench:repair --locations
 
+      - name: Check optional CPU retrieval on 50 behavior tasks
+        if: matrix.node-version == 24 && vars.KOLV_LOCAL_MODELS == 'true'
+        env:
+          KOLV_MODEL_HOME: ${{ runner.temp }}/kolv-models
+          KOLV_BENCH: ${{ runner.temp }}/kolv-semantic
+          KOLV_BENCH_RERANK: '1'
+        run: |
+          python3 scripts/setup-semantic.py --rerank
+          python3 scripts/ab/semantic.py prepare
+          node scripts/ab/index-sources.mjs
+          node scripts/ab/semantic.mjs
+          python3 scripts/ab/semantic.py score
+          node scripts/ab/negative.mjs
+          node scripts/ab/fresh-history.mjs
+
       - name: Verify npm publishable tarballs exclude test artifacts
         run: |
           node scripts/stage-cli-bundle.mjs

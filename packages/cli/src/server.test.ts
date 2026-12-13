@@ -19,6 +19,7 @@ test("CLI and HTTP can expand short hints on demand without adding source to the
   const root = path.join(dir, "vault");
   fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, "work.py"), "def fetch_invoice():\n    return 987654\n");
+  fs.writeFileSync(path.join(project, "entry.py"), "from work import fetch_invoice\ndef bill(): return fetch_invoice()\n");
   const vault = new KolvVault(root);
   vault.init({ schema: "codebase", autoGitCommit: false });
   try {
@@ -30,11 +31,32 @@ test("CLI and HTTP can expand short hints on demand without adding source to the
   const hint = cli("pack", "fetch_invoice", "--budget", "400");
   assert.match(hint, /work\.py:1/);
   assert.doesNotMatch(hint, /987654/);
+  assert.match(cli("pack", "如何取回账单", "--intent", "Retrieve a bill", "--symbols", "fetch_invoice"), /work\.py:1/);
+  assert.throws(() => cli("pack", "test", "--symbols", "fetch_invoice"));
   assert.match(cli("excerpt", "work.py:1"), /987654/);
+  assert.equal(JSON.parse(cli("trace", "work.py:1", "--depth", "1")).edges[0].caller, "entry.py:2");
+  assert.throws(() => cli("trace","work.py:1","--depth","0"));
+  const lines = execFileSync(process.execPath, [cliEntry, "pack-stream", "--vault", root], {
+    encoding: "utf8", stdio: "pipe", input: "oops\n" + "x".repeat(10000) + '\n{"task":"fetch_invoice"}\n',
+  }).trim().split("\n").map(line => JSON.parse(line));
+  assert.ok(lines[0].error && lines[1].error);
+  assert.match(lines[2].content, /work\.py:1/);
   assert.match(cli("pack", "fetch_invoice", "--mode", "full"), /Compiled Context Pack/);
   assert.throws(() => cli("pack", "fetch_invoice", "--mode", "other"));
   const { server, url } = await startKolvServer({ port: 0, host: "127.0.0.1", vaultDir: root });
   try {
+    const search = (symbols: string[]) => fetch(new URL("/api/memory/context-pack?vault=workspace", url), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ task: "如何取回账单", intent: { description: "Retrieve a bill", symbols } }),
+    });
+    assert.match(await (await search(["fetch_invoice"])).text(), /work\.py:1/);
+    assert.equal((await search(["../bad"])).status, 400);
+    const trace = (depth: number) => fetch(new URL("/api/memory/call-chain?vault=workspace", url), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ location: "work.py:1", depth }),
+    });
+    assert.match(await (await trace(2)).text(), /entry\.py:2/);
+    assert.equal((await trace(5)).status, 400);
     const result = await fetch(new URL("/api/citation-preview?vault=workspace", url), {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ indexed: true, location: "work.py:1" }),

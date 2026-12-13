@@ -8,13 +8,14 @@ import { z } from "zod";
 import {
   KolvVault,
   appendTelemetryEvent,
-  buildContextPack,
+  buildContextPackAsync,
   detectLinkedGitRepos,
   estimateTokens,
   estimateVaultRawTokens,
   inspectSubsystemDeep,
   mineGitHotspots,
   readIndexedSource,
+  traceSourceCalls,
 } from "@kolv/core";
 
 const MAX_NEIGHBORS = 50;
@@ -291,22 +292,35 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
   server.registerTool(
     "kolv_get_context_pack",
     {
-      description: "Get short source hints for code tasks. Pass a returned path:line as task with mode=source to read up to 16 current lines. Use mode=full for architecture and ADRs.",
+      description: "Get short source hints. Pass a returned path:line as task with mode=trace for static callers and callees or mode=source for 16 current lines. Use mode=full for architecture and ADRs.",
       inputSchema: {
         task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
-        mode: z.enum(["brief", "full", "source"]).optional(),
+        intent: z.object({
+          description: z.string().trim().min(1).max(512),
+          symbols: z.array(z.string().regex(/^[\w$#.]{1,160}$/)).max(3).optional(),
+        }).optional().describe("For non-English brief tasks, supply an English behavioral paraphrase and up to three likely identifiers in order of confidence. Omit uncertain names. No paths or code."),
+        mode: z.enum(["brief", "full", "source", "trace"]).optional(),
+        useHistory: z.boolean().optional().describe("Include learned file hints in brief mode or coChanges in trace mode."),
+        depth: z.number().int().min(1).max(3).optional(),
+        retrieval: z.enum(["auto", "semantic", "lexical"]).optional().describe("Auto preserves existing source hits. Semantic prioritizes local vectors when indexed."),
         maxTokens: z.number().int().min(300).max(16000).optional().describe("Estimated tokens. Brief defaults to 400, full to 3000."),
         language: z.enum(["en", "zh"]).optional().describe("Output framing language ('en' or 'zh')"),
         format: z.enum(["markdown", "claude", "cursor", "agents"]).optional().describe("Target agent format"),
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ task, maxTokens, language, format, mode }) => {
+    async ({ task, maxTokens, language, format, mode, intent, retrieval, depth, useHistory }) => {
       try {
+        if (mode === "trace") {
+          return { content: [{ type: "text", text: JSON.stringify(traceSourceCalls(vault, task, depth, useHistory)) }] };
+        }
         if (mode === "source") {
           return { content: [{ type: "text", text: JSON.stringify(readIndexedSource(vault, task)) }] };
         }
-        const pack = buildContextPack(vault, {
+        const pack = await buildContextPackAsync(vault, {
+          intent,
+          useHistory,
+          retrieval,
           task,
           mode,
           maxTokens,

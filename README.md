@@ -91,7 +91,7 @@ node "$cli" pack "Where do we retry a file upload after a timeout?" --vault "$va
 
 For an indexed project, code questions default to brief mode. Include a symbol name or describe the behavior in English or Chinese. Kolv suggests up to three declarations with matching identifiers, or asks you to search when confidence is low. A brief budget of 300–500 estimated tokens is a ceiling. Short answers stay short.
 
-Use the returned declaration location in place of the example below. Only the preview reads current source, up to 16 lines. Architecture and onboarding queries default to full mode. Without a mode, an explicit budget of 600 or more also selects full mode.
+Use the returned declaration location in place of the example below. Standard lookups use the snapshot. A preview reads up to 16 current lines. Architecture and onboarding queries default to full mode. Without a mode, an explicit budget of 600 or more also selects full mode.
 
 ```bash
 node "$cli" excerpt src/upload.ts:42 --vault "$vault"
@@ -100,9 +100,37 @@ node "$cli" pack "Project architecture" --mode full --budget 3000 --vault "$vaul
 
 In the UI select **Locate**, then **Preview**. With MCP, call `kolv_get_context_pack` with `mode=source` and the returned `path:line` as `task`, or use `mode=full` for background. Recompile after code changes or upgrades. Check the accepted `wiki/*-source-locations.md` snapshot for missing results. It indexes common JS/TS, Python, Go and Rust declarations heuristically, up to 256 KiB and 256 declarations per file and 2,048 declarations per project. Review paths, identifiers and source previews before sharing.
 
-For behavior-only queries, Kolv can match terms from adjacent documentation in English or Chinese. Source location pages store up to 12 terms per declaration from a fixed vocabulary. Raw documentation stays out of these fields. In crowded flat packages an additional bounded pass reads up to 512 root JS/TS scripts (16 KiB each) for declarations only.
+For behavior-only queries, Kolv can match terms from adjacent documentation in English or Chinese. Source location pages store up to 12 terms per declaration from a fixed vocabulary. Raw documentation stays out of these fields. In crowded flat packages an additional bounded pass reads up to 512 JS/TS scripts, prioritizing root files (16 KiB each) for source indexing.
 
-The [100-task repair and 30-query lookup benchmarks](scripts/ab/README.md) measure retrieval, prompt length and CLI usage separately. Vault compression alone does not measure model savings.
+### Trace calls and learn local business terminology
+
+Replace the example with an accepted declaration. Python, JS and TS support a subset of static imports. Each edge identifies the caller, call line and callee. With MCP use `kolv_get_context_pack` with `mode=trace`, a returned `path:line` as `task` and `depth=2`.
+
+```bash
+node "$cli" trace src/upload.ts:42 --depth 2 --vault "$vault"
+node "$cli" learn-history /path/to/project --vault "$vault"
+node "$cli" related "refund review" --vault "$vault"
+node "$cli" pack "refund review" --history --vault "$vault"
+node "$cli" trace src/upload.ts:42 --history --vault "$vault"
+```
+
+History is opt-in and requires one accepted Git project per vault. Refresh the local associations with `learn-history` after changes. It reads up to 500 first-parent non-merge commits by default. Clear the index with `forget-history /path/to/project --vault "$vault"`. Treat `coChanges` as suggestions based on past edits.
+
+Compilation reuses unchanged declaration and call records. With the optional model installed, `index-semantic` encodes only new descriptions. Pass `--warm` to `mcp`, `serve` or `pack-stream` to load MiniLM at startup and keep it resident. Startup still incurs the model load. See [usage, privacy and evaluation](scripts/ab/chain/README.md).
+
+### Optional local multilingual search
+
+Use Python 3.11 in the source workspace and a vault with accepted source locations. Installation is explicit. Rebuild the private index outside the vault after recompiling.
+
+```bash
+python3 scripts/setup-semantic.py --rerank
+node "$cli" index-semantic --vault "$vault"
+node "$cli" pack "如何按条件批量撤销待处理记录" --vault "$vault" --retrieval rerank
+```
+
+The default `auto` policy keeps existing lexical hits and uses vectors when hits are missing or an English paraphrase is supplied. Use `semantic` to prioritize vectors with abstention. Use `rerank` to score current documentation for up to 20 candidates locally. MCP and HTTP accept a caller-supplied `intent.description` and up to three `intent.symbols`. Kolv makes no assistant request to generate them.
+
+The [100-task repair and 30-query lookup benchmarks](scripts/ab/README.md) measure retrieval, prompt length and CLI usage separately. See also [50 multilingual tasks on ten packages](scripts/ab/semantic/README.md) and [seven historical issue pairs](scripts/ab/history/README.md). Vault compression alone does not measure model savings.
 
 ---
 
