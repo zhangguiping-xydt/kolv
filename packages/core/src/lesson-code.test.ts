@@ -585,3 +585,43 @@ test("an unscoped lesson needs a matching topic and hints require agreement acro
   assert.equal(read("plan.py#plan plan=annual").lessons.length, 1);
   assert.equal(read("Invoice redelivery ledger.py#post_receipt\nwhen: plan=annual").lessons.length, 0);
 });
+
+test("regression evidence follows live imports through aliases and cycles without binding siblings", async (t) => {
+  const { v, file, index } = await setup(t);
+  const write = (name: string, body: string) => fs.writeFileSync(path.join(path.dirname(file), name), body);
+  const entry = "from plan import plan as compute\ndef post_receipt():\n    return compute()\n";
+  const rule = "def points():\n    return 10\n";
+  write("ledger.py", entry);
+  write("plan.py", "from rate import points\ndef plan():\n    return points()\n");
+  write("rate.py", rule);
+  write("second.py", "def plan():\n    return 20\n");
+  write("test_points.py", "def test_points(): pass\n");
+  await index();
+  const check = (test = "test_points.py::test_points") =>
+    v.lessonCodeRevision().regression(["ledger.py#post_receipt"], test);
+  const first = check()!;
+  assert.deepEqual(
+    first.calls.map((c) => c.to),
+    ["plan.py#plan", "rate.py#points"],
+  );
+  write("rate.py", "def sibling(): return 7\n" + rule);
+  assert.deepEqual(check(), first);
+  write("rate.py", rule.replace("10", "20"));
+  assert.notEqual(check()!.calls[1].digest, first.calls[1].digest);
+  write("rate.py", "from ledger import post_receipt\ndef points(): return post_receipt()\n");
+  assert.deepEqual(
+    check()!.calls.map((c) => c.to),
+    ["plan.py#plan", "rate.py#points", "ledger.py#post_receipt"],
+  );
+  write("ledger.py", entry.replace("from plan", "from second"));
+  assert.deepEqual(
+    check()!.calls.map((c) => c.to),
+    ["second.py#plan"],
+  );
+  write("ledger.py", entry.replace("post_receipt()", "post_receipt(compute)"));
+  assert.deepEqual(check()!.calls, []);
+  assert.equal(check("../test_points.py::test_points"), undefined);
+  assert.equal(check("ledger.py::test_points"), undefined);
+  fs.unlinkSync(path.join(path.dirname(file), "test_points.py"));
+  assert.equal(check(), undefined);
+});

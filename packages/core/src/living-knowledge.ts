@@ -10,7 +10,7 @@ import {
   type LessonConditions,
 } from "./lesson-conditions.js";
 import { recordLookup } from "./usage-study.js";
-import type { CodeRevision } from "./lesson-code.js";
+import type { CodeRevision, Regression } from "./lesson-code.js";
 import { LOCATION_TAG } from "./source-locations.js";
 import { businessTerms, matchedTerms, termKey as normalize, type BusinessTerm } from "./business-terms.js";
 import type { Contradiction, ReviewProposal, WikiPage } from "./types.js";
@@ -243,13 +243,14 @@ type Lesson = {
   agent: string;
   bindings: { slug: string; digest: string }[];
   files: { file: string; digest: string }[];
+  regression?: Regression;
   aliases: string[];
   learnedAliases?: BusinessTerm[];
 };
 function validAlias(s: string) {
   return /^[\p{L}\p{N}][\p{L}\p{N} ._/-]{2,79}$/u.test(s) && safe(s) === s;
 }
-function readLesson(p: Source): Lesson | undefined {
+export function readLesson(p: Source): Lesson | undefined {
   if (!p.tags.includes(LESSON)) return;
   const body = p.body.replace(/\r\n/g, "\n");
   const [, topic, solution, verification, agent] =
@@ -260,12 +261,17 @@ function readLesson(p: Source): Lesson | undefined {
     files: Lesson["files"] = [],
     aliases: string[] = [];
   let when: LessonConditions | undefined;
+  let regression: Regression | undefined;
   for (const row of parts[1].trim().split("\n")) {
     const page = /^- \[\[([^\]\n]+)\]\] @ ([a-f0-9]{64})$/.exec(row);
     const file = /^- Code: (.+) @ ([a-f0-9]{64})$/.exec(row);
+    const test = /^- Test: (.+) @ ([a-f0-9]{64})$/.exec(row);
+    const call = /^- Call: ([^>]+) -> ([^>]+) @ ([a-f0-9]{64})$/.exec(row);
     const alias = /^- Alias: (.+)$/.exec(row);
     if (page) bindings.push({ slug: page[1], digest: page[2] });
     else if (file) files.push({ file: file[1], digest: file[2] });
+    else if (test && !regression) regression = { test: test[1], digest: test[2], calls: [] };
+    else if (call && regression) regression.calls.push({ from: call[1], to: call[2], digest: call[3] });
     else if (row.startsWith("- When: ") && !when) {
       try {
         when = parseConditions(JSON.parse(row.slice(8)));
@@ -289,6 +295,7 @@ function readLesson(p: Source): Lesson | undefined {
     solution: safe(solution),
     verification: safe(verification),
     agent: safe(agent),
+    regression,
     bindings,
     files,
     aliases,
@@ -305,6 +312,7 @@ export function stageLesson(
   check?: {
     key: string;
     revisions: Map<string, string>;
+    regression: Regression;
   },
 ) {
   vault.refreshIfStale();
@@ -358,6 +366,14 @@ export function stageLesson(
       if (check && check.revisions.get(file) !== digest) throw new Error("Source changed during the test");
       bindings.push("- Code: " + file + " @ " + digest);
     }
+    if (check) {
+      const { test, digest, calls } = check.regression;
+      if (!matchesRegression(revisionFor, code, check.regression))
+        throw new Error("Regression evidence changed during verification. No lesson staged.");
+      bindings.push("- Test: " + test + " @ " + digest);
+      for (const call of calls)
+        bindings.push("- Call: " + call.from + " -> " + call.to + " @ " + call.digest);
+    }
   }
   const body = [
     "# " + topic,
@@ -409,7 +425,10 @@ export function checkLesson(
   const lesson = readLesson({ slug, body, tags: meta.tags ?? [] });
   const before = parseFrontmatter(original);
   const staged = readLesson({ slug, body: before.body, tags: before.meta.tags ?? [] });
-  if (verifiedRun && lesson?.verification !== staged?.verification)
+  if (
+    (verifiedRun && lesson?.verification !== staged?.verification) ||
+    JSON.stringify(lesson?.regression) !== JSON.stringify(staged?.regression)
+  )
     throw new Error("Preserve the original verification record.");
   if (
     !lesson ||
@@ -421,9 +440,21 @@ export function checkLesson(
   )
     throw new Error("Stale or malformed lesson. Reconfirm its evidence and propose it again.");
 }
+function matchesRegression(revisionFor: CodeRevision, code: string[], expected: Regression) {
+  return JSON.stringify(revisionFor.regression(code, expected.test)) === JSON.stringify(expected);
+}
 function isFresh(lesson: Lesson, pages: WikiPage[], blocked: Set<string>, revisionFor: CodeRevision) {
+  // Older test lessons only recorded a short hash. Rerun learn to establish
+  // a full baseline instead of treating today's dependencies as verified.
+  if (!lesson.regression && /^lesson-test-[a-f0-9]{20}$/.test(lesson.slug)) return false;
   return (
     lesson.files.every(({ file, digest }) => revisionFor(file) === digest) &&
+    (!lesson.regression ||
+      matchesRegression(
+        revisionFor,
+        lesson.files.map((f) => f.file),
+        lesson.regression,
+      )) &&
     lesson.bindings.every(({ slug, digest }) => {
       const p = pages.find((p) => p.slug === slug);
       return !!p && !p.tags.includes(LESSON) && !blocked.has(slug) && revision(p) === digest;
@@ -681,8 +712,9 @@ export function recall(state: KnowledgeState, task: string, when?: LessonConditi
       : undefined;
   const lessons = state.lessons
     .filter((l) => l.slug === selected)
-    .map(({ bindings, files, aliases, learnedAliases, ...lesson }) => ({
+    .map(({ bindings, files, aliases, learnedAliases, regression, ...lesson }) => ({
       ...lesson,
+      ...(regression ? { calls: regression.calls.map(({ from, to }) => ({ from, to })) } : {}),
       ...(learnedAliases ? { learnedAliases: learnedAliases.filter((t) => matchesAlias(t.alias)) } : {}),
       evidence: bindings.map((b) => b.slug),
       ...(files.length ? { code: files.map((f) => f.file) } : {}),
