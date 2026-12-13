@@ -12,7 +12,7 @@
 [![Obsidian 100% 兼容](https://img.shields.io/badge/Obsidian-100%25%20纯%20Markdown-a78bfa?style=flat-square)](./packages/core)
 [![零 Docker](https://img.shields.io/badge/零%20Docker-内置%20node%3Asqlite-38bdf8?style=flat-square)](#系统架构)
 
-[English](./README.md) · **简体中文**
+[English](./README.md) · **简体中文** · [查看 Kolv 生成的源码地图](docs/code-map.md) · [Wiki 同步与审核](docs/wiki-sync.md#中文说明)
 
 ### 本地优先 AI 知识编译器 · 私有版 DeepWiki · 给所有 AI 用的共享外脑
 
