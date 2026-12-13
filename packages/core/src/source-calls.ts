@@ -263,6 +263,35 @@ export function selectRows(files: Iterable<FileFacts>, limit = MAX_SOURCE_LOCATI
   return selected;
 }
 
+// Learning and the compiled call graph must resolve the same import paths.
+// Check all indexed paths before opening any candidate module.
+export function callTarget(
+  file: string,
+  call: Site,
+  hasFile: (file: string) => boolean,
+  hasDeclaration: (file: string, name: string) => boolean,
+  read: (file: string) => FileFacts,
+) {
+  let name = call.name;
+  let paths = targets(file, call.module).filter(hasFile);
+  // Python "from . import worker" binds a module rather than a class.
+  if (file.endsWith(".py") && name.includes(".")) {
+    const [child, method] = name.split(".");
+    const nested = targets(file, call.module + (call.module.endsWith(".") ? "" : ".") + child).filter(
+      hasFile,
+    );
+    if (nested.length && !paths.some((p) => hasDeclaration(p, name))) {
+      paths = nested;
+      name = method;
+    }
+  }
+  if (paths.length !== 1 || paths[0] === file) return;
+  const dest = read(paths[0]);
+  if (name === "default") name = dest.defaultName ?? "";
+  else if (!file.endsWith(".py") && !dest.exports.includes(name.split(".")[0])) return;
+  if (hasDeclaration(paths[0], name)) return { file: paths[0], name };
+}
+
 export function linkCalls(files: Map<string, FileFacts>, rows: string[]): string[] {
   const declarations = new Map<string, string | null>();
   const indexed = new Set<string>();
@@ -279,24 +308,14 @@ export function linkCalls(files: Map<string, FileFacts>, rows: string[]): string
     for (const call of facts.calls) {
       const caller = file + ":" + call.from;
       if (!indexed.has(caller)) continue;
-      let name = call.name;
-      let paths = targets(file, call.module).filter((p) => files.has(p));
-      // Python "from . import worker" binds a module rather than a class.
-      if (file.endsWith(".py") && name.includes(".")) {
-        const [child, method] = name.split(".");
-        const nested = targets(file, call.module + (call.module.endsWith(".") ? "" : ".") + child).filter(
-          (p) => files.has(p),
-        );
-        if (nested.length && !paths.some((p) => declarations.has(p + ":" + name))) {
-          paths = nested;
-          name = method;
-        }
-      }
-      if (paths.length !== 1 || paths[0] === file) continue;
-      const dest = files.get(paths[0])!;
-      if (name === "default") name = dest.defaultName ?? "";
-      else if (!file.endsWith(".py") && !dest.exports.includes(name.split(".")[0])) continue;
-      const callee = declarations.get(paths[0] + ":" + name);
+      const target = callTarget(
+        file,
+        call,
+        (p) => files.has(p),
+        (p, name) => declarations.has(p + ":" + name),
+        (p) => files.get(p)!,
+      );
+      const callee = target && declarations.get(target.file + ":" + target.name);
       if (!callee) continue;
       result.push("  call " + caller + " @" + call.line + " -> " + callee);
       if (result.length >= MAX_CALLS) return result;

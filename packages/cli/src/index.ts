@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   KolvVault,
   learnFromTest,
+  recheckLesson,
   proposeLesson,
   parseConditions,
   recallKnowledge,
@@ -723,6 +724,7 @@ async function main(): Promise<void> {
       "recall",
       "remember",
       "learn",
+      "recheck",
     ].includes(command)
   ) {
     const dir = path.resolve(parsed.values.get("--vault") ?? process.cwd());
@@ -732,6 +734,15 @@ async function main(): Promise<void> {
       vault.init();
       if (command === "index-semantic") {
         console.log(JSON.stringify(await indexSourceSemantics(vault)));
+        return;
+      }
+      if (command === "recheck") {
+        if (parsed.positionals.length !== 2 || parsed.booleans.size ||
+            [...parsed.values.keys()].some((k) => k !== "--vault"))
+          throw new Error("Use recheck <lesson-slug> <original-test> [--vault dir]");
+        const [slug, test] = parsed.positionals;
+        const { staged, proposal: { id, targetSlug, status } } = recheckLesson(vault, process.cwd(), slug, test);
+        console.log(JSON.stringify({ staged, id, targetSlug, status }));
         return;
       }
       if (command === "learn") {
@@ -998,6 +1009,7 @@ Usage:
   kolv study rate ID useful|wrong|stale|miss          Label a recall observation in the same vault
   kolv learn <test_case.py::test_name|case.test.js> [--code file#function] [--topic title] [--solution text]
                  [--agent name] [--vault dir]         Run one trusted local regression and stage a lesson on success
+  kolv recheck <lesson-slug> <original-test> [--vault dir]  Rerun the unchanged local test for review
   kolv remember "<topic>" --solution "<fix>" --verification "<test>"
                  [--evidence slug[,slug]] [--code file[#function][,file]] [--aliases phrase[,phrase]]
                  [--agent <name>] [--slug <slug>] [--vault <dir>]   Stage a verified lesson for review

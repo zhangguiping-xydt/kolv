@@ -117,7 +117,7 @@ kolv recall "Investigate a double charge" --vault "$vault"
 
 - Combine `--code` with `--evidence` as needed. MCP lesson fields `code`, `evidence` and `aliases` are arrays of strings. Supply up to six aliases of 3–80 characters each. Use complete phrases. When multiple lessons match aliases, narrow the query to the canonical topic. Resubmit older lessons to add bindings.
 - Each relative path must uniquely identify a file with an accepted declaration, at most 1 MiB. A plain path binds the full file on disk at that time. Approval and each knowledge state calculation check its SHA-256, reading each bound file once per calculation. Edits including comment changes, removal, ambiguity and unreadable files suspend reuse immediately. Restoring the exact file can make it match again.
-- Only listed files are checked. Keep watching or recompiling ordinary documents. The lesson, aliases, relative paths and digests appear in wiki pages. Check sharing permissions before enabling Git commits or connecting an assistant.
+- Manual lessons check the listed bindings. Test-backed lessons also track the evidence described below. Keep watching or recompiling ordinary documents. The lesson, aliases, relative paths and digests appear in wiki pages. Check sharing permissions before enabling Git commits or connecting an assistant.
 
 ### Recall a lesson under the right conditions
 
@@ -155,10 +155,24 @@ kolv learn ledger.test.cjs --code 'src/ledger.js#settle,src/receipts.js#Receipt.
 kolv review --vault "$vault"
 ~~~
 
-- **Scope**. CLI `remember` and MCP `lesson.code` also accept `file#function`, including `src/ledger.py#Ledger.post`. Use a unique indexed, parseable declaration in Python, JS/TS, Go or Rust. Checks include signatures, decorators, literals and bodies. Moving a function or changing an ordinary standalone comment or a sibling typically preserves the lesson. Missing, ambiguous, changed or unparseable targets suspend reuse. Plain paths still track the entire file. List dependencies such as callers, helpers and global settings separately.
+- **Scope**. CLI `remember` and MCP `lesson.code` also accept `file#function`, including `src/ledger.py#Ledger.post`. Use a unique indexed, parseable declaration in Python, JS/TS, Go or Rust. Checks include signatures, decorators, literals and bodies. Moving a function or changing an ordinary standalone comment or a sibling typically preserves the lesson. Missing, ambiguous, changed or unparseable targets suspend reuse. Plain paths still track the entire file. List additional indexed dependencies explicitly, especially same-file helpers and callers.
 - **Terms**. Compile with `kolv compile terms.md --provider local-heuristic --vault "$vault"` and review the resulting definitions. Use lines such as `Invoice redelivery（重复入账）`, `post_receipt 又称 票据二投` or `Invoice redelivery also known as double charge`. Files named `glossary.json` or `glossary.zh-CN.json` may contain an array of records with exactly two strings, `source` and `target`. Accepted definitions match existing lesson topics or bound symbols. Use `kolv recall "double charge" --details` to check the source and line. Recompile changed documents. Conflicting terms suspend recommendations.
-- **Review**. Provide one pytest node ID or a Node test file with one named test. Install the local test dependencies first. The runner limits time to 120 seconds and output to 2 MiB. Failed, skipped or empty runs and differences in the test or bound files between snapshots produce no proposal. Automatic inference sees tracked changes only. If a single function cannot explain the file diff, the whole file is bound. The test name supplies an initial expectation. Use `--topic` and `--solution` for a clearer explanation. A pass cannot establish full coverage. Only the test identifier and digest accompany the summary. Raw test logs are discarded. The test digest records the verified version, while subsequent freshness checks use the code bindings.
+- **Review**. Provide one pytest node ID or a Node test file with one named test. Install the local test dependencies first. The runner limits time to 120 seconds and output to 2 MiB. Failed, skipped or empty runs and differences in the test or bound files between snapshots produce no proposal. Automatic inference sees tracked changes only. If a single function cannot explain the file diff, the whole file is bound. The test name supplies an initial expectation. Use `--topic` and `--solution` for a clearer explanation. A pass cannot establish full coverage. Kolv discards raw test logs and saves the test identifier, full file digest and resolved cross-file calls with the summary.
 - **Assistants**. Optional `kolv attach . --learn-tests --vault "$vault"` performs the normal attach and updates Kolv instructions in CLAUDE.md and AGENTS.md to recommend `kolv learn` for authorized fixes. This relies on the assistant following the guide. No background session monitoring or global hook is installed. MCP never runs tests. Identical runs reuse the pending, accepted or rejected record. Bulk approval skips test lessons. Check coverage and approve each one with `kolv review --accept ID --vault "$vault"`.
+
+### Recheck a lesson after a dependency changes
+
+For new test-backed lessons, Kolv checks the original test file and follows supported Python and JS/TS imports between indexed functions. A changed test, tracked call or callee suspends reuse. Use `recall --details` for the calls behind a current lesson. Lookup never executes tests.
+
+From the trusted project root, supply the slug from `stale` and the original test ID. Inspect the proposed evidence and replace ID with the returned proposal identifier.
+
+~~~bash
+kolv recheck "$lesson_slug" tests/test_ledger.py::test_duplicate_is_ignored --vault "$vault"
+kolv review --vault "$vault"
+kolv review --accept ID --vault "$vault"
+~~~
+
+A changed test file requires a fresh `learn` and review. The same applies to older generated lessons without a complete baseline. Static analysis can miss dynamic calls, unindexed dependencies and configuration. See the [technical roadmap, research references and reproducible checks](docs/lesson-revalidation.md).
 
 ### Attach a local codebase
 

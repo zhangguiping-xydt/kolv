@@ -1,10 +1,32 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { stripCommentsPreserveLines } from "./codebase-analyzer.js";
 import { functionRevisions } from "./function-revision.js";
-import { parseDeclaration } from "./source-calls.js";
+import { isTestFilePath } from "./language-profiles.js";
+import { callTarget, extractFileFacts, parseDeclaration, type FileFacts } from "./source-calls.js";
 import { LOCATION_TAG, isLocationSource } from "./source-locations.js";
 import type { WikiPage } from "./types.js";
+
+export function regressionTest(test: string) {
+  const [file] = test.split("::");
+  const py = /^[\w./-]+\.py(?:::\w+)?::test_\w+$/.test(test);
+  if (
+    test.length > 180 ||
+    !/^[\w][\w./-]*$/.test(file) ||
+    file.split("/").some((p) => p.startsWith(".") || !p) ||
+    !isTestFilePath(file) ||
+    !(py || /^[\w./-]+\.[cm]?js$/.test(test))
+  )
+    return;
+  return { file, py };
+}
+
+export type Regression = {
+  test: string;
+  digest: string;
+  calls: { from: string; to: string; digest: string }[];
+};
 
 // A symbol must be unique in both the accepted index and the live source.
 function indexedRoots(pages: WikiPage[], origins: Set<string>, symbols: Map<string, string | null>) {
@@ -98,6 +120,68 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
       failed.add(file);
     }
   };
-  return Object.assign(revision, { symbols, locations });
+
+  // Follow outgoing imports in the current sources. A callee supports a
+  // claim but must never become another subject that can trigger recall.
+  const modules = new Map<string, FileFacts>();
+  const tests = new Map<string, string>();
+  function regression(code: string[], test: string): Regression | undefined {
+    const spec = regressionTest(test);
+    if (!spec || !code.length || !revision(code[0])) return;
+    const root = seen.get(code[0].split("#")[0])!.realRoot;
+    const index = indexed!;
+    const visited = new Set<string>();
+    const read = (file: string) => {
+      visited.add(file);
+      if (visited.size > 32 || !revision(file, root)) throw new Error("Unavailable dependency");
+      if (!modules.has(file)) {
+        const ext = path.extname(file).toLowerCase();
+        const text = new TextDecoder("utf8", { fatal: true }).decode(seen.get(file)!.data);
+        modules.set(file, extractFileFacts(file, ext, stripCommentsPreserveLines(text, ext, true), text));
+      }
+      return modules.get(file)!;
+    };
+    try {
+      const key = JSON.stringify([root, spec.file]);
+      if (!tests.has(key)) {
+        const current = snapshot(root, spec.file);
+        if (!current) return;
+        tests.set(key, current.digest);
+      }
+      const calls: Regression["calls"] = [];
+      // Set iteration visits newly added callees once, including in cycles.
+      const pending = new Set(code);
+      for (const from of pending) {
+        if (!revision(from, root)) return;
+        const file = from.split("#")[0];
+        if (!/\.(?:py|[jt]sx?|[mc]js)$/i.test(file)) continue;
+        const line = locations.get(from)?.line;
+        const targets = new Set<string>();
+        for (const call of read(file).calls) {
+          if (line !== undefined && call.from !== line) continue;
+          const target = callTarget(
+            file,
+            call,
+            (p) => index.get(p)?.roots.has(root) ?? false,
+            (p, name) => index.get(p)?.counts.has(name) ?? false,
+            read,
+          );
+          if (target) targets.add(target.file + "#" + target.name);
+        }
+        for (const to of [...targets].sort()) {
+          const digest = revision(to, root);
+          if (!digest || calls.length >= 32) return;
+          calls.push({ from, to, digest });
+          pending.add(to);
+        }
+      }
+      return { test, digest: tests.get(key)!, calls };
+    } catch {
+      // Missing tests, unreadable dependencies and incomplete traversals
+      // cannot establish that the original evidence still holds.
+      return;
+    }
+  }
+  return Object.assign(revision, { symbols, locations, regression });
 }
 export type CodeRevision = ReturnType<typeof codeRevisions>;

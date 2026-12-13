@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { functionRevisions } from "./function-revision.js";
-import { isTestFilePath } from "./language-profiles.js";
-import { snapshot } from "./lesson-code.js";
+import { regressionTest, snapshot } from "./lesson-code.js";
 import { lessonConditions, type LessonConditions } from "./lesson-conditions.js";
-import { stageLesson } from "./living-knowledge.js";
+import { readLesson, stageLesson } from "./living-knowledge.js";
+import { parseFrontmatter } from "./markdown.js";
 import { redactSecrets } from "./memory-distiller.js";
 import { localGit } from "./project-history.js";
 import { isLocationSource } from "./source-locations.js";
@@ -126,17 +126,51 @@ export interface LearnTestOptions {
 }
 
 export function learnFromTest(vault: KolvVault, options: LearnTestOptions) {
+  return verify(vault, options);
+}
+
+function testSlug(root: string, test: string, when?: LessonConditions) {
+  return "lesson-test-" + hash(JSON.stringify(when ? [root, test, when] : [root, test])).slice(0, 20);
+}
+
+// Require the user to name the trusted local test. A wiki page alone must
+// never choose a file to execute, even if the lesson was previously reviewed.
+export function recheckLesson(vault: KolvVault, root: string, slug: string, test: string) {
+  vault.refreshIfStale();
+  const page = vault.getPage(slug);
+  const prior = page && readLesson(page);
+  if (
+    !page ||
+    !prior?.regression ||
+    prior.bindings.length ||
+    prior.regression.test !== test ||
+    slug !== testSlug(fs.realpathSync(root), test, prior.when)
+  )
+    throw new Error("Use the accepted test lesson slug, original project and original test ID.");
+  return verify(
+    vault,
+    {
+      root,
+      test,
+      topic: prior.topic,
+      solution: prior.solution,
+      when: prior.when,
+      agentName: prior.agent,
+      code: prior.files.map((f) => f.file),
+    },
+    { digest: prior.regression.digest, content: page.rawMarkdown, aliases: prior.aliases },
+  );
+}
+
+function verify(
+  vault: KolvVault,
+  options: LearnTestOptions,
+  prior?: { digest: string; content: string; aliases: string[] },
+) {
   const root = fs.realpathSync(options.root);
   const test = checkedName(options.test);
-  const [file] = test.split("::");
-  const py = /^[\w./-]+\.py(?:::\w+)?::test_\w+$/.test(test);
-  if (
-    !/^[\w][\w./-]*$/.test(file) ||
-    file.split("/").some((p) => p.startsWith(".") || !p) ||
-    !isTestFilePath(file) ||
-    !(py || /^[\w./-]+\.[cm]?js$/.test(test))
-  )
-    throw new Error("Use a relative pytest file::test_name or Node .test.js file");
+  const spec = regressionTest(test);
+  if (!spec) throw new Error("Use a relative pytest file::test_name or Node .test.js file");
   vault.refreshIfStale();
   const code = [...new Set(options.code ?? inferCode(root))].sort();
   if (!code.length || code.length > 8) throw new Error("Provide 1 to 8 indexed code bindings");
@@ -151,26 +185,54 @@ export function learnFromTest(vault: KolvVault, options: LearnTestOptions) {
         revisions.set(key, digest);
       }
     }
-    const testFile = snapshot(root, file);
-    if (!testFile) throw new Error("Expected a regular local test file up to 1 MiB");
-    return { revisions, testHash: testFile.digest };
+    const regression = revision.regression(code, test);
+    if (!regression)
+      throw new Error(
+        "Cannot verify the test file or its indexed dependencies (up to 32 files and 32 calls).",
+      );
+    for (const { to } of regression.calls) {
+      const file = to.split("#")[0];
+      revisions.set(file, revision(file, root)!);
+    }
+    return { revisions, regression };
   };
   const before = capture();
-  const label = run(root, test, py);
+  if (prior && before.regression.digest !== prior.digest)
+    throw new Error("The test file changed. Review its new expectation and use learn for a new claim.");
+  const label = run(root, test, spec.py);
   vault.refreshIfStale();
-  const { revisions, testHash } = capture();
-  if (testHash !== before.testHash || [...revisions].some(([k, v]) => before.revisions.get(k) !== v))
+  const { revisions, regression } = capture();
+  if (
+    JSON.stringify(regression) !== JSON.stringify(before.regression) ||
+    [...revisions].some(([k, v]) => before.revisions.get(k) !== v)
+  )
     throw new Error("Code or test changed during verification. No lesson staged.");
   const topic = options.topic ?? label.slice(0, 120);
   const solution = options.solution ?? "Regression expectation: " + label;
-  const verification = (py ? "pytest " : "node --test ") + test + " passed [" + testHash.slice(0, 12) + "]";
+  const verification =
+    (spec.py ? "pytest " : "node --test ") + test + " passed [" + regression.digest.slice(0, 12) + "]";
   const when = lessonConditions(solution, options.when);
-  const scope = when ? [when] : [];
-  const key = hash(
-    JSON.stringify([topic, solution, testHash, test, code.map((k) => [k, revisions.get(k)]), ...scope]),
+  const slug = testSlug(root, test, when);
+  const current = vault.getPage(slug)?.rawMarkdown ?? "";
+  if (prior && prior.content !== current)
+    throw new Error("Lesson changed during verification. Recheck it again.");
+  let key = hash(
+    JSON.stringify([topic, solution, regression, code.map((k) => [k, revisions.get(k)]), when]),
   ).slice(0, 32);
   const existing = () => vault.getProposal("learn-" + key);
-  const duplicate = existing();
+  let duplicate = existing();
+  // Returning to a previously verified revision after another approval
+  // still needs a review against the current page.
+  if (
+    duplicate &&
+    duplicate.status !== "rejected" &&
+    (duplicate.status === "accepted"
+      ? parseFrontmatter(duplicate.newContent).body.trim() !== parseFrontmatter(current).body.trim()
+      : duplicate.oldContent !== current)
+  ) {
+    key = hash(key + current).slice(0, 32);
+    duplicate = existing();
+  }
   if (duplicate) return { staged: false, proposal: duplicate };
   try {
     const proposal = stageLesson(
@@ -181,12 +243,13 @@ export function learnFromTest(vault: KolvVault, options: LearnTestOptions) {
         verification,
         when,
         code,
-        slug: "lesson-test-" + hash(JSON.stringify([root, test, ...scope])).slice(0, 20),
+        slug,
+        aliases: prior?.aliases,
         agentName: options.agentName ?? "Kolv local test",
         reason:
           "One local test passed. Check its coverage, the selected code and the proposed expectation before reuse.",
       },
-      { key, revisions },
+      { key, revisions, regression },
     );
     return { staged: true, proposal };
   } catch (error) {
