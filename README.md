@@ -12,7 +12,7 @@
 [![Obsidian 100% Compatible](https://img.shields.io/badge/Obsidian-100%25%20Plain%20Markdown-a78bfa?style=flat-square)](./packages/core)
 [![Zero Docker](https://img.shields.io/badge/Zero%20Docker-Built--in%20node%3Asqlite-38bdf8?style=flat-square)](#architecture)
 
-**English** · [简体中文](./README_zh.md)
+**English** · [简体中文](./README_zh.md) · [Explore Kolv's code map](docs/code-map.md) · [How wiki updates work](docs/wiki-sync.md)
 
 ### Local-First AI Knowledge Compiler · Private DeepWiki · Shared Brain for Every AI
 
