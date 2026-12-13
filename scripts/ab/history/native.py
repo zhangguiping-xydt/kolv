@@ -42,19 +42,26 @@ def plan():
     return order
 
 
-def lesson(pr, mode):
+def lesson(pr, mode, discover=False):
     root = LAB / "seed" / pr
     env = dict(PATH=os.environ["PATH"], KOLV_BENCH=str(LAB), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
                PYTHONPATH=str(root / "src"), PYTHONDONTWRITEBYTECODE="1",
                LANG="C.UTF-8", HOME=str(LAB / "empty-home"))
-    result = subprocess.run(["node", str(HERE / "lessons.mjs"), mode, pr], env=env,
-                            text=True, capture_output=True, timeout=120)
+    args = ["node", str(HERE / "lessons.mjs"), mode, pr]
+    task = None
+    if discover:
+        args = ["node", str(HERE / "discover.mjs"), mode, str(LAB / "lesson-vaults" / pr)]
+        if mode == "prepare":
+            args.append(str(root))
+        else:
+            task = ISSUES[pr]["task"]
+    result = subprocess.run(args, env=env, input=task, text=True, capture_output=True, timeout=120)
     if result.returncode:
         raise RuntimeError(f"Lesson {mode} failed at {IDS[pr]}")
     return result.stdout.strip()
 
 
-def prepare():
+def prepare(discover=False):
     REPORT.mkdir(mode=0o700)
     (LAB / "empty-home").mkdir(exist_ok=True)
     setup = []
@@ -83,9 +90,21 @@ def prepare():
                 raise RuntimeError(f"Control mismatch {IDS[pr]}")
             controls.append({k:ctrl[k] for k in ("passed","failed","exit")})
         start = clock()
-        lesson(pr, "prepare")
+        verified = json.loads(lesson(pr, "prepare", discover))
         setup_time = clock()-start
-        brief, detail = lesson(pr, "read"), lesson(pr, "check")
+        brief, detail = lesson(pr, "read", discover), lesson(pr, "check", discover)
+        if discover:
+            report = json.loads(brief)
+            hint = report.get("sourceHint")
+            if hint and (not report.get("conditionMismatch") or report["lessons"]):
+                raise RuntimeError("Hint must not imply reuse")
+            # Grading labels are compared only after retrieval. Never feed them back.
+            targets = {line[6:] for line in (LAB/f"{pr}.src.diff").read_text().splitlines()
+                       if line.startswith("--- a/")}
+            probe = dict(task=IDS[pr], candidates=verified["candidates"],
+                         reused=len(report["lessons"]), withheld=bool(report.get("conditionMismatch")),
+                         hint=bool(hint), fileHit=bool(hint and hint["file"] in targets))
+            save(REPORT/"discovery"/(IDS[pr]+".json"),probe)
         if json.loads(brief)["lessons"] != [
             {k:l[k] for k in ("solution","code")} for l in json.loads(detail)["lessons"]
         ]:
@@ -96,7 +115,8 @@ def prepare():
         print(IDS[pr], "prepared", flush=True)
     save(REPORT / "plan.json", dict(seed=SEED, limit=LIMIT, setup=setup, order=plan(),
         versions={c:subprocess.check_output([c,"--version"], text=True).strip().split()[0 if c=="claude" else 1] for c in CLIENTS},
-        inputs={f.name:sha(f.read_bytes()) for f in [HERE / "issues.json", HERE / "lessons.mjs",
+        inputs={f.name:sha(f.read_bytes()) for f in [HERE / "issues.json", HERE / "seeds.mjs", HERE / "reverse.py",
+              *([HERE/"discover.mjs", HERE/"exploration.py"] if discover else [HERE/"lessons.mjs"]),
               Path(__file__), HERE.parent / "paired.py", HERE.parent / "history.py"]}))
 
 
@@ -127,7 +147,7 @@ def counters(client, output):
         return None
 
 
-def run(task,pr,client,arm,position,control):
+def run(task,pr,client,arm,position,control,discover=False):
     start=clock()
     base=LAB/"releases"/pr
     if (base/"tests").exists() or (base/".git").exists():
@@ -136,11 +156,14 @@ def run(task,pr,client,arm,position,control):
     retrieval=0
     if arm=="kolv":
         t=clock()
-        brief=lesson(pr,"read")
+        brief=lesson(pr,"read",discover)
         retrieval=clock()-t
         if sha(brief.encode())!=control["briefHash"]:
             raise ValueError("Recall changed after setup")
-        prompt+="\n\nKolv 已审核的旧版行为，仅供参考，当前需求优先。\n"+brief
+        if not discover:
+            prompt+="\n\nKolv 已审核的旧版行为，仅供参考，当前需求优先。\n"+brief
+        elif json.loads(brief)["lessons"] or json.loads(brief).get("sourceHint"):
+            prompt+="\n\nKolv 检索结果。sourceHint 仅供定位，请核对当前源码。\n"+brief
     excluded=("ANTHROPIC_","CLAUDE_") if client=="codex" else ("OPENAI_","CODEX_")
     env={k:v for k,v in os.environ.items() if k not in {"PWD","OLDPWD","PYTHONPATH","T","D","P","L","ROOT","LAB","OUT"}
          and not k.startswith(("KOLV_","GITHUB_","GH_",*excluded))}
@@ -149,7 +172,11 @@ def run(task,pr,client,arm,position,control):
         repo=Path(td)/"project"
         shutil.copytree(base,repo)
         t=clock()
-        proc=subprocess.Popen(command(client,prompt),cwd=repo,env=env,stdin=subprocess.DEVNULL,
+        args = command(client,prompt)
+        if discover and client=="claude":
+            pos=args.index("--output-format")+1
+            args[pos:pos+1]=["stream-json","--verbose"]
+        proc=subprocess.Popen(args,cwd=repo,env=env,stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                               start_new_session=True,text=True,errors="replace")
         timeout=False
@@ -186,26 +213,32 @@ def run(task,pr,client,arm,position,control):
              exit=proc.returncode,changed=len(changed),allowed=allowed,tests=verdict,usage=counts,
              seconds=elapsed,cli=wall,retrieval=retrieval,verification=test_time,
              cold=elapsed+(control["setup"] if arm=="kolv" else 0),solved=ok)
-    save(REPORT/"runs"/(client+"-"+task+"-"+arm+".json"),row)
+    name = f"{client}-{task}-{arm}.json"
+    if discover:
+        from exploration import measure
+        save(REPORT/"actions"/name, measure(client,out))
+    save(REPORT/"runs"/name,row)
     print(client,task,arm,round(elapsed,1),counts and counts["total"],ok,flush=True)
 
 
 def pair(item):
     task,client=item["task"],item["client"]
     pr=next(k for k,v in IDS.items() if v==task)
-    control=next(t for t in read(REPORT/"plan.json")["setup"] if t["task"]==task)
+    plan_data=read(REPORT/"plan.json")
+    control=next(t for t in plan_data["setup"] if t["task"]==task)
     for i,arm in enumerate(sorted(["base","kolv"],key=lambda k:k!=item["first"])):
         if not (REPORT/"runs"/(client+"-"+task+"-"+arm+".json")).exists():
-            run(task,pr,client,arm,i+1,control)
+            run(task,pr,client,arm,i+1,control,"discover.mjs" in plan_data["inputs"])
 
 
 if __name__=="__main__":
     ap=argparse.ArgumentParser()
     ap.add_argument("action",choices=["prepare","call-clis"])
     ap.add_argument("--workers",type=int,default=2)
+    ap.add_argument("--discover", action="store_true", help="Prepare a raw-task replay with distractors")
     args=ap.parse_args()
     if args.action=="prepare":
-        prepare()
+        prepare(args.discover)
     else:
         manifest=read(REPORT/"plan.json")
         if manifest["order"]!=plan() or len(manifest["setup"])!=len(ISSUES):

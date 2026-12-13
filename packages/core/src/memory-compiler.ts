@@ -519,6 +519,22 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
       if (hits.length && estimateTokens(content + line) > maxTokens * 0.5) break;
       if (!append(line)) break;
     }
+    // A verified live hint takes precedence over a possibly moved snapshot
+    // declaration. Preserve other candidates and explicit call-chain queries.
+    const hint = knowledge.sourceHint;
+    const renderedHint = hint && content.includes(hint.file + ":" + hint.line + " " + hint.symbol);
+    const first = hits[0];
+    const anchor = first && parseDeclaration(first.body.split("\n", 1)[0]);
+    const sameTarget = renderedHint && anchor?.file === hint.file && anchor.symbol === hint.symbol;
+    if (renderedHint) {
+      hits = hits.flatMap(page => {
+        const body = page.body.split("\n").filter(row => {
+          const d = parseDeclaration(row);
+          return d?.file !== hint.file || d.symbol !== hint.symbol;
+        }).join("\n");
+        return body ? [{...page, body}] : [];
+      });
+    }
     if (hits.length) {
       append(isZh ? "Kolv 编译快照，按需核对当前源码：" : "Kolv snapshot. Check current source as needed:");
       for (const page of hits) {
@@ -532,9 +548,9 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
         });
       }
     }
-    const first = hits[0];
-    const anchor = first && parseDeclaration(first.body.split("\n", 1)[0]);
-    if (anchor && includedPages[0]?.slug === first.slug && (
+    // A matching hint can still anchor a trace, but a moved declaration
+    // must not inherit edges from the old line.
+    if (anchor && (sameTarget ? anchor.line === hint.line : includedPages[0]?.slug === first.slug) && (
       task.match(/[\w$]+/g)?.includes(anchor.symbol.split(".").pop()!) ||
       /调用链|上下游|谁调用|影响范围|\b(?:callers?|callees?|call chain|upstream|downstream)\b/i.test(task)
     )) {
@@ -547,6 +563,7 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
     }
     if (history.length) {
       const listed = new Set(hits.flatMap(p => p.body.split("\n").map(row => parseDeclaration(row)?.file).filter(Boolean)));
+      if (renderedHint) listed.add(hint.file);
       const files = history.filter(file => !listed.has(file)).slice(0, Math.max(0, 3 - listed.size));
       for (const file of files) {
         if (!append((isZh ? "历史相关文件（待核实） " : "Past changes (verify) ") + file)) break;

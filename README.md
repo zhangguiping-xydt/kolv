@@ -132,6 +132,10 @@ kolv recall "Invoice redelivery" --when '{"channel":"online","region":"EU"}' --v
 kolv recall "Invoice redelivery" --when '{"region":"EU","channel":"online"}' --details --vault "$vault"
 ~~~
 
+Kolv can look up the original task without a topic. Try `kolv recall "Ledger.post region=EU channel=online" --vault "$vault"`. A file and function such as `src/ledger.py#Ledger.post` also works. An exact, unique snake_case or camelCase name of at least five characters can match within the accepted index. Code-only reuse requires verified conditions. A literal call preserves argument text. For prose, put `when: region=EU channel=online` on a separate final line. Use `--when` for values with spaces. Avoid sensitive inputs.
+
+When conditions are missing or different, `sourceHint` gives a live file, declaration line and symbol only if all candidates agree on a single current function. Use it for navigation. Check the source before making a change. An ambiguous or stale binding suppresses that hint. Recompile moved declarations before using indexed source previews or call traces. Unindexed code, undeclared business constraints and unrelated dependencies are outside this check.
+
 - Use `--when` with `remember`, `learn`, `recall` and `pack`. Supply one to eight non-sensitive string fields. Keys and values are case-sensitive, key order is irrelevant. Extra, missing or conflicting inputs withhold the lesson. Conditions are stored in local Markdown. Use a different page slug for each scope.
 - MCP proposals accept `lesson.when`. Pass `when` and `details` to `kolv_get_context_pack`, HTTP `POST /api/memory/recall` and pack requests. Use `recallKnowledge(vault, task, "api", { when, details: true })` for the full response, including `verification`, `learnedAliases` and `past`. Ordinary search and fallback answers exclude raw lesson pages.
 - A literal observation such as `fee("EU") returns 10` requires that exact call, even for older lessons. Asking for `fee` or changing arguments withholds it. Kolv compares text without evaluating expressions. Declare other constraints explicitly. Review whether the test supports the scope before accepting a lesson.

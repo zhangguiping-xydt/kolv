@@ -8,8 +8,13 @@ import { KolvVault, learnFromTest, recallKnowledge } from "../../../packages/cor
 const tmp = process.env.PRIVATE_TMP;
 const root = path.join(tmp, "repeat-project");
 const load = (file) => JSON.parse(fs.readFileSync(path.join(tmp, file), "utf8"));
-const initial = load("repeat-fixtures.json");
-const next = load("transfer/repeat-fixtures.json");
+// For discovery, deliberately break the equality between topic and
+// function. The question contains neither the new topic nor a supplied scope.
+const discover = process.argv.includes("--discover");
+const fixtures = (file) =>
+  load(file).map((row) => (discover ? { ...row, name: row.topic, topic: "Regression " + row.id } : row));
+const initial = fixtures("repeat-fixtures.json");
+const next = fixtures("transfer/repeat-fixtures.json");
 const vault = new KolvVault(path.join(tmp, "checked-vault"));
 const call = ({ solution }) => solution.slice(0, solution.lastIndexOf(" returns "));
 const correct = (report, c) =>
@@ -60,12 +65,30 @@ try {
       briefBytes: Buffer.byteLength(JSON.stringify(brief)),
       detailBytes: Buffer.byteLength(JSON.stringify(full)),
     };
+    const ask = (item) => recallKnowledge(vault, "What is the return value of " + call(item) + "?");
+    if (discover) {
+      const absent = recallKnowledge(vault, c.name);
+      const different = ask(other);
+      const hint = (result) =>
+        result.sourceHint?.file + "#" + result.sourceHint?.symbol === c.code && result.sourceHint.line === 1;
+      Object.assign(row, {
+        raw: correct(ask(c), c),
+        withheldMissing: !absent.lessons.length,
+        withheldChanged: !different.lessons.length,
+        locatedMissing: hint(absent),
+        locatedChanged: hint(different),
+      });
+    }
     const file = path.join(root, c.code.split("#")[0]);
     const source = fs.readFileSync(file);
     try {
       fs.writeFileSync(file, source.toString().replace(/\n    /, "\n    return None\n    "));
       const stale = recall(c);
       row.stale = stale.stale.length === 1 && !stale.lessons.length;
+      if (discover) {
+        const result = ask(c);
+        row.rawStale = !result.lessons.length && !result.sourceHint;
+      }
     } finally {
       fs.writeFileSync(file, source);
     }
@@ -75,6 +98,7 @@ try {
     fs.copyFileSync(path.join(tmp, "transfer", "repeat-project", test), path.join(root, copied));
     approve({ ...other, test: copied + "::" + node });
     row.both = correct(recall(c), c) && correct(recall(other), other);
+    if (discover) row.rawBoth = correct(ask(c), c) && correct(ask(other), other);
     outputs.push(row);
   }
   fs.writeFileSync(

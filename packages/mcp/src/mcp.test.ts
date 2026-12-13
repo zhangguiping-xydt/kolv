@@ -86,6 +86,11 @@ test("two independent MCP processes share only approved, still-supported lessons
     assert.match(await scopedQuery("memory","refund"),/use refund branch/);
     assert.match(await scopedQuery("memory","refund",true),/recovery test passed/);
     assert.match(await scopedQuery("brief","refund"),/use refund branch/);
+    for (const mode of ["memory","brief"]) {
+      const inline = (task: string) => reader.callTool({name:"kolv_get_context_pack",arguments:{task,mode}});
+      assert.match(getFirstText(await inline("Ledger replay kind=refund")), /use refund branch/);
+      assert.doesNotMatch(getFirstText(await inline("Ledger replay kind=sale")), /use refund branch/);
+    }
     assert.doesNotMatch(await scopedQuery("full","sale"),/use refund branch/);
     usageStudy(dir, "start");
     const lesson = JSON.parse(await query("memory", true)).lessons[0];

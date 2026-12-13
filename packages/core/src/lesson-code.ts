@@ -7,7 +7,7 @@ import { LOCATION_TAG, isLocationSource } from "./source-locations.js";
 import type { WikiPage } from "./types.js";
 
 // A symbol must be unique in both the accepted index and the live source.
-function indexedRoots(pages: WikiPage[], origins: Set<string>) {
+function indexedRoots(pages: WikiPage[], origins: Set<string>, symbols: Map<string, string | null>) {
   const result = new Map<string, { roots: Set<string>; counts: Map<string, number> }>();
   for (const page of pages) {
     if (!page.tags.includes(LOCATION_TAG)) continue;
@@ -15,6 +15,9 @@ function indexedRoots(pages: WikiPage[], origins: Set<string>) {
     for (const line of page.body.split("\n")) {
       const d = parseDeclaration(line);
       if (!d) continue;
+      for (const name of new Set([d.symbol, d.symbol.split(".").at(-1)!])) {
+        symbols.set(name, symbols.has(name) || roots.length !== 1 ? null : d.file + "#" + d.symbol);
+      }
       let entry = result.get(d.file);
       if (!entry) result.set(d.file, (entry = { roots: new Set(), counts: new Map() }));
       for (const root of roots) entry.roots.add(root);
@@ -67,12 +70,14 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
   let indexed: ReturnType<typeof indexedRoots> | undefined;
   const failed = new Set<string>();
   const seen = new Map<string, ReturnType<typeof snapshot>>();
-  return (binding: string, expectedRoot?: string): string | undefined => {
+  const symbols = new Map<string, string | null>();
+  const locations = new Map<string, { file: string; symbol: string; line: number }>();
+  const revision = (binding: string, expectedRoot?: string): string | undefined => {
     const marker = binding.indexOf("#");
     const file = marker < 0 ? binding : binding.slice(0, marker);
     const symbol = marker < 0 ? undefined : binding.slice(marker + 1);
     if (!isLocationSource(file) || path.isAbsolute(file) || path.posix.normalize(file) !== file) return;
-    indexed ??= indexedRoots(pages, origins);
+    indexed ??= indexedRoots(pages, origins, symbols);
     const entry = indexed.get(file);
     if (entry?.roots.size !== 1 || (symbol !== undefined && entry.counts.get(symbol) !== 1)) return;
     try {
@@ -82,15 +87,17 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
       if (symbol === undefined) return current.digest;
       if (failed.has(file)) return;
       const functions = functionRevisions(path.extname(file).toLowerCase(), current.data, current.digest);
-      const hash = functions.get(symbol)?.digest;
-      if (hash)
-        return createHash("sha256")
-          .update(JSON.stringify(["function-v1", current.realRoot, binding, hash]))
-          .digest("hex");
+      const fn = functions.get(symbol);
+      if (!fn) return;
+      locations.set(binding, { file, symbol, line: fn.line });
+      return createHash("sha256")
+        .update(JSON.stringify(["function-v1", current.realRoot, binding, fn.digest]))
+        .digest("hex");
     } catch {
       // Unreadable, removed, or unparseable. Never downgrade to a whole-file match.
       failed.add(file);
     }
   };
+  return Object.assign(revision, { symbols, locations });
 }
 export type CodeRevision = ReturnType<typeof codeRevisions>;

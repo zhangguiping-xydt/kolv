@@ -454,3 +454,134 @@ test("invalid conditions never turn a scoped query into a general recommendation
     assert.throws(() => recallKnowledge(v, input.topic, "api", { when }), /conditions/);
   }
 });
+
+test("a verified binding navigates to a moved definition without exposing scoped advice", async (t) => {
+  const { v, file, body, read } = await setup(t);
+  const p = proposeLesson(v, {
+    ...input,
+    code: ["ledger.py#post_receipt"],
+    when: { region: "EU", plan: "annual" },
+  });
+  assert.equal(read("post_receipt").sourceHint, undefined);
+  v.acceptProposal(p.id);
+  fs.writeFileSync(file, "\n# note\n" + body);
+  for (const task of [
+    "post_receipt",
+    "ledger.py#post_receipt",
+    "怎么排查重复入账",
+    "post_receipt region=US",
+  ]) {
+    const r = read(task);
+    assert.deepEqual(r.sourceHint, { file: "ledger.py", symbol: "post_receipt", line: 3 });
+    assert.deepEqual(r.requiredKeys, ["plan", "region"]);
+    assert.deepEqual(r.lessons, []);
+    assert.doesNotMatch(JSON.stringify(r), /unique receipt|duplicate skipped|annual|EU|return 123/);
+  }
+  const pack = buildContextPack(v, { task: "post_receipt", mode: "brief" }).content;
+  assert.match(pack, /ledger\.py:3 post_receipt/);
+  assert.equal(pack.match(/ledger\.py:/g)?.length, 1);
+  assert.match((await v.ask("post_receipt")).answer, /ledger\.py:3/);
+  fs.writeFileSync(file, body.replace("123", "124"));
+  assert.equal(read("post_receipt").sourceHint, undefined);
+  assert.equal(read("post_receipt region=EU plan=annual").stale.length, 1);
+});
+
+test("only explicit facts can select a scoped lesson by code without its human topic", async (t) => {
+  const { v, read } = await setup(t);
+  const opts = { ...input, code: ["ledger.py#post_receipt"], when: { region: "EU", plan: "annual" } };
+  v.acceptProposal(proposeLesson(v, opts).id);
+  for (const task of [
+    "ledger.py#post_receipt plan=annual region=EU",
+    "post_receipt region=EU plan=annual",
+    "重复入账 plan=annual region=EU",
+    "怎么检查 post_receipt？\n条件：plan=annual region=EU",
+    "Check Invoice redelivery\nwhen: region=EU plan=annual",
+  ])
+    assert.equal(read(task).lessons[0]?.solution, input.solution, task);
+  for (const task of [
+    "post_receipt region=EU plan=annual region=EU",
+    "post_receipt region=EU plan=annual tier=x",
+    "post_receipt region=EU plan=annual or plan=monthly",
+    "post_receipt region=EU plan=Annual",
+    "not post_receipt region=EU plan=annual",
+    "不是 post_receipt\n条件：region=EU plan=annual",
+    "post_receipt region=EU plan=annual.",
+    "post_receipt region=EU plan=annual secret=something",
+    "other.py#post_receipt region=EU plan=annual",
+    "Xpost_receipt region=EU plan=annual",
+    "post_receipt_old region=EU plan=annual",
+    "other.post_receipt region=EU plan=annual",
+    "post_receipt(2) region=EU plan=annual",
+    "post_receipt region=EU plan=annual\nwhen: region=EU plan=annual",
+  ])
+    assert.deepEqual(read(task).lessons, [], task);
+  assert.equal(
+    recallKnowledge(v, "post_receipt region=EU", "api", { when: { plan: "annual" } }).lessons.length,
+    1,
+  );
+  assert.equal(recallKnowledge(v, "post_receipt region=US", "api", { when: opts.when }).lessons.length, 0);
+});
+
+test("literal questions select the exact call, ignoring names in arguments and rejecting alternatives", async (t) => {
+  const { v, read } = await setup(t);
+  const call = 'post_receipt("Payment replay region=EU")';
+  const code = ["ledger.py#post_receipt"];
+  v.acceptProposal(proposeLesson(v, { ...input, code, solution: call + " returns 2" }).id);
+  v.acceptProposal(
+    proposeLesson(v, { ...input, topic: "Payment replay", code: ["plan.py"], aliases: [] }).id,
+  );
+  assert.equal(read("What is " + call + "?").lessons[0]?.solution, call + " returns 2");
+  for (const task of [
+    "not " + call,
+    call + " or a refund",
+    call + " and post_receipt(3)",
+    call + " region=EU",
+  ])
+    assert.deepEqual(read(task).lessons, [], task);
+  assert.ok(read("post_receipt(1)").sourceHint);
+  assert.equal(read('post_receipt("Payment replay")').lessons.length, 0);
+});
+
+test("an ambiguous index or conflicting subjects cannot pick a lesson by a short reference", async (t) => {
+  const { v, unrelated, index, read } = await setup(t);
+  const lesson = { ...input, code: ["ledger.py#post_receipt"], when: { plan: "annual" } };
+  v.acceptProposal(proposeLesson(v, lesson).id);
+  fs.writeFileSync(unrelated, "class Planner:\n    def post_receipt(self):\n        pass\n");
+  await index();
+  assert.ok(read("post_receipt").ambiguousAlias);
+  assert.equal(read("post_receipt").sourceHint, undefined);
+  assert.equal(read("post_receipt plan=annual").lessons.length, 0);
+  assert.equal(read("ledger.py#post_receipt plan=annual").lessons.length, 1);
+  v.acceptProposal(
+    proposeLesson(v, {
+      ...lesson,
+      topic: "Another plan",
+      aliases: [],
+      code: ["plan.py#Planner.post_receipt"],
+    }).id,
+  );
+  assert.equal(read("Planner.post_receipt plan=annual").lessons[0]?.topic, "Another plan");
+  for (const query of [
+    "Planner.post_receipt and ledger.py#post_receipt",
+    "Invoice redelivery and Planner.post_receipt",
+  ]) {
+    assert.ok(read(query).ambiguousAlias);
+    assert.equal(read(query).sourceHint, undefined);
+  }
+  fs.unlinkSync(unrelated);
+  assert.equal(read("Planner.post_receipt plan=annual").stale.length, 1);
+  assert.equal(read("post_receipt plan=annual").lessons.length, 0);
+});
+
+test("an unscoped lesson needs a matching topic and hints require agreement across scopes", async (t) => {
+  const { v, read } = await setup(t);
+  v.acceptProposal(proposeLesson(v, { ...input, code: ["ledger.py#post_receipt"] }).id);
+  assert.equal(read("post_receipt").lessons.length, 0);
+  assert.ok(read("post_receipt").sourceHint);
+  assert.equal(read("Invoice redelivery").lessons.length, 1);
+  v.acceptProposal(proposeLesson(v, { ...input, code: ["plan.py#plan"], when: { plan: "annual" } }).id);
+  assert.equal(read(input.topic).sourceHint, undefined);
+  assert.equal(read("plan").sourceHint, undefined);
+  assert.equal(read("plan.py#plan plan=annual").lessons.length, 1);
+  assert.equal(read("Invoice redelivery ledger.py#post_receipt\nwhen: plan=annual").lessons.length, 0);
+});

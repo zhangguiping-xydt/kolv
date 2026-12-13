@@ -143,10 +143,22 @@ function EvidenceResults({ vaultId, task, when, setWhen }: EvidenceProps) {
           {result.conditionMismatch ? (
             <div className="space-y-2">
               <p className="text-amber-200">
-                {zh
-                  ? "适用条件不足或不符。仅填写已确认的条件，无法确认时请查看源码。"
-                  : "Conditions missing or different. Use confirmed values only or check the source."}
+                {result.sourceHint && !result.requiredKeys?.length
+                  ? zh
+                    ? "仅匹配源码，请核对经验主题。"
+                    : "Source match only. Check the lesson topic."
+                  : zh
+                    ? "适用条件不足或不符。仅填写已确认的条件，无法确认时请查看源码。"
+                    : "Conditions missing or different. Use confirmed values only or check the source."}
               </p>
+              {result.sourceHint && (
+                <p>
+                  {zh ? "仅供定位" : "Navigation only"} ·{" "}
+                  <code>
+                    {result.sourceHint.file}:{result.sourceHint.line} {result.sourceHint.symbol}
+                  </code>
+                </p>
+              )}
               {!!result.requiredKeys?.length && (
                 <form
                   className="flex flex-wrap items-end gap-2"
@@ -179,7 +191,9 @@ function EvidenceResults({ vaultId, task, when, setWhen }: EvidenceProps) {
             </div>
           ) : result.ambiguousAlias ? (
             <p className="text-amber-200">
-              {zh ? "别名匹配多条经验，请使用完整主题核对。" : "Ambiguous lesson alias. Use the full topic."}
+              {zh
+                ? "经验或函数有歧义，请核对完整主题或路径。"
+                : "Ambiguous lesson or function. Check the full topic or path."}
             </p>
           ) : (
             [result.topics, result.lessons, result.stale, result.past ?? []].every(

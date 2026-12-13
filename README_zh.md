@@ -132,6 +132,10 @@ kolv recall "Invoice redelivery" --when '{"channel":"online","region":"EU"}' --v
 kolv recall "Invoice redelivery" --when '{"region":"EU","channel":"online"}' --details --vault "$vault"
 ~~~
 
+可以直接用需求查找经验。例如 `kolv recall "Ledger.post region=EU channel=online" --vault "$vault"`。也可以写完整的 `src/ledger.py#Ledger.post`。仅写函数名时，支持已审核索引中唯一、至少五个字符的下划线或驼峰标识符。仅凭源码符号复用结论还需要匹配已验证的条件。调用表达式按参数原文核对。长需求可在末尾另起一行写 `条件：region=EU channel=online`。含空格的值请用 `--when`，请勿输入敏感信息。
+
+如果条件缺失或不符，只有在候选经验都指向同一个仍有效的函数时，`sourceHint` 才会给出文件、当前声明行和函数名，供读源码时定位。有歧义或依据过期时暂停提示。若声明已移动，请在使用索引预览、调用链前重新编译。未索引的代码、未声明的业务前提和未绑定的依赖不在校验范围内。
+
 - `remember`、`learn`、`recall`、`pack` 均接受 `--when`。条件是 1 至 8 个非敏感字符串字段，键顺序无关，大小写和值必须精确匹配。缺少或多出字段、参数不符、存在歧义时暂停复用。条件会随经验写入本地 Markdown，请勿填入个人信息或密钥。每种条件使用独立的经验页，指定页名时也要分开。
 - MCP 提交时传 `lesson.when`。查询工具 `kolv_get_context_pack` 的 `mode=memory`、HTTP `POST /api/memory/recall` 和上下文打包可传 `when` 和 `details`。例如 `{"task":"Invoice redelivery","when":{"region":"EU","channel":"online"},"details":true}`。核心 API 用 `recallKnowledge(vault, task, "api", { when, details: true })`。依赖旧版 `verification`、`learnedAliases`、`past` 的代码应显式请求详情。普通搜索与问答回退不会绕过经验匹配。
 - 形如 `fee("EU") returns 10` 的单次结果会自动绑定精确调用。查询 `fee("EU")` 可命中，只查 `fee` 或换参数不会返回这条记录。匹配按文本比较，不执行表达式。其他业务语义需明确提供条件，系统无法推断未声明的约束。使用已授权的本地测试时，请先核对测试本身是否覆盖所声明的范围。

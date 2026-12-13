@@ -49,3 +49,22 @@ python3 scripts/ab/history/native_score.py "$KOLV_BENCH/anonymous" "$KOLV_BENCH/
 Only `anonymous/` and `reverse/` contain the numeric replay records. Each ID corresponds to the position in `issues.json`. Caches and services are shared and uncontrolled. The score keeps failures, separates cache reads from ordinary input and uses a null amount when a client does not report a cost. Client cost estimates cannot confirm invoices. Keep raw temporary directories local. The scorer uses only the Python standard library.
 
 `conditions.mjs` is a separate offline check for trusted function fixtures. Provide the previous private replay's `repeat-fixtures.json`, `repeat-project/` and `transfer/` fixtures under a new `PRIVATE_TMP` and an empty `RESULTS` directory. It records only ordinal IDs, booleans and byte counts. It never calls either client.
+
+## Raw task discovery
+
+Start with another fresh `KOLV_BENCH` after building Kolv. Prepare the pinned issue controls and activate the same Python environment. Every public parent now has three lessons curated for its library, including the earlier anchor and two distractors. The older Flask test was renamed in one release. All three pre-change tests must pass. Approval is simulated. The lookup process gets only the vault and raw task. It receives no target path, topic, condition or grading label. A navigation hint contains no historical solution. If neither a hint nor a conclusion is available the assistant gets the base prompt.
+
+~~~bash
+python3 scripts/ab/history.py prepare
+python3 scripts/ab/history/native.py prepare --discover
+python3 scripts/ab/history/locations.py
+python3 scripts/ab/history/test_exploration.py
+~~~
+
+`locations.py` verifies the frozen response hash, checks the declaration line, and compares the named implementation's Python AST against the upstream fix. Function hits require an actual AST change in a unique non-overload definition with the same qualified name. File hits include any edit to the target file. Neither score measures recall across every edit in a multi-file repair.
+
+The `call-clis` and `reverse.py --call-clis` commands above automatically use the prepared mode. Each command consumes quota. Both arms use the same client settings. Claude Code streams tool events in this mode. Run `native_score.py` on the two folders to recompute totals. Each `actions/` record contains only counters. A missing measurement is null. The Claude Code counts use Read, Glob, Grep and Edit tool requests. The Codex counts use completed command events and file changes. Compound and unclassified shell commands are counted separately. Compare the arms within each client.
+
+A duplicate is the same recognized read or search invocation before an edit or unclassified command. A revisit is a second read of one identified Python file within that window, potentially at a different offset. Events measure requests, including unsuccessful ones. They cannot establish that the assistant read identical lines or wasted time.
+
+Use `conditions.mjs --discover` on a separate disposable copy of the offline function fixtures to assign unrelated lesson titles. The resulting measurements separate literal questions, withheld advice, live navigation and two different verified calls. Private fixtures stay local. These probes do not measure end-to-end private tasks.

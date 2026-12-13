@@ -324,7 +324,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     "kolv_get_context_pack",
     {
       description:
-        "Get source hints. Use mode=memory with a topic and matching when fields for a reviewed conclusion with source. Add details=true for verification and prior claims. Pass a returned path:line with mode=trace for static calls or mode=source for current lines. Use mode=full for architecture.",
+        "Get source hints. Use mode=memory with the original task. A sourceHint is for navigation only. Provide known when fields for scoped lessons. Add details=true for verification and prior claims. Pass a returned path:line with mode=trace for static calls or mode=source for current lines. Use mode=full for architecture.",
       inputSchema: {
         task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
         intent: z.object({

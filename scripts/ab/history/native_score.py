@@ -11,6 +11,7 @@ ARMS = ("base", "kolv")
 TOKENS = ("input", "cacheRead", "cacheWrite", "output")
 COUNTERS = (*TOKENS, "total", "clientUsd")
 TIMERS = ("seconds", "cold", "cli", "retrieval", "verification")
+ACTIONS = ("read", "search", "edit", "other", "duplicates", "fileReads", "revisits")
 
 
 def read(path):
@@ -113,9 +114,19 @@ def audit(folder):
         for arm in ARMS:
             r = read(folder / "runs" / f"{c}-{k}-{arm}.json")
             validate(r, stages[k], 1 if arm == first else 2, k, c, arm)
+            if "discover.mjs" in plan["inputs"]:
+                actions = read(folder / "actions" / f"{c}-{k}-{arm}.json")
+                if actions is not None:
+                    assert set(actions) == set(ACTIONS)
+                    assert all(type(v) is int and v >= 0 for v in actions.values())
+                    assert actions["revisits"] <= actions["fileReads"] <= actions["read"]
+                    assert actions["duplicates"] <= actions["read"] + actions["search"]
+                r["actions"] = actions
             pair.append(r)
         lines[k, c] = pair
     assert len(lines) == 14 and len(list((folder / "runs").iterdir())) == 28
+    if "discover.mjs" in plan["inputs"]:
+        assert len(list((folder / "actions").iterdir())) == 28
     return plan, lines
 
 
@@ -130,6 +141,12 @@ def totals(rows):
     data["withoutCacheReads"] = (
         None if data["missingUsage"] else data["total"] - data["cacheRead"]
     )
+    if "actions" in rows[0]:
+        missing = sum(r["actions"] is None for r in rows)
+        data["missingActions"] = missing
+        data["actions"] = {
+            k: None if missing else sum(r["actions"][k] for r in rows) for k in ACTIONS
+        }
     return data
 
 

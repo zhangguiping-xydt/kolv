@@ -5,7 +5,7 @@ import { explicitProse, type Phase } from "./prose.js";
 import {
   lessonConditions,
   parseConditions,
-  queryConditions,
+  lessonQuery,
   sameConditions,
   type LessonConditions,
 } from "./lesson-conditions.js";
@@ -535,7 +535,7 @@ export function knowledgeState(
   }
   const disputedAliases = new Set<string>();
   const knownAliases = new Set(meanings.keys());
-  const stale: { slug: string; topic: string; aliases: string[]; when?: LessonConditions }[] = [];
+  const stale: Pick<Lesson, "slug" | "topic" | "aliases" | "when" | "files">[] = [];
   for (const p of pages.filter((p) => p.tags.includes(LESSON))) {
     const lesson = readLesson(p);
     if (lesson) {
@@ -559,10 +559,17 @@ export function knowledgeState(
     if (lesson && isFresh(lesson, pages, blocked, revisionFor)) lessons.push(lesson);
     else {
       blocked.add(p.slug);
-      stale.push({ slug: p.slug, topic: p.title, when: lesson?.when, aliases: lesson?.aliases ?? [] });
+      stale.push({
+        slug: p.slug,
+        topic: p.title,
+        when: lesson?.when,
+        aliases: lesson?.aliases ?? [],
+        files: lesson?.files ?? [],
+      });
     }
   }
-  return { topics, lessons, stale, blocked, disputedAliases, knownAliases };
+  const { symbols, locations } = revisionFor;
+  return { topics, lessons, stale, blocked, disputedAliases, knownAliases, symbols, locations };
 }
 export type KnowledgeState = ReturnType<typeof knowledgeState>;
 
@@ -585,28 +592,93 @@ function relevant(query: string, topic: string) {
   const keys = words(t);
   return keys.length >= 2 && keys.every((k) => words(q).includes(k));
 }
+
+// Match complete, case-sensitive identifiers. Look up names against *all*
+// accepted declarations, including those that have no lesson.
+function references(state: KnowledgeState, subject: string, bindings: Set<string>) {
+  const found = new Set<string>();
+  const names = new Set<string>();
+  for (const binding of bindings) {
+    const symbol = binding.slice(binding.indexOf("#") + 1);
+    names.add(symbol);
+    names.add(symbol.split(".").at(-1)!);
+  }
+  const normalized = new Set([...names].map(normalize));
+  let ambiguous = false;
+  const words = subject.match(/[\w$./#-]+/g) ?? [];
+  for (const token of words) {
+    const word = token.endsWith(".") ? token.slice(0, -1) : token;
+    if (bindings.has(word)) {
+      found.add(word);
+      continue;
+    }
+    if (word.includes("#")) {
+      // A wrong file must not fall back to a matching topic or alias.
+      if (names.has(word.slice(word.indexOf("#") + 1))) ambiguous = true;
+      continue;
+    }
+    if (!names.has(word)) {
+      // Reject another owner of a topic that is also a method name.
+      if (word.includes(".") && names.has(word.split(".").at(-1)!) && !normalized.has(normalize(word)))
+        ambiguous = true;
+      continue;
+    }
+    const file = state.symbols.get(word);
+    if (file === null) ambiguous = true;
+    if (!word.includes(".") && (word.length < 5 || !/[_$]|[a-z][A-Z]/.test(word))) continue;
+    if (file && bindings.has(file)) found.add(file);
+  }
+  return { found, ambiguous: ambiguous || found.size > 1 };
+}
+
 export function recall(state: KnowledgeState, task: string, when?: LessonConditions) {
-  const actual = queryConditions(task, when);
-  const topics = state.topics.filter((t) => relevant(task, t.topic)).slice(0, 8);
+  const query = lessonQuery(task, when);
+  const { subject } = query;
+  const topics = state.topics.filter((t) => relevant(subject, t.topic)).slice(0, 8);
   // Matching a fragment, or merely sharing a source page, never establishes
   // the subject of a lesson. Include stale records when resolving collisions.
   const all = [...state.lessons, ...state.stale];
   const names = new Set(all.map((l) => normalize(l.topic)));
-  const terms = matchedTerms(task, new Set([...names, ...state.knownAliases]));
+  const terms = matchedTerms(subject, new Set([...names, ...state.knownAliases]));
   const matchesAlias = (a: string) => terms.has(normalize(a));
   const named = all.filter((l) => matchesAlias(l.topic));
   const byAlias = all.filter((l) => l.aliases.some(matchesAlias));
-  const exact = named.filter((l) => normalize(l.topic) === normalize(task));
-  const candidates = exact.length ? exact : [...new Set([...named, ...byAlias])];
+  const exact = named.filter((l) => normalize(l.topic) === normalize(subject));
+  const bindings = new Set(all.flatMap((l) => l.files.map((f) => f.file).filter((f) => f.includes("#"))));
+  const refs = references(state, subject, bindings);
+  const byCode = all.filter((l) => l.files.some((f) => refs.found.has(f.file)));
+  const identified = exact.length ? exact : [...new Set([...named, ...byAlias, ...byCode])];
+  // A condition for another binding of the same topic cannot override
+  // the explicit source reference in this task.
+  const candidates = byCode.length ? identified.filter((l) => byCode.includes(l)) : identified;
   const ambiguous =
-    !exact.length &&
-    (new Set(candidates.map((l) => normalize(l.topic))).size > 1 ||
-      [...state.disputedAliases].some(matchesAlias));
-  const scoped = candidates.some((l) => l.when);
+    refs.ambiguous ||
+    (byCode.length > 0 && !candidates.length) ||
+    (!exact.length &&
+      (new Set(identified.map((l) => normalize(l.topic))).size > 1 ||
+        [...state.disputedAliases].some(matchesAlias)));
+  const exactSubject =
+    exact.length ||
+    byAlias.some((l) => l.aliases.some((a) => normalize(a) === normalize(subject))) ||
+    refs.found.has(subject) ||
+    refs.found.has(state.symbols.get(subject) ?? "");
+  const actual = query.requireExact && !exactSubject ? null : query.actual;
+  // Code by itself identifies a place to look. Reuse by code requires a
+  // verified condition as well, even if there is only one unscoped lesson.
+  const scoped = identified.some((l) => l.when) || !(named.length || byAlias.length);
   const matches = candidates.filter((l) => (!scoped || !!l.when) && sameConditions(l.when, actual));
   const collision = matches.length > 1;
   const selected = !ambiguous && !collision ? matches[0]?.slug : undefined;
   const withheld = !ambiguous && !collision && candidates.length && !selected;
+  // A hint must be the same, single, live function across every possible
+  // scope. A stale candidate or multiple bindings suppresses the hint.
+  const binding = candidates[0]?.files[0]?.file;
+  const sourceHint =
+    withheld &&
+    binding &&
+    candidates.every((l) => "solution" in l && l.files.length === 1 && l.files[0].file === binding)
+      ? state.locations.get(binding)
+      : undefined;
   const lessons = state.lessons
     .filter((l) => l.slug === selected)
     .map(({ bindings, files, aliases, learnedAliases, ...lesson }) => ({
@@ -625,6 +697,7 @@ export function recall(state: KnowledgeState, task: string, when?: LessonConditi
     ...(withheld
       ? {
           conditionMismatch: true,
+          ...(sourceHint ? { sourceHint } : {}),
           requiredKeys: [...new Set(candidates.flatMap((l) => Object.keys(l.when ?? {})))].sort(),
         }
       : {}),
@@ -710,13 +783,25 @@ export function knowledgeLines(report: ReturnType<typeof recall>, zh: boolean, d
   const lines: string[] = [];
   if (report.conditionMismatch) {
     const keys = report.requiredKeys?.join(", ");
+    const hint = report.sourceHint;
     lines.push(
-      (zh ? "适用条件未确认，请核对源码。" : "Conditions not verified. Check the source.") +
-        (keys ? " (" + keys + ")" : ""),
+      (hint && !keys
+        ? zh
+          ? "仅匹配源码，请核对经验主题。"
+          : "Source match only. Check the lesson topic."
+        : zh
+          ? "适用条件未确认，请核对源码。"
+          : "Conditions not verified. Check the source.") +
+        (keys ? " (" + keys + ")" : "") +
+        (hint ? " " + hint.file + ":" + hint.line + " " + hint.symbol : ""),
     );
   }
   if (report.ambiguousAlias)
-    lines.push(zh ? "别名匹配多条经验，请使用完整主题核对。" : "Ambiguous lesson alias. Use the full topic.");
+    lines.push(
+      zh
+        ? "经验或函数有歧义，请核对完整主题或路径。"
+        : "Ambiguous lesson or function. Check the full topic or path.",
+    );
   for (const t of report.topics) {
     const cite = (e: Evidence) => "[[" + e.slug + "]] L" + e.line;
     const refs = [

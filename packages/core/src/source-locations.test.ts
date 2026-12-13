@@ -18,6 +18,7 @@ import {
   indexSourceSemantics,
   KolvIndexDB,
   KolvVault,
+  proposeLesson,
   readIndexedSource,
   sha256,
 } from "./index.js";
@@ -120,6 +121,19 @@ test("trace follows only approved imported calls, preserves lines and invalidate
   const pack = buildContextPack(vault, { task: "check_order 调用链", language: "zh", maxTokens: 300 });
   assert.match(pack.content, /静态调用 src\/b.py:2 check_order @L3 → src\/c.py:2 validate/);
   assert.ok(pack.packTokens <= 300);
+  vault.acceptProposal(proposeLesson(vault, {
+    topic:"Order review", code:["src/b.py#check_order"], when:{region:"EU"},
+    solution:"check the EU invoice", verification:"regional test",
+  }).id);
+  const brief = () => buildContextPack(vault, {task:"check_order 调用链", language:"zh",maxTokens:300}).content;
+  assert.match(brief(), /静态调用 src\/b.py:2 check_order @L3 → src\/c.py:2 validate/);
+  assert.doesNotMatch(brief(), /EU invoice/);
+  const file = path.join(project,"src/b.py");
+  const source = fs.readFileSync(file,"utf8");
+  fs.writeFileSync(file, "\n"+source);
+  assert.match(brief(), /src\/b.py:3 check_order/);
+  assert.doesNotMatch(brief(), /src\/b.py:2/);
+  fs.writeFileSync(file, source);
   write("src/c.py", "def renamed(): pass\n");
   const edits = await compile(false);
   assert.equal(traceSourceCalls(vault, loc).edges.length, 3);

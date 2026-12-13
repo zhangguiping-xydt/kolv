@@ -20,10 +20,11 @@ def main():
         item["first"] = "kolv" if item["first"] == "base" else "base"
     plan["seed"] += 1
     random.Random(plan["seed"]).shuffle(plan["order"])
+    discover = "discover.mjs" in plan["inputs"]
     for pr, key in native.IDS.items():
         control = next(t for t in plan["setup"] if t["task"] == key)
-        assert native.sha(native.lesson(pr, "read").encode()) == control["briefHash"]
-        native.lesson(pr, "check")
+        assert native.sha(native.lesson(pr, "read", discover).encode()) == control["briefHash"]
+        native.lesson(pr, "check", discover)
     native.REPORT = native.LAB / "reverse"
     target = native.REPORT / "plan.json"
     if target.exists() and native.read(target) != plan:

@@ -64,7 +64,7 @@ function fingerprint(source: string, node: SyntaxNode, owner: string) {
   return digest.digest("hex");
 }
 
-type Functions = Map<string, { digest: string; from: number; to: number } | null>;
+type Functions = Map<string, { digest: string; from: number; to: number; line: number } | null>;
 // Key by verified content, never by path or timestamps. Do not retain source or trees.
 const cache = new Map<string, Functions>();
 export function functionRevisions(extension: string, bytes: Buffer, fileHash: string): Functions {
@@ -75,6 +75,10 @@ export function functionRevisions(extension: string, bytes: Buffer, fileHash: st
   const result: Functions = new Map();
   const overloads = new Map<string, string[]>();
   const text = (n: SyntaxNode) => source.slice(n.from, n.to);
+  // Definitions are visited in source order. Keep only the live line number,
+  // even when a decorator starts earlier or the indexed line has moved.
+  let offset = 0,
+    line = 1;
   tree.iterate({
     enter(ref) {
       if (ref.type.isError) {
@@ -132,11 +136,17 @@ export function functionRevisions(extension: string, bytes: Buffer, fileHash: st
         return;
       }
       header = JSON.stringify([header, overloads.get(symbol)]);
+      while (offset < id.from) if (source[offset++] === "\n") line++;
       result.set(
         symbol,
         result.has(symbol)
           ? null
-          : { digest: fingerprint(source, declaration, header), from: declaration.from, to: declaration.to },
+          : {
+              digest: fingerprint(source, declaration, header),
+              from: declaration.from,
+              to: declaration.to,
+              line,
+            },
       );
     },
   });

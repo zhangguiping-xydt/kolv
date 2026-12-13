@@ -979,7 +979,8 @@ Usage:
   kolv learn-history <repo> [--vault <dir>] [--commits 500]   Learn local associations for pack or pack-stream --history
   kolv forget-history <repo> [--vault <dir>]          Delete this vault's project history index
   kolv related "<task>" [--vault <dir>]              List up to three files from local history
-  kolv recall "<topic>" [--when <JSON>] [--details] [--vault <dir>]
+  kolv recall "<task>" [--when <JSON>] [--details] [--vault <dir>]
+                                    Match an approved topic, alias or function. A sourceHint is for navigation only.
                                    Return a reviewed conclusion and source, or expand evidence
   --when '{"region":"EU"}'         Exact conditions for learn, remember, recall and pack
   --details                        Include verification in pack or full evidence in recall

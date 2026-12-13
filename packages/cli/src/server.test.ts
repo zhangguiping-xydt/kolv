@@ -41,10 +41,13 @@ test("CLI and HTTP recall explain evidence, reviews and history", async (t) => {
   t.after(() => {
     server.close();
   });
+  // Synchronous CLI runs can block this test server past the keep-alive
+  // timeout. Avoid racing an idle socket when switching back to HTTP.
+  const headers = { "Content-Type": "application/json", Connection: "close" };
   const ask = (task: string) =>
     fetch(new URL("/api/memory/recall?vault=workspace", url), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ task }),
     });
   assert.match(await (await ask("cache")).text(), /clear queue/);
@@ -69,7 +72,7 @@ test("CLI and HTTP recall explain evidence, reviews and history", async (t) => {
   assert.match(run("pack", ...matched), /use retail schedule/);
   assert.doesNotMatch(run("pack", "customer credit"), /use retail schedule/);
   const send = (data: object) => fetch(new URL("/api/memory/recall?vault=workspace", url), {
-    method:"POST", headers:{"Content-Type":"application/json"},
+    method:"POST", headers,
     body:JSON.stringify({task:"customer credit",...data}),
   });
   assert.equal((await send({when:{market:0}})).status,400);
@@ -83,7 +86,7 @@ test("CLI and HTTP recall explain evidence, reviews and history", async (t) => {
   const vote = (rating: string) =>
     fetch(new URL("/api/memory/rate?vault=workspace", url), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ id: observed.observationId, rating }),
     });
   assert.equal((await vote("other")).status, 400);
@@ -666,6 +669,17 @@ test("learn runs one trusted regression, deduplicates reviews, and does not publ
   cli("review","--accept",scoped.id);
   assert.equal(recall().lessons.length, 0);
   assert.equal(JSON.parse(cli("recall","结算去重",...when)).lessons.length,1);
+  const task = "ledger.js#settle";
+  assert.deepEqual(JSON.parse(cli("recall",task)).sourceHint, { file:"ledger.js", line:1, symbol:"settle" });
+  assert.equal(JSON.parse(cli("recall",task+" market=CN tier=gold")).lessons.length, 1);
+  const query = await fetch(new URL("/api/memory/recall?vault=workspace", url), {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({task:task+" market=CN tier=silver"}),
+  });
+  assert.equal(query.status,200);
+  const held = await query.json() as {lessons: unknown[]; sourceHint?: {symbol:string}};
+  assert.deepEqual(held.lessons,[]);
+  assert.equal(held.sourceHint?.symbol,"settle");
   const second = learn("--solution", "Check invoice keys first");
   assert.ok(second.staged);
   vault.rejectProposal(second.id);

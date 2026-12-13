@@ -324,6 +324,7 @@ interface Evidence {
 export interface KnowledgeRecall {
   observationId?: string;
   conditionMismatch?: boolean;
+  sourceHint?: { file: string; symbol: string; line: number };
   requiredKeys?: string[];
   ambiguousAlias?: boolean;
   topics: {
