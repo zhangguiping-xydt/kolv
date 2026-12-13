@@ -71,6 +71,8 @@ Use `conditions.mjs --discover` on a separate disposable copy of the offline fun
 
 ## Change impact
 
+The [published public trial](results/README.md) includes both rounds of anonymized counters, setup times, hint coverage and an offline verifier.
+
 Use a fresh `KOLV_BENCH` with the same built checkout, activated Python environment and client tools. Impact mode uses the three-lesson pools above. The Kolv prompt includes the entry and up to three related declarations when the raw task yields a hint. History is disabled. The baseline receives no hint. This design measures a supplied hint. It cannot isolate the extra declarations from the entry or measure spontaneous tool use.
 
 ~~~bash

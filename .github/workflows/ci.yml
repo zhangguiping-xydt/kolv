@@ -53,6 +53,12 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Recount published trials and test tool counters offline
+        if: matrix.node-version == 24
+        run: |
+          python3 scripts/ab/history/test_exploration.py
+          python3 scripts/ab/history/results/verify.py
+
       - name: Check source locations and short prompts on 100 pinned tasks (no model calls)
         if: matrix.node-version == 24
         run: |

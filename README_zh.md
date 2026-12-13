@@ -208,7 +208,9 @@ node "$cli" pack "项目架构" --mode full --budget 3000 --vault "$vault" --lan
 
 找到入口后运行 `node "$cli" impact "src/ledger.py#Ledger.post" --vault "$vault"`，也可以传需求或索引中的 `路径:行号`。在网页的**使用与连接 AI** 中展开**检查修改范围**，点击声明才加载源码。MCP 调用 `kolv_get_context_pack` 时传 `mode=impact`，HTTP 可向 `POST /api/memory/impact` 发送 `{"task":"src/ledger.py#Ledger.post"}`。
 
-Kolv 用当前源码核对入口，并列出最多三处建议检查的位置和理由。类型推断和同类接口可能误判，请核实实际影响后再改。只有主动查询才会返回这些结果，默认短提示保持不变。运行 `learn-history` 后可加 `--history`，参考过去一起改过的文件。详见[排序规则与限制](scripts/ab/chain/README.md#check-change-impact)。
+Kolv 用当前源码核对入口，并列出最多三处建议检查的位置和理由。类型推断和同类接口可能误判，请核实实际影响后再改。只有主动查询才会返回这些结果，默认短提示保持不变。运行 `learn-history` 后可加 `--history`，参考过去一起改过的文件。详见[排序规则与限制](scripts/ab/chain/README.md#check-change-impact)和[源码预览示例](assets/screenshots/change-impact.png)。
+
+在 [7 道公开历史需求的对照实验](scripts/ab/history/results/README.md)中，加入关联位置后，提示覆盖的上游修改文件从 7/13 增至 12/13。两个客户端各组均通过 12/14 次，耗时和 Token 变化因客户端而异。
 
 ### 跟踪跨文件调用和业务变更
 
