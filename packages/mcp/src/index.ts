@@ -20,6 +20,8 @@ import {
   traceSourceCalls,
 } from "@kolv/core";
 
+const conditions = z.record(z.string(), z.string()).optional()
+  .describe("Exact verified conditions as short string values. Never guess missing inputs.");
 const MAX_NEIGHBORS = 50;
 const MAX_EDGES = 200;
 
@@ -269,6 +271,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
           .object({
             solution: z.string().trim().min(1).max(400),
             verification: z.string().trim().min(1).max(240),
+            when: conditions,
             evidence: z.array(z.string().trim().min(1).max(180)).max(8).optional(),
             code: z.array(z.string().trim().min(1).max(326)).max(8).optional(),
             aliases: z.array(z.string().trim().min(3).max(80)).max(6).optional(),
@@ -321,7 +324,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     "kolv_get_context_pack",
     {
       description:
-        "Get source hints. Use mode=memory with a topic to compare evidence, plans, conflicts, past claims and reviewed lessons across sessions. Pass a returned path:line with mode=trace for static calls or mode=source for current lines. Use mode=full for architecture.",
+        "Get source hints. Use mode=memory with a topic and matching when fields for a reviewed conclusion with source. Add details=true for verification and prior claims. Pass a returned path:line with mode=trace for static calls or mode=source for current lines. Use mode=full for architecture.",
       inputSchema: {
         task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
         intent: z.object({
@@ -329,6 +332,8 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
           symbols: z.array(z.string().regex(/^[\w$#.]{1,160}$/)).max(3).optional(),
         }).optional().describe("For non-English brief tasks, supply an English behavioral paraphrase and up to three likely identifiers in order of confidence. Omit uncertain names. No paths or code."),
         mode: z.enum(["brief", "full", "source", "trace", "memory"]).optional(),
+        when: conditions,
+        details: z.boolean().optional(),
         useHistory: z.boolean().optional().describe("Include learned file hints in brief mode or coChanges in trace mode."),
         depth: z.number().int().min(1).max(3).optional(),
         retrieval: z.enum(["auto", "semantic", "lexical"]).optional().describe("Auto preserves existing source hits. Semantic prioritizes local vectors when indexed."),
@@ -338,10 +343,10 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ task, maxTokens, language, format, mode, intent, retrieval, depth, useHistory }) => {
+    async ({ task, maxTokens, language, format, mode, intent, retrieval, depth, useHistory, when, details }) => {
       try {
         if (mode === "memory") {
-          return { content: [{ type: "text", text: JSON.stringify(recallKnowledge(vault, task, "mcp")) }] };
+          return { content: [{ type: "text", text: JSON.stringify(recallKnowledge(vault, task, "mcp", { when, details })) }] };
         }
         if (mode === "trace") {
           return { content: [{ type: "text", text: JSON.stringify(traceSourceCalls(vault, task, depth, useHistory)) }] };
@@ -350,6 +355,8 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
           return { content: [{ type: "text", text: JSON.stringify(readIndexedSource(vault, task)) }] };
         }
         const pack = await buildContextPackAsync(vault, {
+          when,
+          details,
           intent,
           useHistory,
           retrieval,

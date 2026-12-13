@@ -5,6 +5,7 @@ import {
   KolvVault,
   learnFromTest,
   proposeLesson,
+  parseConditions,
   recallKnowledge,
   usageStudy,
   analyzeCodebaseDeep,
@@ -43,6 +44,7 @@ const VALUE_FLAGS = new Set([
   "--port",
   "--depth",
   "--solution",
+  "--when",
   "--topic",
   "--verification",
   "--evidence",
@@ -65,7 +67,7 @@ const VALUE_FLAGS = new Set([
   "--format",
   "--lang",
 ]);
-const BOOL_FLAGS = new Set(["--history", "--warm", "--force", "--auto-accept", "--no-git", "--no-claude-md", "--learn-tests", "--sessions", "--help", "-h"]);
+const BOOL_FLAGS = new Set(["--details", "--history", "--warm", "--force", "--auto-accept", "--no-git", "--no-claude-md", "--learn-tests", "--sessions", "--help", "-h"]);
 
 // Keep stdin bounded even if a client never sends a newline.
 async function* requestLines() {
@@ -106,6 +108,7 @@ function parseCommandArgs(rawArgs: string[]): ParsedCliArgs {
       if (!val.trim()) {
         throw new Error(`Flag ${flag} requires a non-empty value`);
       }
+      if (flag === "--when" && values.has(flag)) throw new Error("Provide one --when JSON object");
       values.set(flag, val);
       continue;
     }
@@ -114,6 +117,7 @@ function parseCommandArgs(rawArgs: string[]): ParsedCliArgs {
       if (next === undefined || next.startsWith("--")) {
         throw new Error(`Flag ${arg} requires a value`);
       }
+      if (arg === "--when" && values.has(arg)) throw new Error("Provide one --when JSON object");
       values.set(arg, next);
       i++;
       continue;
@@ -129,6 +133,16 @@ function parseCommandArgs(rawArgs: string[]): ParsedCliArgs {
   }
 
   return { positionals, values, booleans };
+}
+
+function conditions(args: ParsedCliArgs) {
+  const text = args.values.get("--when");
+  if (text === undefined) return;
+  try {
+    return parseConditions(JSON.parse(text));
+  } catch {
+    throw new Error('Expected --when with a JSON object of short string conditions, e.g. \'{"region":"EU"}\'');
+  }
 }
 
 function assertExistingVault(vaultDir: string): void {
@@ -150,13 +164,14 @@ function agentGuide(filePath: string, projectName: string, vaultDir: string, lea
     `This repository has a locally compiled living architecture wiki at \`${relVault}/wiki/\` exposed via the \`kolv\` MCP server.`,
     "",
     "- **Before scanning large directories**: call \`kolv_get_context_pack\`, \`kolv_search\`, or \`kolv_mine_hotspots\` to read the architecture map, high-churn hotspots, and co-change contracts.",
+    "- For reviewed lessons, use mode=memory with confirmed when fields. Add details=true only when you need verification. If conditions differ or are unknown, check current source.",
     "- **Drill into a subsystem on demand**: call \`kolv_inspect_subsystem\` for file:line invariants and local test entrypoints.",
     "- **Trace dependencies**: call \`kolv_graph_neighbors\` to inspect cross-module links.",
     "- **Check open conflicts**: call \`kolv_list_contradictions\` to avoid repeating deprecated patterns.",
     "- **Save discoveries**: when you uncover a non-obvious gotcha or architectural decision, call \`kolv_propose_knowledge\` to stage a reviewable Markdown diff (never silently overwrite docs).",
     ...(learn ? [
       "- For an authorized fix in a trusted project, use 'kolv learn TEST --vault PATH' as the final regression check. Use this project's vault and a pytest file::test_name or a Node test file with one named test.",
-      "- Supply --solution with a short, non-sensitive description of the fix. For changes across files, list the relevant file#function bindings in --code, separated by commas. Report the proposal ID and leave approval to the user.",
+      "- Supply --solution with a short, non-sensitive description of the fix. If behavior depends on inputs, add --when with a JSON object of confirmed string conditions. For changes across files, list the relevant file#function bindings in --code, separated by commas. Report the proposal ID and leave approval to the user.",
     ] : []),
   ].join("\n");
 }
@@ -175,6 +190,11 @@ async function main(): Promise<void> {
     printHelp();
     return;
   }
+
+  if (parsed.values.has("--when") && !["learn", "remember", "recall", "pack"].includes(command))
+    throw new Error("Use --when with learn, remember, recall or pack");
+  if (parsed.booleans.has("--details") && !["recall", "pack"].includes(command))
+    throw new Error("Use --details with recall or pack");
 
   if (command === "init") {
     const dir = parsed.positionals[0] ?? process.cwd();
@@ -713,11 +733,12 @@ async function main(): Promise<void> {
       }
       if (command === "learn") {
         if (parsed.positionals.length !== 1 || parsed.booleans.size ||
-            [...parsed.values.keys()].some((k) => !["--code", "--topic", "--solution", "--agent", "--vault"].includes(k)))
+            [...parsed.values.keys()].some((k) => !["--code", "--topic", "--solution", "--agent", "--vault", "--when"].includes(k)))
           throw new Error("Use learn <test> [--code file#function] [--topic title] [--solution text] [--agent name] [--vault dir]");
         const { staged, proposal: { id, targetSlug, status } } = learnFromTest(vault, {
           root: process.cwd(),
           test: parsed.positionals[0],
+          when: conditions(parsed),
           topic: parsed.values.get("--topic"),
           solution: parsed.values.get("--solution"),
           code: parsed.values.get("--code")?.split(",").map((s) => s.trim()),
@@ -729,11 +750,14 @@ async function main(): Promise<void> {
       if (command === "recall" || command === "remember") {
         const topic = parsed.positionals.join(" ").trim();
         if (!topic || topic.length > 1000) throw new Error("Provide a topic or question");
+        const when = conditions(parsed);
         if (command === "recall") {
-          console.log(JSON.stringify(recallKnowledge(vault, topic, "cli"), null, 2));
+          const details = parsed.booleans.has("--details");
+          console.log(JSON.stringify(recallKnowledge(vault, topic, "cli", { when, details }), null, details ? 2 : 0));
         } else {
           const { id, targetSlug, status } = proposeLesson(vault, {
             topic,
+            when,
             solution: parsed.values.get("--solution") ?? "",
             verification: parsed.values.get("--verification") ?? "",
             evidence:
@@ -796,11 +820,12 @@ async function main(): Promise<void> {
       for await (const line of requestLines()) {
         try {
           if (line.length > 8192) throw new Error();
-          const { task, retrieval = "auto", language = "en", intent } = JSON.parse(line);
+          const { task, retrieval = "auto", language = "en", intent, when, details } = JSON.parse(line);
           if (
             typeof task !== "string" ||
             !task.trim() ||
             task.length > 1000 ||
+            (details !== undefined && typeof details !== "boolean") ||
             !["auto", "semantic", "lexical"].includes(retrieval) ||
             !["zh", "en"].includes(language)
           )
@@ -812,6 +837,8 @@ async function main(): Promise<void> {
           } = await buildContextPackAsync(vault, {
             task,
             intent,
+            when: parseConditions(when),
+            details,
             retrieval,
             language,
             mode: "brief",
@@ -856,6 +883,8 @@ async function main(): Promise<void> {
       const pack = await buildContextPackAsync(vault, {
         retrieval,
         intent: description ? { description, symbols } : undefined,
+        when: conditions(parsed),
+        details: parsed.booleans.has("--details"),
         useHistory: parsed.booleans.has("--history"),
         task,
         maxTokens: budget,
@@ -950,7 +979,10 @@ Usage:
   kolv learn-history <repo> [--vault <dir>] [--commits 500]   Learn local associations for pack or pack-stream --history
   kolv forget-history <repo> [--vault <dir>]          Delete this vault's project history index
   kolv related "<task>" [--vault <dir>]              List up to three files from local history
-  kolv recall "<topic>" [--vault <dir>]              Compare current, planned, disputed and former claims
+  kolv recall "<topic>" [--when <JSON>] [--details] [--vault <dir>]
+                                   Return a reviewed conclusion and source, or expand evidence
+  --when '{"region":"EU"}'         Exact conditions for learn, remember, recall and pack
+  --details                        Include verification in pack or full evidence in recall
   kolv study start|report|stop [--vault <dir>]        Opt in to a local 30-day study of explicit recalls
   kolv study rate ID useful|wrong|stale|miss          Label a recall observation in the same vault
   kolv learn <test_case.py::test_name|case.test.js> [--code file#function] [--topic title] [--solution text]

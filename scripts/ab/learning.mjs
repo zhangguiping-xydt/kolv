@@ -61,7 +61,7 @@ for (const c of cases) {
         ["canonical", topic],
         ["alias", c.question],
       ]) {
-        const r = api.recallKnowledge(vault, task);
+        const r = api.recallKnowledge(vault, task, "api", { details: true });
         const pack = api.buildContextPack(vault, { task, mode: "brief" }).content;
         const state = r.lessons.length ? "active" : r.stale.length ? "stale" : "absent";
         status[key] = state;

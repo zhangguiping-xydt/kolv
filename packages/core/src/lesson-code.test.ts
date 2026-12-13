@@ -33,7 +33,7 @@ async function setup(t: TestContext) {
       runtime: { provider: "local-heuristic" },
     });
   await index();
-  const read = (query: string) => recallKnowledge(v, query);
+  const read = (query: string) => recallKnowledge(v, query, "api", { details: true });
   return { v, file, read, body, unrelated, index, home };
 }
 
@@ -308,4 +308,149 @@ test("a named JSON glossary honors the complete phrase, including when only a sh
   v.acceptProposal(other.id);
   assert.equal(read("如何防止线下重复入账？").lessons[0].solution, "inspect the form");
   assert.ok(read("线下重复入账和重复入账是什么关系？").ambiguousAlias);
+});
+
+test("default recall includes source and solution, and avoids reading accepted history", async (t) => {
+  const { v } = await setup(t);
+  const p = proposeLesson(v, { ...input, code: ["ledger.py#post_receipt"] });
+  v.acceptProposal(p.id);
+  const list = t.mock.method(v, "listProposals");
+  const brief = recallKnowledge(v, input.topic);
+  assert.deepEqual(brief.lessons, [{ solution: input.solution, code: ["ledger.py#post_receipt"] }]);
+  assert.ok(!("past" in brief));
+  assert.ok(list.mock.calls.every((c) => c.arguments[0] !== "accepted"));
+  const full = recallKnowledge(v, input.topic, "api", { details: true });
+  assert.equal(full.lessons[0].verification, input.verification);
+  assert.equal(full.lessons[0].slug, p.targetSlug);
+  assert.deepEqual(full.past, []);
+  for (const mode of ["brief", "full"] as const) {
+    const run = (details?: boolean) => buildContextPack(v, { task: input.topic, mode, details }).content;
+    assert.doesNotMatch(run(), /duplicate skipped/);
+    assert.match(run(true), /duplicate skipped/);
+  }
+});
+
+test("same function and alias can resolve different verified business conditions", async (t) => {
+  const { v, file } = await setup(t);
+  const when = { region: "EU", plan: "annual" };
+  const first = proposeLesson(v, { ...input, when });
+  const other = proposeLesson(v, { ...input, when: { ...when, region: "US" }, solution: "separate journal" });
+  assert.notEqual(first.targetSlug, other.targetSlug);
+  assert.throws(
+    () => v.acceptProposal(first.id, first.newContent.replace(/^- When: .+\n/m, ""), { force: true }),
+    /malformed/,
+  );
+  assert.throws(() => v.acceptProposal(first.id, first.newContent.replace('"EU"', '"UK"')), /malformed/);
+  v.acceptProposal(first.id);
+  v.acceptProposal(other.id);
+  assert.throws(() => proposeLesson(v, { ...input, slug: first.targetSlug }), /separate lesson slug/);
+  v.close();
+  v.init();
+  for (const task of [input.topic, "double charge", "这次重复入账怎么查"]) {
+    for (const facts of [undefined, { region: "EU" }, { ...when, region: "eu" }, { ...when, extra: "x" }]) {
+      const report = recallKnowledge(v, task, "mcp", { when: facts, details: true });
+      assert.ok(report.conditionMismatch);
+      assert.deepEqual(report.requiredKeys, ["plan", "region"]);
+      assert.doesNotMatch(JSON.stringify(report), /unique receipt|separate journal|annual/);
+      assert.doesNotMatch(
+        buildContextPack(v, { task, when: facts, mode: "full" }).content,
+        /unique receipt|separate journal/,
+      );
+    }
+    assert.equal(
+      recallKnowledge(v, task, "api", { when: { plan: "annual", region: "EU" } }).lessons[0].solution,
+      input.solution,
+    );
+    const report = recallKnowledge(v, task, "mcp", { when: { region: "US", plan: "annual" }, details: true });
+    assert.equal(report.lessons.length, 1);
+    assert.equal(report.lessons[0].solution, "separate journal");
+    assert.match(buildContextPack(v, { task, when, mode: "brief" }).content, /unique receipt/);
+  }
+  assert.doesNotMatch((await v.ask("重复入账")).answer, /unique receipt|separate journal/);
+  assert.doesNotMatch((await v.ask("journal")).answer, /unique receipt|separate journal/);
+  assert.ok(!v.search("separate journal").some((row) => row.slug === other.targetSlug));
+  fs.appendFileSync(file, "\n# change");
+  const stale = recallKnowledge(v, input.topic, "api", { when });
+  assert.equal(stale.lessons.length, 0);
+  assert.deepEqual(
+    stale.stale.map((l) => l.slug),
+    [first.targetSlug],
+  );
+});
+
+test("a literal return value requires the verified arguments, including legacy lessons", async (t) => {
+  const { v } = await setup(t);
+  const call = 'post_receipt("A)")';
+  const lesson = { ...input, topic: "post_receipt", solution: call + " returns 42" };
+  const p = proposeLesson(v, lesson);
+  v.acceptProposal(p.id);
+  // A previous release stored the literal solution without a When row.
+  v.savePage(p.targetSlug, p.newContent.replace(/^- When: .+\n/m, ""));
+  for (const query of [
+    "post_receipt",
+    "post_receipt(3)",
+    'post_receipt("a)")',
+    call + " or post_receipt(3)",
+    "post_receipt(",
+  ]) {
+    const r = recallKnowledge(v, query);
+    assert.equal(r.lessons.length, 0);
+    assert.equal(r.conditionMismatch, true);
+    assert.doesNotMatch(buildContextPack(v, { task: query, mode: "brief" }).content, /returns 42/);
+  }
+  assert.equal(recallKnowledge(v, "What is " + call + "?").lessons[0].solution, lesson.solution);
+  assert.equal(recallKnowledge(v, "post_receipt", "api", { when: { call } }).lessons.length, 1);
+  assert.equal(recallKnowledge(v, "post_receipt(3)", "api", { when: { call } }).lessons.length, 0);
+  assert.throws(() => proposeLesson(v, { ...lesson, when: { call: "post_receipt(5)" } }), /differs/);
+});
+
+test("nearby project codes and shared evidence never select a sibling", async (t) => {
+  const { v } = await setup(t);
+  v.savePage("notes", "# Source\nCurrent Regression C-R001: test");
+  const make = (tag: string) =>
+    proposeLesson(v, {
+      topic: "Regression " + tag + "-R001",
+      solution: "journal-" + tag,
+      verification: "checked",
+      evidence: ["notes"],
+    });
+  v.acceptProposal(make("B").id);
+  const c = make("C");
+  for (const task of [
+    "Regression C-R001",
+    "Regression",
+    "R001",
+    "Regression B-R0012",
+    "Regression B-R001-X",
+  ]) {
+    assert.equal(recallKnowledge(v, task).lessons.length, 0, task);
+    assert.doesNotMatch((await v.ask(task)).answer, /journal-B/);
+    assert.doesNotMatch(buildContextPack(v, { task, mode: "full" }).content, /journal-B/);
+  }
+  v.acceptProposal(c.id);
+  assert.deepEqual(recallKnowledge(v, "Check Regression C-R001.").lessons, [
+    { solution: "journal-C", evidence: ["notes"] },
+  ]);
+  assert.equal(recallKnowledge(v, "Regression C-R001 and Regression B-R001").lessons.length, 0);
+});
+
+test("invalid conditions never turn a scoped query into a general recommendation", async (t) => {
+  const { v } = await setup(t);
+  v.acceptProposal(proposeLesson(v, input).id);
+  assert.equal(recallKnowledge(v, input.topic, "api", { when: { region: "EU" } }).lessons.length, 0);
+  for (const raw of [
+    {},
+    null,
+    [],
+    { kind: 1 },
+    { kind: " " },
+    { kind: "a\nb" },
+    { password: "fake" },
+    { kind: "x".repeat(241) },
+    JSON.parse('{"__proto__":"value"}'),
+  ]) {
+    const when = raw as Record<string, string>;
+    assert.throws(() => proposeLesson(v, { ...input, when }), /conditions/);
+    assert.throws(() => recallKnowledge(v, input.topic, "api", { when }), /conditions/);
+  }
 });

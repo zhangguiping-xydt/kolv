@@ -36,6 +36,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
 
   // Tab 1: Context Pack for ANY AI (ChatGPT, Claude, Gemini, Doubao, docs, writing)
   const [packTask, setPackTask] = useState("");
+  const [packWhen, setPackWhen] = useState<Record<string, string>>();
   const [packBudget, setPackBudget] = useState<400 | 1500 | 3000 | 6000>(3000);
   const [excerpt, setExcerpt] = useState<string | null>(null);
   const requestId = useRef(0);
@@ -68,9 +69,10 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
 
   useEscapeClose(onClose);
 
-  const generatePack = async (taskText: string, budget: number) => {
+  const generatePack = async (taskText: string, budget: number, when?: Record<string, string>) => {
     const id = ++requestId.current;
     setExcerpt(null);
+    setPackData(null);
     setPacking(true);
     setPackError(null);
     try {
@@ -79,6 +81,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
           taskText.trim() ||
           (isZh ? "项目核心架构、重要结论与历史避坑规范" : "core architecture, key findings, and gotchas"),
         maxTokens: budget,
+        when,
         language: locale,
         format: "markdown",
       });
@@ -117,6 +120,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
         }
       });
     setPackBudget(3000);
+    setPackWhen(undefined);
     setPackData(null);
     void generatePack("", 3000);
     return () => {
@@ -234,7 +238,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void generatePack(packTask, packBudget);
+                void generatePack(packTask, packBudget, packWhen);
               }}
               className="flex gap-2"
             >
@@ -243,6 +247,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                 value={packTask}
                 onChange={(e) => {
                   requestId.current++;
+                  setPackWhen(undefined);
                   setPackTask(e.target.value);
                   setPackData(null);
                   setPackError(null);
@@ -272,6 +277,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                     key={st}
                     type="button"
                     onClick={() => {
+                      setPackWhen(undefined);
                       setPackTask(st);
                       void generatePack(st, packBudget);
                     }}
@@ -290,7 +296,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                     disabled={b === 400 && !packTask.trim()}
                     onClick={() => {
                       setPackBudget(b);
-                      void generatePack(packTask, b);
+                      void generatePack(packTask, b, packWhen);
                     }}
                     className={`rounded-md px-2 py-0.5 font-medium transition ${
                       packBudget === b ? "bg-indigo-500/25 text-indigo-200" : "text-zinc-500 hover:text-zinc-300"
@@ -303,7 +309,11 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
             </div>
 
             {packTask.trim() && (
-              <EvidencePanel key={JSON.stringify([vaultId, packTask, locale])} vaultId={vaultId} task={packTask.trim()} />
+              <EvidencePanel key={JSON.stringify([vaultId, packTask, locale])} vaultId={vaultId} task={packTask.trim()}
+                when={packWhen} setWhen={(when) => {
+                  setPackWhen(when);
+                  void generatePack(packTask, packBudget, when);
+                }} />
             )}
             {packError && (
               <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">

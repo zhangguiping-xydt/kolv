@@ -19,7 +19,7 @@ function setup(t: TestContext) {
       autoMergeClean: true,
       runtime: { provider: "local-heuristic" },
     });
-  const read = (q: string) => recallKnowledge(vault, q);
+  const read = (q: string) => recallKnowledge(vault, q, "api", { details: true });
   return { dir, vault, compile, read };
 }
 
@@ -161,7 +161,7 @@ test("a reviewed lesson survives restart, goes stale on evidence edits and requi
   reader.init();
   t.after(() => reader.close());
   vault.acceptProposal(first.id);
-  assert.equal(recallKnowledge(reader, lesson.topic).lessons[0].agent, "A");
+  assert.equal(recallKnowledge(reader, lesson.topic, "api", { details: true }).lessons[0].agent, "A");
   for (const mode of ["brief", "full"] as const)
     assert.match(buildContextPack(reader, { task: lesson.topic, mode }).content, /reset_local_cache/);
   const second = proposeLesson(vault, lesson);

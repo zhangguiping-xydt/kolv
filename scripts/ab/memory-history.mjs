@@ -43,7 +43,7 @@ try {
         runtime: { provider: "local-heuristic", language: "zh" },
       });
       for (const p of result.heldForReview) {
-        reviews.push({ title, beforeApproval: recallKnowledge(vault, topic).topics[0]?.status });
+        reviews.push({ title, beforeApproval: recallKnowledge(vault, topic, "api", { details: true }).topics[0]?.status });
         // Human decision simulated: each correctly transcribed source is
         // accepted even if it disagrees with the other one.
         vault.acceptProposal(p.id);
@@ -63,7 +63,7 @@ try {
       lessons,
       stale,
       past,
-    } = recallKnowledge(vault, topic);
+    } = recallKnowledge(vault, topic, "api", { details: true });
     const agree = counts.implementation === counts.documentation;
     assert.equal(observed.status, agree ? "current" : "conflict");
     assert.equal(observed.current, agree ? String(counts.implementation) : undefined);

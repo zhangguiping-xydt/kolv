@@ -119,6 +119,24 @@ kolv recall "Investigate a double charge" --vault "$vault"
 - Each relative path must uniquely identify a file with an accepted declaration, at most 1 MiB. A plain path binds the full file on disk at that time. Approval and each knowledge state calculation check its SHA-256, reading each bound file once per calculation. Edits including comment changes, removal, ambiguity and unreadable files suspend reuse immediately. Restoring the exact file can make it match again.
 - Only listed files are checked. Keep watching or recompiling ordinary documents. The lesson, aliases, relative paths and digests appear in wiki pages. Check sharing permissions before enabling Git commits or connecting an assistant.
 
+### Recall a lesson under the right conditions
+
+Recall returns a matching lesson's conclusion and code or page references by default. Add `--details` for verification, author, conditions, alias provenance and history. Document state and conflict warnings remain visible separately. Use an indexed project and replace ID after checking the proposal.
+
+~~~bash
+kolv remember "Invoice redelivery" --code 'src/ledger.py#Ledger.post' \
+  --when '{"region":"EU","channel":"online"}' \
+  --solution "Check the original receipt" --verification "Replay test passed" --vault "$vault"
+kolv review --accept ID --vault "$vault"
+kolv recall "Invoice redelivery" --when '{"channel":"online","region":"EU"}' --vault "$vault"
+kolv recall "Invoice redelivery" --when '{"region":"EU","channel":"online"}' --details --vault "$vault"
+~~~
+
+- Use `--when` with `remember`, `learn`, `recall` and `pack`. Supply one to eight non-sensitive string fields. Keys and values are case-sensitive, key order is irrelevant. Extra, missing or conflicting inputs withhold the lesson. Conditions are stored in local Markdown. Use a different page slug for each scope.
+- MCP proposals accept `lesson.when`. Pass `when` and `details` to `kolv_get_context_pack`, HTTP `POST /api/memory/recall` and pack requests. Use `recallKnowledge(vault, task, "api", { when, details: true })` for the full response, including `verification`, `learnedAliases` and `past`. Ordinary search and fallback answers exclude raw lesson pages.
+- A literal observation such as `fee("EU") returns 10` requires that exact call, even for older lessons. Asking for `fee` or changing arguments withholds it. Kolv compares text without evaluating expressions. Declare other constraints explicitly. Review whether the test supports the scope before accepting a lesson.
+- The [native client comparison](scripts/ab/history/README.md) records anonymized test outcomes, cache reads and writes, output usage and elapsed time. Total tokens alone cannot establish a billing reduction.
+
 ### Learn from a passing regression test
 
 Run from a trusted project root with accepted source locations. These examples are independent.
@@ -134,7 +152,7 @@ kolv review --vault "$vault"
 ~~~
 
 - **Scope**. CLI `remember` and MCP `lesson.code` also accept `file#function`, including `src/ledger.py#Ledger.post`. Use a unique indexed, parseable declaration in Python, JS/TS, Go or Rust. Checks include signatures, decorators, literals and bodies. Moving a function or changing an ordinary standalone comment or a sibling typically preserves the lesson. Missing, ambiguous, changed or unparseable targets suspend reuse. Plain paths still track the entire file. List dependencies such as callers, helpers and global settings separately.
-- **Terms**. Compile with `kolv compile terms.md --provider local-heuristic --vault "$vault"` and review the resulting definitions. Use lines such as `Invoice redelivery（重复入账）`, `post_receipt 又称 票据二投` or `Invoice redelivery also known as double charge`. Files named `glossary.json` or `glossary.zh-CN.json` may contain an array of records with exactly two strings, `source` and `target`. Accepted definitions match existing lesson topics or bound symbols. Use `kolv recall "double charge"` to check the source and line. Recompile changed documents. Conflicting terms suspend recommendations.
+- **Terms**. Compile with `kolv compile terms.md --provider local-heuristic --vault "$vault"` and review the resulting definitions. Use lines such as `Invoice redelivery（重复入账）`, `post_receipt 又称 票据二投` or `Invoice redelivery also known as double charge`. Files named `glossary.json` or `glossary.zh-CN.json` may contain an array of records with exactly two strings, `source` and `target`. Accepted definitions match existing lesson topics or bound symbols. Use `kolv recall "double charge" --details` to check the source and line. Recompile changed documents. Conflicting terms suspend recommendations.
 - **Review**. Provide one pytest node ID or a Node test file with one named test. Install the local test dependencies first. The runner limits time to 120 seconds and output to 2 MiB. Failed, skipped or empty runs and differences in the test or bound files between snapshots produce no proposal. Automatic inference sees tracked changes only. If a single function cannot explain the file diff, the whole file is bound. The test name supplies an initial expectation. Use `--topic` and `--solution` for a clearer explanation. A pass cannot establish full coverage. Only the test identifier and digest accompany the summary. Raw test logs are discarded. The test digest records the verified version, while subsequent freshness checks use the code bindings.
 - **Assistants**. Optional `kolv attach . --learn-tests --vault "$vault"` performs the normal attach and updates Kolv instructions in CLAUDE.md and AGENTS.md to recommend `kolv learn` for authorized fixes. This relies on the assistant following the guide. No background session monitoring or global hook is installed. MCP never runs tests. Identical runs reuse the pending, accepted or rejected record. Bulk approval skips test lessons. Check coverage and approve each one with `kolv review --accept ID --vault "$vault"`.
 

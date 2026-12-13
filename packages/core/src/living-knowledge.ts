@@ -2,6 +2,13 @@ import { createHash } from "node:crypto";
 import { parseFrontmatter, serializeMarkdown, slugify } from "./markdown.js";
 import { redactSecrets } from "./memory-distiller.js";
 import { explicitProse, type Phase } from "./prose.js";
+import {
+  lessonConditions,
+  parseConditions,
+  queryConditions,
+  sameConditions,
+  type LessonConditions,
+} from "./lesson-conditions.js";
 import { recordLookup } from "./usage-study.js";
 import type { CodeRevision } from "./lesson-code.js";
 import { LOCATION_TAG } from "./source-locations.js";
@@ -211,6 +218,7 @@ export function statusConflicts(slug: string, raw: string, pages: WikiPage[]): C
 }
 
 export interface LessonInput {
+  when?: LessonConditions;
   topic: string;
   solution: string;
   verification: string;
@@ -227,6 +235,7 @@ function revision(page: WikiPage) {
   );
 }
 type Lesson = {
+  when?: LessonConditions;
   slug: string;
   topic: string;
   solution: string;
@@ -250,17 +259,31 @@ function readLesson(p: Source): Lesson | undefined {
   const bindings: Lesson["bindings"] = [],
     files: Lesson["files"] = [],
     aliases: string[] = [];
+  let when: LessonConditions | undefined;
   for (const row of parts[1].trim().split("\n")) {
     const page = /^- \[\[([^\]\n]+)\]\] @ ([a-f0-9]{64})$/.exec(row);
     const file = /^- Code: (.+) @ ([a-f0-9]{64})$/.exec(row);
     const alias = /^- Alias: (.+)$/.exec(row);
     if (page) bindings.push({ slug: page[1], digest: page[2] });
     else if (file) files.push({ file: file[1], digest: file[2] });
-    else if (alias && validAlias(alias[1])) aliases.push(alias[1]);
+    else if (row.startsWith("- When: ") && !when) {
+      try {
+        when = parseConditions(JSON.parse(row.slice(8)));
+        if (JSON.stringify(when) !== row.slice(8)) return;
+      } catch {
+        return;
+      }
+    } else if (alias && validAlias(alias[1])) aliases.push(alias[1]);
     else return;
   }
   if (bindings.length + files.length < 1 || bindings.length + files.length > 8 || aliases.length > 6) return;
+  try {
+    when = lessonConditions(solution, when);
+  } catch {
+    return;
+  }
   return {
+    ...(when ? { when } : {}),
     slug: p.slug,
     topic: safe(topic),
     solution: safe(solution),
@@ -296,7 +319,9 @@ export function stageLesson(
     solution = field(input.solution, 400),
     verification = field(input.verification, 240);
   const agent = field(input.agentName ?? "Local user", 80);
-  const slug = slugify(input.slug ?? "lesson-" + topic);
+  const when = lessonConditions(solution, input.when);
+  const suffix = when ? "-" + hash(JSON.stringify(when)).slice(0, 16) : "";
+  const slug = slugify(input.slug ?? "lesson-" + topic + suffix);
   const { evidence = [], code = [], aliases = [] } = input;
   if (
     !Array.isArray(evidence) ||
@@ -314,6 +339,8 @@ export function stageLesson(
   const snapshot = vault.knowledge();
   const existing = vault.getPage(slug);
   if (existing && !existing.tags.includes(LESSON)) throw new Error("This slug belongs to an ordinary page");
+  if (existing && !sameConditions(readLesson(existing)?.when, when))
+    throw new Error("Use a separate lesson slug for different conditions");
   const bindings = [...new Set(evidence)].map((key) => {
     if (typeof key !== "string" || key !== slugify(key) || key === slug)
       throw new Error("Invalid evidence slug");
@@ -342,6 +369,7 @@ export function stageLesson(
     "## Evidence",
     "",
     ...bindings,
+    ...(when ? ["- When: " + JSON.stringify(when)] : []),
     ...[...new Set(aliases)].map((s) => "- Alias: " + s),
   ].join("\n");
   return vault.stageProposal({
@@ -386,6 +414,7 @@ export function checkLesson(
   if (
     !lesson ||
     !staged ||
+    !sameConditions(lesson.when, staged.when) ||
     JSON.stringify(lesson.files) !== JSON.stringify(staged.files) ||
     JSON.stringify(lesson.bindings) !== JSON.stringify(staged.bindings) ||
     !isFresh(lesson, pages, blocked, revisionFor)
@@ -506,7 +535,7 @@ export function knowledgeState(
   }
   const disputedAliases = new Set<string>();
   const knownAliases = new Set(meanings.keys());
-  const stale: { slug: string; topic: string; aliases: string[] }[] = [];
+  const stale: { slug: string; topic: string; aliases: string[]; when?: LessonConditions }[] = [];
   for (const p of pages.filter((p) => p.tags.includes(LESSON))) {
     const lesson = readLesson(p);
     if (lesson) {
@@ -530,7 +559,7 @@ export function knowledgeState(
     if (lesson && isFresh(lesson, pages, blocked, revisionFor)) lessons.push(lesson);
     else {
       blocked.add(p.slug);
-      stale.push({ slug: p.slug, topic: p.title, aliases: lesson?.aliases ?? [] });
+      stale.push({ slug: p.slug, topic: p.title, when: lesson?.when, aliases: lesson?.aliases ?? [] });
     }
   }
   return { topics, lessons, stale, blocked, disputedAliases, knownAliases };
@@ -548,29 +577,38 @@ function relevant(query: string, topic: string) {
         " " + part.replace(/[^a-z0-9_]+/gi, " ") + " ",
       ));
   if (q === t) return true;
+  // Short segments in a compound identifier distinguish e.g. B-R001 from C-R001.
+  if (/\b[a-z0-9]+(?:[-./][a-z0-9]+)+\b/.test(t)) return contains(q, t);
   if (t.length >= 2 && contains(q, t)) return true;
   if (q.length >= 3 && contains(t, q)) return true;
   const words = (s: string): string[] => s.match(/[a-z0-9_]{3,}|[\p{Script=Han}]{2,}/gu) ?? [];
   const keys = words(t);
   return keys.length >= 2 && keys.every((k) => words(q).includes(k));
 }
-export function recall(state: KnowledgeState, task: string) {
+export function recall(state: KnowledgeState, task: string, when?: LessonConditions) {
+  const actual = queryConditions(task, when);
   const topics = state.topics.filter((t) => relevant(task, t.topic)).slice(0, 8);
-  const related = new Set(topics.flatMap((t) => t.evidence.map((e) => e.slug)));
-  // Business nicknames must be complete phrases. If a phrase names more
-  // than one lesson (even one that expired), ask for the canonical topic.
-  const terms = matchedTerms(task, state.knownAliases);
+  // Matching a fragment, or merely sharing a source page, never establishes
+  // the subject of a lesson. Include stale records when resolving collisions.
+  const all = [...state.lessons, ...state.stale];
+  const names = new Set(all.map((l) => normalize(l.topic)));
+  const terms = matchedTerms(task, new Set([...names, ...state.knownAliases]));
   const matchesAlias = (a: string) => terms.has(normalize(a));
-  const byAlias = [...state.lessons, ...state.stale].filter((l) => l.aliases.some(matchesAlias));
-  const alias = byAlias.length === 1 ? byAlias[0].slug : undefined;
-  const ambiguous = byAlias.length > 1 || [...state.disputedAliases].some(matchesAlias);
+  const named = all.filter((l) => matchesAlias(l.topic));
+  const byAlias = all.filter((l) => l.aliases.some(matchesAlias));
+  const exact = named.filter((l) => normalize(l.topic) === normalize(task));
+  const candidates = exact.length ? exact : [...new Set([...named, ...byAlias])];
+  const ambiguous =
+    !exact.length &&
+    (new Set(candidates.map((l) => normalize(l.topic))).size > 1 ||
+      [...state.disputedAliases].some(matchesAlias));
+  const scoped = candidates.some((l) => l.when);
+  const matches = candidates.filter((l) => (!scoped || !!l.when) && sameConditions(l.when, actual));
+  const collision = matches.length > 1;
+  const selected = !ambiguous && !collision ? matches[0]?.slug : undefined;
+  const withheld = !ambiguous && !collision && candidates.length && !selected;
   const lessons = state.lessons
-    .filter(
-      (l) =>
-        !ambiguous &&
-        (alias ? l.slug === alias : relevant(task, l.topic) || l.bindings.some((b) => related.has(b.slug))),
-    )
-    .slice(0, 4)
+    .filter((l) => l.slug === selected)
     .map(({ bindings, files, aliases, learnedAliases, ...lesson }) => ({
       ...lesson,
       ...(learnedAliases ? { learnedAliases: learnedAliases.filter((t) => matchesAlias(t.alias)) } : {}),
@@ -578,20 +616,71 @@ export function recall(state: KnowledgeState, task: string) {
       ...(files.length ? { code: files.map((f) => f.file) } : {}),
       ...(aliases.length ? { aliases } : {}),
     }));
-  const stale = state.stale
-    .filter((l) => l.slug === alias || relevant(task, l.topic))
-    .slice(0, 8)
-    .map(({ slug, topic }) => ({ slug, topic }));
-  return { topics, lessons, stale, ...(ambiguous ? { ambiguousAlias: true } : {}) };
+  const stale = state.stale.filter((l) => l.slug === selected).map(({ slug, topic }) => ({ slug, topic }));
+  return {
+    topics,
+    lessons,
+    stale,
+    ...(ambiguous || collision ? { ambiguousAlias: true } : {}),
+    ...(withheld
+      ? {
+          conditionMismatch: true,
+          requiredKeys: [...new Set(candidates.flatMap((l) => Object.keys(l.when ?? {})))].sort(),
+        }
+      : {}),
+  };
 }
+
+export interface RecallOptions {
+  when?: LessonConditions;
+  details?: boolean;
+}
+
+type FullRecall = ReturnType<typeof recall> & {
+  observationId?: string;
+  past: (Evidence & { changedBy: string; proposedAt: string })[];
+};
+type RecallChannel = "api" | "cli" | "mcp" | "web";
+type BriefRecall = Omit<FullRecall, "lessons" | "past"> & {
+  lessons: { solution: string; code?: string[]; evidence?: string[] }[];
+};
 
 export function recallKnowledge(
   vault: KolvVault,
   task: string,
-  channel: "api" | "cli" | "mcp" | "web" = "api",
-) {
+  channel: RecallChannel,
+  options: RecallOptions & { details: true },
+): FullRecall;
+export function recallKnowledge(
+  vault: KolvVault,
+  task: string,
+  channel?: RecallChannel,
+  options?: RecallOptions & { details?: false },
+): BriefRecall;
+export function recallKnowledge(
+  vault: KolvVault,
+  task: string,
+  channel: RecallChannel,
+  options: RecallOptions,
+): BriefRecall | FullRecall;
+export function recallKnowledge(
+  vault: KolvVault,
+  task: string,
+  channel: RecallChannel = "api",
+  options: RecallOptions = {},
+): BriefRecall | FullRecall {
   vault.refreshIfStale();
-  const report = recall(vault.knowledge(), task);
+  const report = recall(vault.knowledge(), task, options.when);
+  const observationId = recordLookup(vault.rootDir, channel, task, report, options.when);
+  const receipt = observationId ? { observationId } : {};
+  if (!options.details) {
+    const lessons = report.lessons.map(({ solution, code, evidence }) => ({
+      solution,
+      ...(code ? { code } : {}),
+      ...(evidence.length ? { evidence } : {}),
+    }));
+    return { ...report, lessons, ...receipt };
+  }
   const past = vault
     .listProposals("accepted")
     .flatMap((p) => {
@@ -614,12 +703,18 @@ export function recallKnowledge(
         .map((e) => ({ ...e, changedBy: p.id, proposedAt: p.createdAt }));
     })
     .slice(0, 24);
-  const observationId = recordLookup(vault.rootDir, channel, task, report);
-  return { ...report, past, ...(observationId ? { observationId } : {}) };
+  return { ...report, past, ...receipt };
 }
 
-export function knowledgeLines(report: ReturnType<typeof recall>, zh: boolean) {
+export function knowledgeLines(report: ReturnType<typeof recall>, zh: boolean, details = false) {
   const lines: string[] = [];
+  if (report.conditionMismatch) {
+    const keys = report.requiredKeys?.join(", ");
+    lines.push(
+      (zh ? "适用条件未确认，请核对源码。" : "Conditions not verified. Check the source.") +
+        (keys ? " (" + keys + ")" : ""),
+    );
+  }
   if (report.ambiguousAlias)
     lines.push(zh ? "别名匹配多条经验，请使用完整主题核对。" : "Ambiguous lesson alias. Use the full topic.");
   for (const t of report.topics) {
@@ -713,14 +808,11 @@ export function knowledgeLines(report: ReturnType<typeof recall>, zh: boolean) {
   for (const lesson of report.lessons)
     lines.push(
       (zh ? "已审核经验 " : "Reviewed lesson ") +
-        lesson.topic +
-        " — " +
         lesson.solution +
-        (zh ? " · 验证 " : " · Verified by ") +
-        lesson.verification +
-        " [[" +
-        lesson.slug +
-        "]] ← " +
+        (details
+          ? (zh ? " · 验证 " : " · Verified by ") + lesson.verification + " [[" + lesson.slug + "]]"
+          : "") +
+        " ← " +
         [
           ...lesson.evidence.map((s) => "[[" + s + "]]"),
           ...(lesson.code ?? []),

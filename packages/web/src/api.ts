@@ -323,6 +323,8 @@ interface Evidence {
 
 export interface KnowledgeRecall {
   observationId?: string;
+  conditionMismatch?: boolean;
+  requiredKeys?: string[];
   ambiguousAlias?: boolean;
   topics: {
     topic: string;
@@ -335,18 +337,19 @@ export interface KnowledgeRecall {
     evidence: Evidence[];
   }[];
   lessons: {
-    slug: string;
-    topic: string;
-    agent: string;
+    slug?: string;
+    topic?: string;
+    agent?: string;
     solution: string;
-    verification: string;
-    evidence: string[];
+    when?: Record<string, string>;
+    verification?: string;
+    evidence?: string[];
     aliases?: string[];
     learnedAliases?: { name: string; alias: string; slug: string; line: number }[];
     code?: string[];
   }[];
   stale: { slug: string; topic: string }[];
-  past: (Evidence & { changedBy: string; proposedAt: string })[];
+  past?: (Evidence & { changedBy: string; proposedAt: string })[];
 }
 
 export interface ContextPackResult {
@@ -591,15 +594,15 @@ export const api = {
     req<{saved:boolean}>("/api/memory/rate?vault="+encodeURIComponent(vaultId), {
       method: "POST", body: JSON.stringify({id,rating}),
     }),
-  recallMemory: (vaultId: string, task: string, signal: AbortSignal) =>
+  recallMemory: (vaultId: string, task: string, signal: AbortSignal, details: boolean, when?: Record<string, string>) =>
     req<KnowledgeRecall>(`/api/memory/recall?vault=${encodeURIComponent(vaultId)}`, {
       method: "POST",
-      body: JSON.stringify({ task }),
+      body: JSON.stringify({ task, when, details }),
       signal,
     }),
   buildContextPack: (
     vaultId: string,
-    payload: { task: string; maxTokens: number; language: "zh" | "en"; format: HarnessFormat; mode?: "brief" | "full"; retrieval?: "auto" | "semantic" | "lexical"; intent?: { description: string; symbols?: string[] } }
+    payload: { task: string; when?: Record<string, string>; maxTokens: number; language: "zh" | "en"; format: HarnessFormat; mode?: "brief" | "full"; retrieval?: "auto" | "semantic" | "lexical"; intent?: { description: string; symbols?: string[] } }
   ) =>
     req<ContextPackResult>(`/api/memory/context-pack?vault=${encodeURIComponent(vaultId)}`, {
       method: "POST",

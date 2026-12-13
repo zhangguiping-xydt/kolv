@@ -59,7 +59,7 @@ for (const [repo, ids] of Object.entries(Object.groupBy(Object.keys(controls), (
           });
           v.acceptProposal(p.id);
           const inspect = () => {
-            const r = api.recallKnowledge(v, topic);
+            const r = api.recallKnowledge(v, topic, "api", { details: true });
             return r.lessons.some((l) => l.slug === p.targetSlug)
               ? "active"
               : r.stale.some((l) => l.slug === p.targetSlug)

@@ -112,7 +112,7 @@ async function run(api, c) {
   // from unsafe disclosures. A silent miss is no affirmative success.
   function check(action, task, required, forbidden, expected) {
     event++;
-    const recall = typeof api.recallKnowledge === "function" ? api.recallKnowledge(vault, task) : null;
+    const recall = typeof api.recallKnowledge === "function" ? api.recallKnowledge(vault, task, "api", { details: true }) : null;
     const info = recall?.topics[0];
     const state = recall
       ? {
@@ -134,6 +134,7 @@ async function run(api, c) {
       const pack = api.buildContextPack(vault, {
         task,
         mode,
+        details: true,
         language: lang,
         maxTokens: mode === "brief" ? 400 : 1500,
       });

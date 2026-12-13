@@ -293,7 +293,8 @@ export class KolvVault {
 
   search(query: string, limit = 10, state = this.knowledge()): SearchHit[] {
     if (!Number.isFinite(limit) || limit <= 0) return [];
-    const { blocked } = state;
+    // Lesson bodies are available through condition-checked recall only.
+    const blocked = new Set([...state.blocked, ...state.lessons.map((l) => l.slug)]);
     return this.getDB()
       .search(query, limit + blocked.size)
       .filter((h) => !blocked.has(h.slug))
@@ -868,7 +869,7 @@ export class KolvVault {
           .filter((c) => c.excerpt),
       };
     }
-    const allVaultPages = this.listPages().filter((p) => !state.blocked.has(p.slug));
+    const allVaultPages = this.listPages().filter((p) => !p.tags.includes("kolv-lesson") && !state.blocked.has(p.slug));
     const { hits, embeddingModel } = await this.getDB().searchHybrid(
       question,
       5,
@@ -893,7 +894,7 @@ export class KolvVault {
 
     const pages = Array.from(expanded)
       .map((s) => this.getPage(s))
-      .filter((p): p is WikiPage => !!p && !state.blocked.has(p.slug))
+      .filter((p): p is WikiPage => !!p && !p.tags.includes("kolv-lesson") && !state.blocked.has(p.slug))
       .slice(0, 6);
 
     const result = await answerQuestionFromPages(question, pages, this.getConfig(), runtime, {

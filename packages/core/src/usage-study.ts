@@ -40,6 +40,7 @@ export function recordLookup(
   channel: Channel,
   task: string,
   report: ReturnType<typeof recall>,
+  when?: Record<string, string>,
 ) {
   try {
     const folder = dir(root);
@@ -52,11 +53,11 @@ export function recordLookup(
       id,
       at,
       channel,
-      query: fingerprint(task.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ")),
+      query: fingerprint(when ? JSON.stringify([task, Object.entries(when).sort()]) : task.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ")),
       result: fingerprint(JSON.stringify(report)),
       actionable: report.lessons.length > 0 || report.topics.some((t) => !!t.current),
       withheld:
-        report.stale.length > 0 ||
+        !!report.conditionMismatch || !!report.ambiguousAlias || report.stale.length > 0 ||
         report.topics.some((t) => t.status === "review" || t.status === "conflict"),
       lesson: report.lessons.length > 0,
     };

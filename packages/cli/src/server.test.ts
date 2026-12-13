@@ -54,6 +54,29 @@ test("CLI and HTTP recall explain evidence, reviews and history", async (t) => {
   const response = await (await ask("cache")).text();
   assert.doesNotMatch(response, /clear queue/);
   assert.equal(JSON.parse(response).topics[0].status, "review");
+  fs.writeFileSync(path.join(dir,"stable.md"),"Stable supporting document");
+  run("compile",path.join(dir,"stable.md"),"--auto-accept","--provider","local-heuristic");
+  const when = { market: "US" };
+  const scoped = JSON.parse(run("remember", "customer credit", "--solution", "use retail schedule",
+    "--verification", "verified hourly", "--when", JSON.stringify(when), "--evidence", "stable"));
+  run("review", "--accept", scoped.id);
+  assert.throws(() => run("recall", "customer credit", "--when", "bad"));
+  assert.throws(() => run("recall", "customer credit", "--when", "{}", "--when", JSON.stringify(when)));
+  assert.doesNotMatch(run("recall", "customer credit", "--details"), /use retail schedule/);
+  const matched = ["customer credit", "--when", JSON.stringify(when)];
+  assert.doesNotMatch(run("recall", ...matched), /verified hourly/);
+  assert.match(run("recall", ...matched, "--details"), /verified hourly/);
+  assert.match(run("pack", ...matched), /use retail schedule/);
+  assert.doesNotMatch(run("pack", "customer credit"), /use retail schedule/);
+  const send = (data: object) => fetch(new URL("/api/memory/recall?vault=workspace", url), {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({task:"customer credit",...data}),
+  });
+  assert.equal((await send({when:{market:0}})).status,400);
+  assert.equal((await send({details:"false"})).status,400);
+  assert.doesNotMatch(await (await send({when:{market:"EU"},details:true})).text(), /use retail schedule/);
+  assert.match(await (await send({when,details:true})).text(),/verified hourly/);
+  assert.doesNotMatch(await (await send({when})).text(),/verified hourly/);
   const start = JSON.parse(run("study", "start"));
   assert.equal(start.observations, 0);
   const observed = (await (await ask("cache")).json()) as { observationId: string };
@@ -631,11 +654,18 @@ test("learn runs one trusted regression, deduplicates reviews, and does not publ
   });
   assert.equal(result.status, 200);
   assert.equal(((await result.json()) as { acceptedCount: number }).acceptedCount, 0);
-  const recall = () => JSON.parse(cli("recall", "结算去重"));
+  const recall = () => JSON.parse(cli("recall", "结算去重", "--details"));
   assert.equal(recall().lessons.length, 0);
   cli("review", "--accept", first.id);
   assert.equal(recall().lessons[0].learnedAliases[0].slug, "terms");
   assert.equal(learn().status, "accepted");
+  const when = ["--when", '{"tier":"gold","market":"CN"}'];
+  const scoped = learn(...when);
+  assert.notEqual(scoped.id,first.id);
+  assert.equal(learn("--when", '{"market":"CN","tier":"gold"}').id,scoped.id);
+  cli("review","--accept",scoped.id);
+  assert.equal(recall().lessons.length, 0);
+  assert.equal(JSON.parse(cli("recall","结算去重",...when)).lessons.length,1);
   const second = learn("--solution", "Check invoice keys first");
   assert.ok(second.staged);
   vault.rejectProposal(second.id);

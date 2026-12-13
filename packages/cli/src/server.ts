@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   KolvVault,
   recallKnowledge,
+  parseConditions,
   usageStudy,
   buildContextPack,
   buildContextPackAsync,
@@ -42,6 +43,16 @@ import {
 } from "@kolv/core";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function recallOptions(body: Record<string, unknown>) {
+  if (body.details !== undefined && typeof body.details !== "boolean")
+    throw new HttpError(400, "Expected Boolean details");
+  try {
+    return { when: parseConditions(body.when), details: body.details === true };
+  } catch {
+    throw new HttpError(400, "Expected short string conditions in when");
+  }
+}
 
 export function getMcpEntry(vaultDir: string) {
   if (path.basename(path.resolve(__dirname, "..")) === "cli" && fs.existsSync(path.resolve(__dirname, "../../../pnpm-workspace.yaml"))) {
@@ -1141,11 +1152,12 @@ async function handleApi(
   }
 
   if (req.method === "POST" && pathname === "/api/memory/recall") {
-    const { task } = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const { task } = body;
     if (typeof task !== "string" || !task.trim() || task.length > 1000) {
       throw new HttpError(400, "Expected a topic or question of up to 1000 characters");
     }
-    sendJson(res, 200, recallKnowledge(vault, task, "web"));
+    sendJson(res, 200, recallKnowledge(vault, task, "web", recallOptions(body)));
     return;
   }
 
@@ -1192,6 +1204,7 @@ async function handleApi(
       throw new HttpError(400, "Invalid search intent");
     }
     const pack = await buildContextPackAsync(vault, {
+      ...recallOptions(body),
       intent,
       useHistory: body.useHistory === true,
       retrieval,

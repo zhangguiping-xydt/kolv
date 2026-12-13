@@ -6,6 +6,7 @@ import { analyzeGitDiffDrift, type GitDiffDriftReport } from "./codebase-analyze
 import { isOverviewTask, LOCATION_TAG, matchSourceLocations } from "./source-locations.js";
 import { parseDeclaration, tracePageCalls } from "./source-calls.js";
 import { historyHints } from "./project-history.js";
+import type { LessonConditions } from "./lesson-conditions.js";
 import { knowledgeLines, recall } from "./living-knowledge.js";
 import { parseSourceIntent, semanticLocations, snapshot, type SourceIntent } from "./semantic-source.js";
 
@@ -377,6 +378,8 @@ function trimMarkdownToBudget(markdown: string, tokenBudget: number): string {
  * Always prioritizes active Contradiction warnings and relevant Gotchas/ADRs alongside hybrid search hits.
  */
 export interface ContextPackOptions {
+  when?: LessonConditions;
+  details?: boolean;
   task: string;
   maxTokens?: number;
   mode?: "brief" | "full";
@@ -423,8 +426,8 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
   const allPages = vault.listPages();
   const pending = vault.listProposals("pending");
   const state = vault.knowledge(pending);
-  const knowledge = recall(state, task);
-  const memory = knowledgeLines(knowledge, isZh);
+  const knowledge = recall(state, task, options.when);
+  const memory = knowledgeLines(knowledge, isZh, options.details);
   const { compiledWikiTokens, estimatedRawTokens } = estimateVaultRawTokens(vault, allPages);
 
   const locationPages = allPages.filter((page) => page.tags.includes(LOCATION_TAG));

@@ -127,6 +127,11 @@ export function matchedTerms(query: string, known: Set<string>) {
     for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + 1)) {
       if (/^[a-z0-9_]/.test(term) && /[a-z0-9_]/.test(text.charAt(i - 1))) continue;
       if (/[a-z0-9_]$/.test(term) && /[a-z0-9_]/.test(text.charAt(i + term.length))) continue;
+      // A compound ID must be complete, including short prefix/suffix segments.
+      if (/[a-z0-9][./-][a-z0-9]/.test(term) && (
+        /[a-z0-9_][./-]$/.test(text.slice(Math.max(0, i - 2), i)) ||
+        /^[./-][a-z0-9_]/.test(text.slice(i + term.length, i + term.length + 2))
+      )) continue;
       if (spans.length >= 4096) return new Set<string>();
       spans.push({ start: i, end: i + term.length, term });
     }

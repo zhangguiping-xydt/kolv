@@ -66,7 +66,7 @@ for (const [version, api] of [
     const results = [];
     for (const { source, target, index } of sample) {
       const task = holdout ? "请核对" + target + "的注意事项" : "请核对「" + target + "」";
-      const r = api.recallKnowledge(v, task);
+      const r = api.recallKnowledge(v, task, "api", { details: true });
       const names = new Set(byAlias[normalized(target)].map((t) => normalized(t.source)));
       const matches = r.lessons.map((l) => l.slug);
       const outcome = r.ambiguousAlias

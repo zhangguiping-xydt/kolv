@@ -5,6 +5,7 @@ import path from "node:path";
 import { functionRevisions } from "./function-revision.js";
 import { isTestFilePath } from "./language-profiles.js";
 import { snapshot } from "./lesson-code.js";
+import { lessonConditions, type LessonConditions } from "./lesson-conditions.js";
 import { stageLesson } from "./living-knowledge.js";
 import { redactSecrets } from "./memory-distiller.js";
 import { localGit } from "./project-history.js";
@@ -115,6 +116,7 @@ function run(root: string, test: string, py: boolean) {
 }
 
 export interface LearnTestOptions {
+  when?: LessonConditions;
   root: string;
   test: string;
   code?: string[];
@@ -162,8 +164,10 @@ export function learnFromTest(vault: KolvVault, options: LearnTestOptions) {
   const topic = options.topic ?? label.slice(0, 120);
   const solution = options.solution ?? "Regression expectation: " + label;
   const verification = (py ? "pytest " : "node --test ") + test + " passed [" + testHash.slice(0, 12) + "]";
+  const when = lessonConditions(solution, options.when);
+  const scope = when ? [when] : [];
   const key = hash(
-    JSON.stringify([topic, solution, testHash, test, code.map((k) => [k, revisions.get(k)])]),
+    JSON.stringify([topic, solution, testHash, test, code.map((k) => [k, revisions.get(k)]), ...scope]),
   ).slice(0, 32);
   const existing = () => vault.getProposal("learn-" + key);
   const duplicate = existing();
@@ -175,8 +179,9 @@ export function learnFromTest(vault: KolvVault, options: LearnTestOptions) {
         topic,
         solution,
         verification,
+        when,
         code,
-        slug: "lesson-test-" + hash(JSON.stringify([root, test])).slice(0, 20),
+        slug: "lesson-test-" + hash(JSON.stringify([root, test, ...scope])).slice(0, 20),
         agentName: options.agentName ?? "Kolv local test",
         reason:
           "One local test passed. Check its coverage, the selected code and the proposed expectation before reuse.",

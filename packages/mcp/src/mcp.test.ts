@@ -54,23 +54,41 @@ test("two independent MCP processes share only approved, still-supported lessons
       },
     },
   };
+  const scoped = await author.callTool({name: request.name, arguments: {
+    ...request.arguments, title:"Ledger replay", slug:"ledger-replay",
+    lesson:{...request.arguments.lesson, when:{kind:"refund"}, solution:"use refund branch"}
+  }});
+  assert.notEqual(scoped.isError,true);
+  vault.acceptProposal(JSON.parse(getFirstText(scoped)).proposalId);
   const proposed = await author.callTool(request);
   await author.close();
   assert.notEqual(proposed.isError, true);
   const { proposalId } = JSON.parse(getFirstText(proposed));
   const reader = await connect("reader");
   try {
-    const query = async (mode: string) =>
+    const query = async (mode: string, details = false) =>
       getFirstText(
         await reader.callTool({
           name: "kolv_get_context_pack",
-          arguments: { task: "怎么处理发票超时", mode },
+          arguments: { task: "怎么处理发票超时", mode, details },
         })
       );
     assert.doesNotMatch(await query("memory"), /rollback then retry/);
-    usageStudy(dir, "start");
     vault.acceptProposal(proposalId);
-    const lesson = JSON.parse(await query("memory")).lessons[0];
+    const compact = JSON.parse(await query("memory"));
+    assert.deepEqual(compact.lessons, [{solution: "rollback then retry", evidence: ["handbook"]}]);
+    assert.equal(compact.past, undefined);
+    const scopedQuery = async (mode: string, kind?: string, details = false) => getFirstText(await reader.callTool({
+      name:"kolv_get_context_pack", arguments:{task:"Ledger replay",mode,details,when:kind?{kind}:undefined}
+    }));
+    assert.doesNotMatch(await scopedQuery("memory"),/use refund branch/);
+    assert.doesNotMatch(await scopedQuery("memory","sale",true),/use refund branch/);
+    assert.match(await scopedQuery("memory","refund"),/use refund branch/);
+    assert.match(await scopedQuery("memory","refund",true),/recovery test passed/);
+    assert.match(await scopedQuery("brief","refund"),/use refund branch/);
+    assert.doesNotMatch(await scopedQuery("full","sale"),/use refund branch/);
+    usageStudy(dir, "start");
+    const lesson = JSON.parse(await query("memory", true)).lessons[0];
     assert.equal(lesson.agent, "writer");
     assert.equal(lesson.learnedAliases[0].slug, "terms");
     assert.equal(lesson.learnedAliases[0].line, 3);
