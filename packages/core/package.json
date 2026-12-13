@@ -54,10 +54,10 @@
     "@lezer/javascript": "^1.5.8",
     "@lezer/python": "^1.1.22",
     "@lezer/rust": "^1.0.3",
+    "typescript": "^5.8.2",
     "unpdf": "^2.2.3"
   },
   "devDependencies": {
-    "@types/node": "^22.13.10",
-    "typescript": "^5.8.2"
+    "@types/node": "^22.13.10"
   }
 }

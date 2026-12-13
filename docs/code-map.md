@@ -11,7 +11,7 @@ Choose an entry point by task. The links open the source for this revision.
 | Explore a vault in the browser | `packages/web` | [`src/App.tsx`](../packages/web/src/App.tsx), [`src/main.tsx`](../packages/web/src/main.tsx) |
 | Launch the desktop application | `apps/desktop` | [`src-tauri/src/main.rs`](../apps/desktop/src-tauri/src/main.rs) |
 | Evaluate retrieval and replay repairs | `scripts/ab` | [`history/native.py`](../scripts/ab/history/native.py), [`score.py`](../scripts/ab/score.py) |
-| Run repository maintenance scripts | `scripts` | [`setup-semantic.py`](../scripts/setup-semantic.py), [`wiki.mjs`](../scripts/wiki.mjs) |
+| Run repository maintenance scripts | `scripts` | [`wiki-check.mjs`](../scripts/wiki-check.mjs), [`setup-semantic.py`](../scripts/setup-semantic.py) |
 
 ## Cross-module imports
 
@@ -19,9 +19,16 @@ Arrows point from an importing module to a dependency Kolv could resolve statica
 
 ```mermaid
 flowchart LR
+  packages_cli["packages/cli"] --> packages_core["packages/core"]
   packages_cli["packages/cli"] --> packages_mcp["packages/mcp"]
   packages_mcp["packages/mcp"] --> packages_core["packages/core"]
 ```
+
+| Importer | Dependency | Source files |
+|---|---|---|
+| `packages/cli` | `packages/core` | [`src/index.ts`](../packages/cli/src/index.ts), [`src/server.ts`](../packages/cli/src/server.ts) |
+| `packages/cli` | `packages/mcp` | [`src/index.ts`](../packages/cli/src/index.ts) |
+| `packages/mcp` | `packages/core` | [`src/index.ts`](../packages/mcp/src/index.ts) |
 
 ## Reading order
 
@@ -30,10 +37,10 @@ Kolv ranks these files by PageRank on the static import graph. Start here to und
 1. `packages/core` / [`src/types.ts`](../packages/core/src/types.ts)
 2. `packages/web` / [`src/api.ts`](../packages/web/src/api.ts)
 3. `packages/core` / [`src/language-profiles.ts`](../packages/core/src/language-profiles.ts)
-4. `packages/core` / [`src/source-calls.ts`](../packages/core/src/source-calls.ts)
-5. `packages/core` / [`src/source-locations.ts`](../packages/core/src/source-locations.ts)
-6. `packages/core` / [`src/memory-distiller.ts`](../packages/core/src/memory-distiller.ts)
-7. `packages/core` / [`src/living-knowledge.ts`](../packages/core/src/living-knowledge.ts)
+4. `packages/core` / [`src/memory-distiller.ts`](../packages/core/src/memory-distiller.ts)
+5. `packages/core` / [`src/source-calls.ts`](../packages/core/src/source-calls.ts)
+6. `packages/core` / [`src/living-knowledge.ts`](../packages/core/src/living-knowledge.ts)
+7. `packages/core` / [`src/source-locations.ts`](../packages/core/src/source-locations.ts)
 8. `packages/core` / [`src/embeddings.ts`](../packages/core/src/embeddings.ts)
 
 [How this map is generated and reviewed](wiki-sync.md)

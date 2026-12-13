@@ -25,7 +25,7 @@ export function trackedSources(root) {
   );
 }
 
-export function renderMap({ modules, readingPath }, tracked) {
+export function renderMap({ modules, readingPath, moduleEdges = [] }, tracked) {
   const byKey = new Map(modules.map((m) => [m.key, m]));
   const keys = [...areas.keys()].filter((key) => byKey.has(key));
   if (!keys.includes("packages/core") || !readingPath.length) throw new Error("Incomplete Kolv analysis");
@@ -38,7 +38,7 @@ export function renderMap({ modules, readingPath }, tracked) {
       !file.startsWith(key + "/") ||
       !tracked.has(file) ||
       file.length > 180 ||
-      !/^(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.(?:[jt]sx?|[cm]js|rs|py|go)$/.test(file) ||
+      !/^(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.(?:[jt]sx?|[cm][jt]s|rs|py|go)$/.test(file) ||
       /\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(file) ||
       redactSecrets(file) !== file
     )
@@ -49,6 +49,7 @@ export function renderMap({ modules, readingPath }, tracked) {
   const node = (name) => name.replaceAll("/", "_") + '["' + name + '"]';
   const rows = [];
   const edges = [];
+  const evidence = [];
   for (const key of keys) {
     const { entrypoints, dependsOn } = byKey.get(key);
     if (!entrypoints.length) throw new Error("Missing module entry point");
@@ -56,6 +57,11 @@ export function renderMap({ modules, readingPath }, tracked) {
     rows.push("| " + areas.get(key) + " | `" + key + "` | " + links.join(", ") + " |");
     for (const target of keys.filter((k) => dependsOn.includes(k))) {
       edges.push("  " + node(key) + " --> " + node(target));
+      const edge = moduleEdges.find((e) => e.from === key && e.to === target);
+      if (edge?.files.length) {
+        const refs = edge.files.map((file) => source(key, file));
+        evidence.push("| `" + key + "` | `" + target + "` | " + refs.join(", ") + " |");
+      }
     }
   }
   const reading = readingPath
@@ -86,6 +92,7 @@ export function renderMap({ modules, readingPath }, tracked) {
           "",
         ]
       : []),
+    ...(evidence.length ? ["| Importer | Dependency | Source files |", "|---|---|---|", ...evidence, ""] : []),
     "## Reading order",
     "",
     "Kolv ranks these files by PageRank on the static import graph. Start here to understand shared code.",
@@ -99,6 +106,11 @@ export function renderMap({ modules, readingPath }, tracked) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = process.cwd();
+  const { referenceGraph, verifyGraph } = await import("./wiki-check.mjs");
+  const tracked = trackedSources(root);
   const analysis = analyzeCodebaseDeep(root, "Kolv");
-  process.stdout.write(renderMap(analysis, trackedSources(root)));
+  const page = renderMap(analysis, tracked);
+  const checks = verifyGraph(await referenceGraph(root, tracked), analysis, page);
+  console.error("Tree-sitter verified workspace imports", checks);
+  process.stdout.write(page);
 }

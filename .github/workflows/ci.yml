@@ -20,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ matrix.node-version == 24 && '0' || '1' }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -44,6 +46,10 @@ jobs:
 
       - name: Check the public wiki export and its source links
         run: node --test scripts/wiki.test.mjs
+
+      - name: Recheck workspace imports across 15 pinned revisions
+        if: matrix.node-version == 24
+        run: node scripts/wiki-history.mjs
 
       - name: Replay personal and engineering evidence timelines offline
         run: pnpm bench:memory --check > memory-checks.json
