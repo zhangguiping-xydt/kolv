@@ -1,0 +1,73 @@
+import { test } from "node:test";
+import { strict as assert } from "node:assert";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { KolvVault, recallKnowledge, usageStudy, buildContextPack } from "./index.js";
+
+test("opt-in study separates days, ratings, changed answers and expiry without logging queries", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-study-"));
+  const vault = new KolvVault(dir);
+  vault.init({ autoGitCommit: false });
+  t.after(() => {
+    vault.close();
+    fs.rmSync(dir, { force: true, recursive: true });
+  });
+  const study = path.join(dir, ".kolv", "usage-study");
+  const task = "Private setting";
+  vault.savePage("policy", "# Guide\nCurrent Private setting: North");
+  assert.equal(recallKnowledge(vault, task).observationId, undefined);
+  assert.equal(fs.existsSync(study), false);
+  let now = Date.UTC(2025, 0, 1, 12);
+  t.mock.method(Date, "now", () => now);
+  usageStudy(dir, "start");
+  assert.throws(() => usageStudy(dir, "start"));
+  buildContextPack(vault, { task, mode: "brief" });
+  const first = recallKnowledge(vault, task, "cli");
+  const other = recallKnowledge(vault, "  private   setting ", "mcp");
+  assert.ok(first.observationId);
+  assert.notEqual(first.observationId, other.observationId);
+  assert.equal(usageStudy(dir, "report").repeatedAcrossDays, 0);
+  assert.throws(() => usageStudy(dir, "rate", "../bad", "stale"));
+  usageStudy(dir, "rate", first.observationId, "useful");
+  assert.throws(() => usageStudy(dir, "rate", first.observationId, "stale"));
+  now += 86400000;
+  vault.savePage("policy", "# Guide\nCurrent Private setting: South");
+  recallKnowledge(vault, task, "web");
+  const report = usageStudy(dir, "report");
+  assert.equal(report.observations, 3);
+  assert.equal(report.distinctQueries, 1);
+  assert.equal(report.activeDates.length, 2);
+  assert.equal(report.repeatedAcrossDays, 1);
+  assert.equal(report.changedOnReturn, 1);
+  assert.equal(report.ratings.useful, 1);
+  assert.equal(report.unrated, 2);
+  assert.deepEqual(report.receipts.map((r) => r.channel).sort(), ["cli", "mcp", "web"]);
+  for (const f of fs.readdirSync(study))
+    assert.doesNotMatch(fs.readFileSync(path.join(study, f), "utf8"), /private setting|north|south|policy/i);
+  now += 29 * 86400000;
+  assert.equal(recallKnowledge(vault, task).observationId, undefined);
+  assert.equal(usageStudy(dir, "report").status, "expired");
+  assert.throws(() => usageStudy(dir, "rate", other.observationId, "wrong"), /not active/);
+  assert.equal(usageStudy(dir, "report").observations, 3);
+});
+test("a stopped study stays stopped across restarts", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-study-"));
+  const vault = new KolvVault(dir);
+  vault.init({ autoGitCommit: false });
+  t.after(() => {
+    vault.close();
+    fs.rmSync(dir, { force: true, recursive: true });
+  });
+  usageStudy(dir, "start");
+  const before = recallKnowledge(vault, "question");
+  assert.ok(before.observationId);
+  usageStudy(dir, "stop");
+  vault.close();
+  vault.init();
+  assert.equal(recallKnowledge(vault, "question").observationId, undefined);
+  assert.equal(usageStudy(dir, "report").status, "stopped");
+  assert.throws(() => usageStudy(dir, "rate", before.observationId, "miss"), /not active/);
+  assert.equal(usageStudy(dir, "report").observations, 1);
+  assert.equal(usageStudy(dir, "report").unrated, 1);
+});

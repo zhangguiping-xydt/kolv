@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
 import { parseFrontmatter, serializeMarkdown, slugify } from "./markdown.js";
 import { redactSecrets } from "./memory-distiller.js";
+import { explicitProse, type Phase } from "./prose.js";
+import { recordLookup } from "./usage-study.js";
+import type { CodeRevision } from "./lesson-code.js";
 import { LOCATION_TAG } from "./source-locations.js";
 import type { Contradiction, ReviewProposal, WikiPage } from "./types.js";
 import type { KolvVault } from "./vault.js";
 
 const LESSON = "kolv-lesson";
 export const FACTS = "kolv-evidence";
-type Phase = "current" | "planned" | "retired";
+
 type Statement = { topic: string; phase: Phase; value: string; line: number };
 type Evidence = Statement & { slug: string };
 type Source = Pick<WikiPage, "body" | "slug" | "tags">;
@@ -18,17 +21,33 @@ const safe = (s: string) =>
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .trim();
 const standalone =
-  /^(current|planned|retired|当前|现用|计划|已停用|已废弃)\s+(.{1,80}?)\s*[:：=]\s*(.{1,180})$/i;
+  /^(current|planned|retired|default|默认值|当前|现用|计划|已停用|已废弃)\s+(.{1,80}?)\s*[:：=]\s*(.{1,180})$/i;
 const sentence =
   /^(.{1,80}?)\s*(当前使用|目前使用|现为|目前是|现在是|已(?:经)?(?:改为|迁移至|切换到)|计划迁移至|计划使用|不再使用|已停用|\s+(?:(?:currently|now) uses|has (?:migrated|moved|switched) to|is now set to|plans to use|no longer uses)\s+)(.{1,180})$/i;
 const phases = (s: string): Phase =>
-  /计划|plan/i.test(s) ? "planned" : /停用|废弃|不再|retired|no longer/i.test(s) ? "retired" : "current";
+  /默认值|default/i.test(s)
+    ? "default"
+    : /计划|plan/i.test(s)
+      ? "planned"
+      : /停用|废弃|不再|retired|no longer/i.test(s)
+        ? "retired"
+        : "current";
 
 // Keep environment qualifiers on the subject. A past migration alone
 // is not evidence that the original value was retired everywhere.
 function parseAssertion(text: string) {
   const label = standalone.exec(text);
   if (label) return { topic: label[2], phase: phases(label[1]), value: label[3] };
+  const prose = explicitProse(text);
+  if (prose) return prose;
+  // A rejected conditional must not become an assertion via the shorter
+  // "now uses" form. Keep completed migrations with past timestamps.
+  if (
+    /\b(?:could|may|should|temporarily|sometimes|when|until|historically|assuming)\b|若|准备|打算|回滚|暂时|也许|建议|已经取消|据说|下学期/i.test(
+      text,
+    )
+  )
+    return;
   const use = sentence.exec(text);
   if (use) return { topic: use[1], phase: phases(use[2]), value: use[3] };
   const moved =
@@ -53,14 +72,14 @@ export function extractStatements(text: string): Statement[] {
       else if (row.startsWith(fence) && /^(\x60+|~+)$/.test(row)) fence = "";
       continue;
     }
-    if (fence || row.length > 340 || /^(?:>|#)/.test(row) || /^(?: {4}|\t)/.test(raw)) continue;
+    if (fence || row.length > 1200 || /^(?:>|#)/.test(row) || /^(?: {4}|\t)/.test(raw)) continue;
     const plain = row
       .replace(/^[-*]\s+/, "")
       .replace(/\s*\[\^\d+\]$/, "")
       .replace(/[。.！!]$/, "")
       .trim();
     const claim = parseAssertion(plain);
-    if (!claim) continue;
+    if (!claim || (row.length > 340 && claim.phase !== "default")) continue;
     const { phase } = claim;
     const topic = claim.topic.trim();
     const value = claim.value.trim();
@@ -72,8 +91,8 @@ export function extractStatements(text: string): Statement[] {
       ) ||
       (phase === "current" &&
         /^(?:假如|如果|若|建议|拟|计划|希望|预期|suppose\b|planned\b|proposed\b)/i.test(topic)) ||
-      /[?？。；;|<>]|\[\[|https?:\/\/|(?:^|\s)(?:might|maybe|if|example|probably)\b|是否|可能|假设|例如|示例/i.test(
-        plain,
+      /[?？。；;|<>]|\[\[|https?:\/\/|(?:^|\s)(?:might|maybe|if|example|probably|previously|unless|formerly|would)\b|是否|可能|假设|例如|示例/i.test(
+        phase === "default" || /^(?:Node\.js|Python) minimum$/.test(topic) ? topic + " " + value : plain,
       ) ||
       /(?:secret|password|token|credential|api[-_ ]?key|密码|密钥)/i.test(topic) ||
       safe(plain) !== plain
@@ -96,7 +115,9 @@ export function statementSection(text: string, isZh: boolean) {
         "- [L" +
         f.line +
         "] " +
-        (isZh ? { current: "当前", planned: "计划", retired: "已停用" }[f.phase] : f.phase) +
+        (isZh
+          ? { current: "当前", planned: "计划", retired: "已停用", default: "默认值" }[f.phase]
+          : f.phase) +
         " " +
         f.topic +
         ": " +
@@ -128,6 +149,17 @@ function pageEvidence(p: Source): Evidence[] {
   });
 }
 
+// A major-only runtime lower bound can be refined within the same major.
+// Never apply prefix matching to ordinary values, minor or patch versions.
+function refines(key: string, broad: string, specific: string) {
+  return (
+    /^(?:node\.js|python) minimum$/.test(key) &&
+    /^\d+$/.test(broad) &&
+    /^\d+\.\d+(?:\.\d+)?$/.test(specific) &&
+    specific.startsWith(broad + ".")
+  );
+}
+
 export function statusConflicts(slug: string, raw: string, pages: WikiPage[]): Contradiction[] {
   const { meta, body } = parseFrontmatter(raw);
   const incoming = pageEvidence({ slug, body, tags: meta.tags ?? [] });
@@ -149,11 +181,21 @@ export function statusConflicts(slug: string, raw: string, pages: WikiPage[]): C
     const matches = byTopic.get(key) ?? [];
     const clash = matches.find((next) => {
       const sameValue = normalize(earlier.value) === normalize(next.value);
+      if (earlier.phase === "default" || next.phase === "default")
+        return earlier.phase === next.phase && !sameValue;
       if (earlier.phase === "retired") return next.phase === "current" && sameValue;
+      if (
+        next.phase === "current" &&
+        earlier.slug !== slug &&
+        (refines(key, earlier.value, next.value) || refines(key, next.value, earlier.value))
+      )
+        return false;
       return next.phase === "current" ? !sameValue : next.phase === "retired" && sameValue;
     });
     const removed =
-      earlier.slug === slug && earlier.phase === "current" && !matches.some((b) => b.phase === "current");
+      earlier.slug === slug &&
+      (earlier.phase === "current" || earlier.phase === "default") &&
+      !matches.some((b) => b.phase === earlier.phase);
     if (!clash && !removed) continue;
     conflicts.set(key, {
       id: "state-" + hash(key).slice(0, 12),
@@ -161,7 +203,7 @@ export function statusConflicts(slug: string, raw: string, pages: WikiPage[]): C
       severity: "high",
       sourceRef: earlier.slug,
       existingClaim: describe(earlier),
-      newClaim: clash ? describe(clash) : "Current assertion removed",
+      newClaim: clash ? describe(clash) : "Assertion removed: " + earlier.phase,
       explanation: "Verify the effective value against [[" + earlier.slug + "]] before publishing.",
     });
   }
@@ -172,7 +214,9 @@ export interface LessonInput {
   topic: string;
   solution: string;
   verification: string;
-  evidence: string[];
+  evidence?: string[];
+  code?: string[];
+  aliases?: string[];
   agentName?: string;
   slug?: string;
   reason?: string;
@@ -189,17 +233,32 @@ type Lesson = {
   verification: string;
   agent: string;
   bindings: { slug: string; digest: string }[];
+  files: { file: string; digest: string }[];
+  aliases: string[];
 };
+function validAlias(s: string) {
+  return /^[\p{L}\p{N}][\p{L}\p{N} ._/-]{2,79}$/u.test(s) && safe(s) === s;
+}
 function readLesson(p: Source): Lesson | undefined {
   if (!p.tags.includes(LESSON)) return;
   const body = p.body.replace(/\r\n/g, "\n");
   const [, topic, solution, verification, agent] =
     /^# (.+)\n\n- Solution: (.+)\n- Verification: (.+)\n- Agent: (.+)$/m.exec(body) ?? [];
-  const bindings = [...body.matchAll(/^- \[\[([^\]\n]+)\]\] @ ([a-f0-9]{64})$/gm)].map((m) => ({
-    slug: m[1],
-    digest: m[2],
-  }));
-  if (!topic || !solution || !verification || !agent || !bindings.length || bindings.length > 8) return;
+  const parts = body.trim().split("\n## Evidence\n");
+  if (parts.length !== 2 || !topic || !solution || !verification || !agent) return;
+  const bindings: Lesson["bindings"] = [],
+    files: Lesson["files"] = [],
+    aliases: string[] = [];
+  for (const row of parts[1].trim().split("\n")) {
+    const page = /^- \[\[([^\]\n]+)\]\] @ ([a-f0-9]{64})$/.exec(row);
+    const file = /^- Code: (.+) @ ([a-f0-9]{64})$/.exec(row);
+    const alias = /^- Alias: (.+)$/.exec(row);
+    if (page) bindings.push({ slug: page[1], digest: page[2] });
+    else if (file) files.push({ file: file[1], digest: file[2] });
+    else if (alias && validAlias(alias[1])) aliases.push(alias[1]);
+    else return;
+  }
+  if (bindings.length + files.length < 1 || bindings.length + files.length > 8 || aliases.length > 6) return;
   return {
     slug: p.slug,
     topic: safe(topic),
@@ -207,6 +266,8 @@ function readLesson(p: Source): Lesson | undefined {
     verification: safe(verification),
     agent: safe(agent),
     bindings,
+    files,
+    aliases,
   };
 }
 
@@ -224,12 +285,24 @@ export function proposeLesson(vault: KolvVault, input: LessonInput) {
     verification = field(input.verification, 240);
   const agent = field(input.agentName ?? "Local user", 80);
   const slug = slugify(input.slug ?? "lesson-" + topic);
-  if (!Array.isArray(input.evidence) || !input.evidence.length || input.evidence.length > 8)
-    throw new Error("Provide 1 to 8 accepted evidence slugs");
+  const { evidence = [], code = [], aliases = [] } = input;
+  if (
+    !Array.isArray(evidence) ||
+    !Array.isArray(code) ||
+    evidence.length + code.length < 1 ||
+    evidence.length + code.length > 8
+  )
+    throw new Error("Provide 1 to 8 accepted evidence slugs or indexed code files");
+  if (
+    !Array.isArray(aliases) ||
+    aliases.length > 6 ||
+    aliases.some((s) => typeof s !== "string" || !validAlias(s))
+  )
+    throw new Error("Provide up to 6 aliases of 3 to 80 characters");
   const snapshot = vault.knowledge();
   const existing = vault.getPage(slug);
   if (existing && !existing.tags.includes(LESSON)) throw new Error("This slug belongs to an ordinary page");
-  const bindings = [...new Set(input.evidence)].map((key) => {
+  const bindings = [...new Set(evidence)].map((key) => {
     if (typeof key !== "string" || key !== slugify(key) || key === slug)
       throw new Error("Invalid evidence slug");
     const page = vault.getPage(key);
@@ -237,6 +310,14 @@ export function proposeLesson(vault: KolvVault, input: LessonInput) {
       throw new Error("Expected a current, accepted evidence page");
     return "- [[" + key + "]] @ " + revision(page);
   });
+  if (code.length) {
+    const revisionFor = vault.lessonCodeRevision();
+    for (const file of new Set(code)) {
+      const digest = typeof file === "string" && revisionFor(file);
+      if (!digest) throw new Error("Expected an unambiguous indexed source file up to 1 MiB");
+      bindings.push("- Code: " + file + " @ " + digest);
+    }
+  }
   const body = [
     "# " + topic,
     "",
@@ -247,6 +328,7 @@ export function proposeLesson(vault: KolvVault, input: LessonInput) {
     "## Evidence",
     "",
     ...bindings,
+    ...[...new Set(aliases)].map((s) => "- Alias: " + s),
   ].join("\n");
   return vault.stageProposal({
     targetSlug: slug,
@@ -271,23 +353,42 @@ export function proposeLesson(vault: KolvVault, input: LessonInput) {
   });
 }
 
-export function checkLesson(raw: string, slug: string, pages: WikiPage[], blocked: Set<string>) {
+export function checkLesson(
+  raw: string,
+  slug: string,
+  pages: WikiPage[],
+  blocked: Set<string>,
+  revisionFor: CodeRevision,
+  original: string,
+) {
   const { body, meta } = parseFrontmatter(raw);
   const lesson = readLesson({ slug, body, tags: meta.tags ?? [] });
-  if (!lesson || !isFresh(lesson, pages, blocked))
+  const before = parseFrontmatter(original);
+  const staged = readLesson({ slug, body: before.body, tags: before.meta.tags ?? [] });
+  if (
+    !lesson ||
+    !staged ||
+    JSON.stringify(lesson.files) !== JSON.stringify(staged.files) ||
+    JSON.stringify(lesson.bindings) !== JSON.stringify(staged.bindings) ||
+    !isFresh(lesson, pages, blocked, revisionFor)
+  )
     throw new Error("Stale or malformed lesson. Reconfirm its evidence and propose it again.");
 }
-function isFresh(lesson: Lesson, pages: WikiPage[], blocked: Set<string>) {
-  return lesson.bindings.every(({ slug, digest }) => {
-    const p = pages.find((p) => p.slug === slug);
-    return !!p && !p.tags.includes(LESSON) && !blocked.has(slug) && revision(p) === digest;
-  });
+function isFresh(lesson: Lesson, pages: WikiPage[], blocked: Set<string>, revisionFor: CodeRevision) {
+  return (
+    lesson.files.every(({ file, digest }) => revisionFor(file) === digest) &&
+    lesson.bindings.every(({ slug, digest }) => {
+      const p = pages.find((p) => p.slug === slug);
+      return !!p && !p.tags.includes(LESSON) && !blocked.has(slug) && revision(p) === digest;
+    })
+  );
 }
 
 type Topic = {
   topic: string;
-  status: "current" | "planned" | "retired" | "conflict" | "review";
+  status: Phase | "conflict" | "review";
   current?: string;
+  defaultValue?: string;
   planned: string[];
   fulfilled: string[];
   retired: string[];
@@ -298,7 +399,12 @@ function unique(items: Evidence[]) {
   return [...new Map(items.map((e) => [normalize(e.value), e.value])).values()];
 }
 
-export function knowledgeState(pages: WikiPage[], pending: ReviewProposal[], missing: Set<string>) {
+export function knowledgeState(
+  pages: WikiPage[],
+  pending: ReviewProposal[],
+  missing: Set<string>,
+  revisionFor: CodeRevision,
+) {
   const groups = new Map<string, Evidence[]>();
   const blocked = new Set(missing);
   const reviewing = new Set<string>();
@@ -319,24 +425,32 @@ export function knowledgeState(pages: WikiPage[], pending: ReviewProposal[], mis
   }
   const topics: Topic[] = [];
   for (const [key, entries] of groups) {
-    const current = entries.filter((e) => e.phase === "current");
+    const asserted = entries.filter((e) => e.phase === "current");
+    const current = asserted.filter(
+      (e) => !/^\d+$/.test(e.value) || !asserted.some((other) => refines(key, e.value, other.value)),
+    );
     const values = unique(current);
+    const defaults = unique(entries.filter((e) => e.phase === "default"));
     const retired = unique(entries.filter((e) => e.phase === "retired"));
     const targets = unique(entries.filter((e) => e.phase === "planned"));
     const planned = targets.filter(
       (v) => ![...values, ...retired].some((s) => normalize(s) === normalize(v)),
     );
     const conflict =
-      values.length > 1 || retired.some((v) => values.some((s) => normalize(v) === normalize(s)));
+      defaults.length > 1 ||
+      values.length > 1 ||
+      retired.some((v) => values.some((s) => normalize(v) === normalize(s)));
     const status = reviewing.has(key)
       ? "review"
       : conflict
         ? "conflict"
         : values.length
           ? "current"
-          : planned.length
-            ? "planned"
-            : "retired";
+          : defaults.length
+            ? "default"
+            : planned.length
+              ? "planned"
+              : "retired";
     if (conflict || status === "review") for (const e of entries) blocked.add(e.slug);
     const seen = new Set<string>();
     const evidence = entries.filter((e) => {
@@ -352,6 +466,7 @@ export function knowledgeState(pages: WikiPage[], pending: ReviewProposal[], mis
       topic: entries[0].topic,
       status,
       current: status === "current" ? values[0] : undefined,
+      defaultValue: status === "default" || status === "current" ? defaults[0] : undefined,
       planned,
       fulfilled,
       retired,
@@ -360,13 +475,13 @@ export function knowledgeState(pages: WikiPage[], pending: ReviewProposal[], mis
     });
   }
   const lessons: Lesson[] = [];
-  const stale: { slug: string; topic: string }[] = [];
+  const stale: { slug: string; topic: string; aliases: string[] }[] = [];
   for (const p of pages.filter((p) => p.tags.includes(LESSON))) {
     const lesson = readLesson(p);
-    if (lesson && isFresh(lesson, pages, blocked)) lessons.push(lesson);
+    if (lesson && isFresh(lesson, pages, blocked, revisionFor)) lessons.push(lesson);
     else {
       blocked.add(p.slug);
-      stale.push({ slug: p.slug, topic: p.title });
+      stale.push({ slug: p.slug, topic: p.title, aliases: lesson?.aliases ?? [] });
     }
   }
   return { topics, lessons, stale, blocked };
@@ -383,6 +498,7 @@ function relevant(query: string, topic: string) {
       (" " + text.replace(/[^a-z0-9_]+/gi, " ") + " ").includes(
         " " + part.replace(/[^a-z0-9_]+/gi, " ") + " ",
       ));
+  if (q === t) return true;
   if (t.length >= 2 && contains(q, t)) return true;
   if (q.length >= 3 && contains(t, q)) return true;
   const words = (s: string): string[] => s.match(/[a-z0-9_]{3,}|[\p{Script=Han}]{2,}/gu) ?? [];
@@ -392,15 +508,47 @@ function relevant(query: string, topic: string) {
 export function recall(state: KnowledgeState, task: string) {
   const topics = state.topics.filter((t) => relevant(task, t.topic)).slice(0, 8);
   const related = new Set(topics.flatMap((t) => t.evidence.map((e) => e.slug)));
+  // Business nicknames must be complete phrases. If a phrase names more
+  // than one lesson (even one that expired), ask for the canonical topic.
+  const q = normalize(task);
+  const byAlias = [...state.lessons, ...state.stale].filter((l) =>
+    l.aliases.some((a) => {
+      const name = normalize(a);
+      for (let i = q.indexOf(name); i >= 0; i = q.indexOf(name, i + 1)) {
+        if (/^[a-z0-9_]/.test(name) && /[a-z0-9_]/.test(q.charAt(i - 1))) continue;
+        if (/[a-z0-9_]$/.test(name) && /[a-z0-9_]/.test(q.charAt(i + name.length))) continue;
+        return true;
+      }
+      return false;
+    }),
+  );
+  const alias = byAlias.length === 1 ? byAlias[0].slug : undefined;
+  const ambiguous = byAlias.length > 1;
   const lessons = state.lessons
-    .filter((l) => relevant(task, l.topic) || l.bindings.some((b) => related.has(b.slug)))
+    .filter(
+      (l) =>
+        !ambiguous &&
+        (l.slug === alias || relevant(task, l.topic) || l.bindings.some((b) => related.has(b.slug))),
+    )
     .slice(0, 4)
-    .map(({ bindings, ...lesson }) => ({ ...lesson, evidence: bindings.map((b) => b.slug) }));
-  const stale = state.stale.filter((l) => relevant(task, l.topic)).slice(0, 8);
-  return { topics, lessons, stale };
+    .map(({ bindings, files, aliases, ...lesson }) => ({
+      ...lesson,
+      evidence: bindings.map((b) => b.slug),
+      ...(files.length ? { code: files.map((f) => f.file) } : {}),
+      ...(aliases.length ? { aliases } : {}),
+    }));
+  const stale = state.stale
+    .filter((l) => l.slug === alias || relevant(task, l.topic))
+    .slice(0, 8)
+    .map(({ slug, topic }) => ({ slug, topic }));
+  return { topics, lessons, stale, ...(ambiguous ? { ambiguousAlias: true } : {}) };
 }
 
-export function recallKnowledge(vault: KolvVault, task: string) {
+export function recallKnowledge(
+  vault: KolvVault,
+  task: string,
+  channel: "api" | "cli" | "mcp" | "web" = "api",
+) {
   vault.refreshIfStale();
   const report = recall(vault.knowledge(), task);
   const past = vault
@@ -425,14 +573,23 @@ export function recallKnowledge(vault: KolvVault, task: string) {
         .map((e) => ({ ...e, changedBy: p.id, proposedAt: p.createdAt }));
     })
     .slice(0, 24);
-  return { ...report, past };
+  const observationId = recordLookup(vault.rootDir, channel, task, report);
+  return { ...report, past, ...(observationId ? { observationId } : {}) };
 }
 
 export function knowledgeLines(report: ReturnType<typeof recall>, zh: boolean) {
   const lines: string[] = [];
+  if (report.ambiguousAlias)
+    lines.push(zh ? "别名匹配多条经验，请使用完整主题核对。" : "Ambiguous lesson alias. Use the full topic.");
   for (const t of report.topics) {
     const cite = (e: Evidence) => "[[" + e.slug + "]] L" + e.line;
-    const refs = [...new Set(t.evidence.filter((e) => e.phase === "current" || !t.current).map(cite))]
+    const refs = [
+      ...new Set(
+        t.evidence
+          .filter((e) => !t.current || (e.phase === "current" && normalize(e.value) === normalize(t.current)))
+          .map(cite),
+      ),
+    ]
       .slice(0, 3)
       .join(" ");
     if (t.status === "conflict" || t.status === "review") {
@@ -445,6 +602,9 @@ export function knowledgeLines(report: ReturnType<typeof recall>, zh: boolean) {
       continue;
     }
     if (t.current) {
+      const coarse = t.evidence.find(
+        (e) => e.phase === "current" && refines(normalize(t.topic), e.value, t.current!),
+      );
       const count =
         t.sources > 1
           ? zh
@@ -462,7 +622,21 @@ export function knowledgeLines(report: ReturnType<typeof recall>, zh: boolean) {
           " " +
           refs +
           count +
+          (coarse
+            ? (zh ? " · 另一个来源仅写主版本 " : " · Major only ") + coarse.value + " " + cite(coarse)
+            : "") +
           (plan ? (zh ? " · 与计划一致 " : " · Matches plan ") + cite(plan) : ""),
+      );
+    }
+    if (t.defaultValue) {
+      const source = t.evidence.find((e) => e.phase === "default")!;
+      lines.push(
+        (zh ? "文档默认值（实际配置待核实） " : "Documented default (verify deployment) ") +
+          t.topic +
+          " = " +
+          t.defaultValue +
+          " " +
+          cite(source),
       );
     }
     for (const [phase, values] of [
@@ -506,7 +680,7 @@ export function knowledgeLines(report: ReturnType<typeof recall>, zh: boolean) {
         " [[" +
         lesson.slug +
         "]] ← " +
-        lesson.evidence.map((s) => "[[" + s + "]]").join(" "),
+        [...lesson.evidence.map((s) => "[[" + s + "]]"), ...(lesson.code ?? [])].join(" "),
     );
   return lines;
 }

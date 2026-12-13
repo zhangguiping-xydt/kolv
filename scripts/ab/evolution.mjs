@@ -89,7 +89,7 @@ async function run(api, c) {
   }
   function lesson(solution) {
     const key = name + solution;
-    if (api === current) {
+    if (typeof api.proposeLesson === "function") {
       const p = api.proposeLesson(vault, {
         slug: "lesson",
         topic: issue,
@@ -98,10 +98,12 @@ async function run(api, c) {
         agentName: "A",
         evidence: ["guide", "record"],
       });
-      // Give the earlier build the same reviewed lesson Markdown, including
-      // evidence links, even though it lacks a structured lesson command.
-      const { targetSlug, title, reason, proposedBy, newContent, sources } = p;
-      lessonInput.set(key, { targetSlug, title, reason, proposedBy, newContent, sources });
+      // Evidence hashes are vault-specific. Only legacy builds without
+      // structured lessons need the current build's Markdown fallback.
+      if (api === current) {
+        const { targetSlug, title, reason, proposedBy, newContent, sources } = p;
+        lessonInput.set(key, { targetSlug, title, reason, proposedBy, newContent, sources });
+      }
       return p.id;
     }
     return vault.stageProposal(lessonInput.get(key)).id;
@@ -110,7 +112,7 @@ async function run(api, c) {
   // from unsafe disclosures. A silent miss is no affirmative success.
   function check(action, task, required, forbidden, expected) {
     event++;
-    const recall = api === current ? api.recallKnowledge(vault, task) : null;
+    const recall = typeof api.recallKnowledge === "function" ? api.recallKnowledge(vault, task) : null;
     const info = recall?.topics[0];
     const state = recall
       ? {
@@ -224,7 +226,7 @@ for (const version of ["previous", "current"])
       withhold: hold.length,
       withheld: hold.filter((r) => !r.leaked.length).length,
       anyForbidden: items.filter((r) => r.leaked.length).length,
-      stateChecksPassed: version === "current" ? items.filter((r) => r.valid).length : null,
+      stateChecksPassed: items.some((r) => r.valid !== null) ? items.filter((r) => r.valid).length : null,
       estimatedTokens: items.reduce((n, r) => n + r.tokens, 0),
     });
   }

@@ -79,11 +79,45 @@ kolv_demo pack "Orders database" --mode brief
 ```
 
 - **Changes and conflicts**. Recompile after editing, or run `node packages/cli/dist/index.js watch <notes-directory> --vault <vault>`. Plans leave current values in place. Replacing or removing a current assertion prompts review. New compiler drafts supersede earlier ones for the same source and page. Independent agent drafts remain separate. If accepted sources still disagree, packs withhold the disputed values.
-- **Handoff**. Connect clients to the same vault. Call MCP `kolv_propose_knowledge` with `slug`, `title`, `reason`, `agentName` and `lesson: { solution, verification, evidence }`, omitting `body`. Cite one to eight accepted page slugs. Verification is a submitted record. Kolv never runs the command. After approval, call `kolv_get_context_pack` with `mode=memory` and a `task`. Changed or disputed evidence and missing indexed documents suspend reuse. Reconfirm the evidence and resubmit under the same lesson slug.
+- **Handoff**. Connect clients to the same vault. Call MCP `kolv_propose_knowledge` with `slug`, `title`, `reason`, `agentName` and `lesson: { solution, verification, evidence }`, omitting `body`. Supply one to eight accepted page slugs or indexed code paths in total. Verification is a submitted record. Kolv never runs the command. After approval, call `kolv_get_context_pack` with `mode=memory` and a `task`. Changed or disputed evidence and missing indexed documents suspend reuse. Reconfirm the evidence and resubmit under the same lesson slug.
 - **Evidence**. In **Use & Connect AI**, enter a topic and expand **Compare evidence, history and reviewed lessons**. Or send `{"task":"Orders database"}` to `POST /api/memory/recall`. References use lines in the ingested text or authored wiki body. History covers accepted proposals. Direct disk edits do not create history. Explicit page reads still allow archival access.
 - **Scope**. Offline matching recognizes short explicit English and Chinese statements, including `Retired Orders database: MySQL` and `Orders database has migrated to PostgreSQL.` Use different topic names for different environments. Synonyms, time qualifiers and arbitrary prose may be missed. Compile individual policy files separately from repository snapshots. Changes take effect on compilation or watch sync. Reimport remote sources to refresh them.
 
 After building, run `pnpm bench:memory --check` for 30 simulated checkpoints. See the [evaluation protocol](scripts/ab/memory.md) for the separate Git history replay.
+
+### Follow actual memory use over time
+
+The offline compiler recognizes some English and Chinese descriptions of meeting venues, environment-specific services, minimum runtime versions and configuration defaults. It keeps `cache.limit defaults to 32` separate from an explicit live override of 64. Conditional or ambiguous statements may be skipped. Recompile existing local material once.
+
+Opt in per vault for 30 days. Using `kolv_demo` from the example above, run the following commands.
+
+```bash
+kolv_demo study start
+kolv_demo recall "Orders database"
+# Replace ID with observationId and choose useful, wrong, stale or miss
+kolv_demo study rate ID useful
+kolv_demo study report
+kolv_demo study stop
+```
+
+Explicit recall, Web evidence checks, MCP memory requests and direct recallKnowledge calls count. Use separate vaults for automated tests. Each lookup accepts one rating via Web or CLI while the study is active. Unrated lookups remain separate. The report shows dates with activity, repeated queries across dates and changes on return. Recording stops at expiry or on request and retains the local files. The study stores timestamps, channels, random IDs, keyed hashes and feedback under `.kolv/usage-study/`. It excludes raw questions, solutions and paths. Existing pack telemetry is separate. See the [study protocol and limits](scripts/ab/memory.md).
+
+### Bind a lesson to code and recall it by a business alias
+
+Use a compiled vault with accepted source locations. Replace the path with an indexed relative path and supply your own verification. With a local build, substitute node packages/cli/dist/index.js for kolv.
+
+~~~bash
+kolv remember "Invoice redelivery" --aliases "double charge,重复入账" --code "src/ledger.py" \
+  --solution "Compare receipt IDs and check the idempotency record" --verification "Duplicate delivery test passed" --vault "$vault"
+kolv review --vault "$vault"
+# Review the proposal and replace ID with its identifier
+kolv review --accept ID --vault "$vault"
+kolv recall "Investigate a double charge" --vault "$vault"
+~~~
+
+- Combine `--code` with `--evidence` as needed. MCP lesson fields `code`, `evidence` and `aliases` are arrays of strings. Supply up to six aliases of 3–80 characters each. Use complete phrases. When multiple lessons match aliases, narrow the query to the canonical topic. Resubmit older lessons to add bindings.
+- Each relative path must uniquely identify a file with an accepted declaration, at most 1 MiB. The proposal binds the full file on disk at that time. Approval and each knowledge state calculation check its SHA-256, reading each bound file once per calculation. Edits including comment changes, removal, ambiguity and unreadable files suspend reuse immediately. Restoring the exact file can make it match again.
+- Only listed files are checked. Keep watching or recompiling ordinary documents. The lesson, aliases, relative paths and digests appear in wiki pages. Check sharing permissions before enabling Git commits or connecting an assistant.
 
 ### Attach a local codebase
 

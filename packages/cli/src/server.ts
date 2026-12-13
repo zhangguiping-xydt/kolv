@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   KolvVault,
   recallKnowledge,
+  usageStudy,
   buildContextPack,
   buildContextPackAsync,
   parseSourceIntent,
@@ -1123,12 +1124,27 @@ async function handleApi(
   }
 
   // Task-Scoped Token-Budgeted Context Pack Compiler
+  if (req.method === "POST" && pathname === "/api/memory/rate") {
+    const { id, rating } = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof id !== "string" || typeof rating !== "string") throw new HttpError(400, "Missing rating or ID");
+    try {
+      await withVaultWriteLock(active.dir, async () => {
+        usageStudy(active.dir, "rate", id, rating);
+      });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") throw new HttpError(409, "Already rated");
+      throw new HttpError(400, "Invalid rating or observation");
+    }
+    sendJson(res, 200, { saved: true });
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/api/memory/recall") {
     const { task } = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     if (typeof task !== "string" || !task.trim() || task.length > 1000) {
       throw new HttpError(400, "Expected a topic or question of up to 1000 characters");
     }
-    sendJson(res, 200, recallKnowledge(vault, task));
+    sendJson(res, 200, recallKnowledge(vault, task, "web"));
     return;
   }
 

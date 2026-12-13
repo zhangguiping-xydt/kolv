@@ -79,11 +79,45 @@ kolv_demo pack 订单存储 --mode brief --lang zh
 ```
 
 - **变化与冲突**。在另一终端运行 `node packages/cli/dist/index.js watch <笔记目录> --vault <知识库>`，或修改文件后再次编译。计划不改变当前值。改变或移除当前值会触发审核。同一来源的新编译提案取代旧编译提案，独立助手提案保留。若已接受的材料仍互相矛盾，提示里暂不采用任何一个值。
-- **跨会话交接**。助手连接同一个知识库。MCP 的 `kolv_propose_knowledge` 可提交 `slug`、`title`、`reason`、`agentName` 和 `lesson: { solution, verification, evidence }`，此时省略 `body`。附上 1 至 8 个已入库的依据页标识。验证记录由提交者提供，Kolv 不执行验证命令。审核通过后可用 `kolv_get_context_pack` 的 `mode=memory` 加 `task` 核对。依据变化、被质疑或已知本地文件丢失时暂停推荐。重新核实后用原经验页标识再次提交。
+- **跨会话交接**。助手连接同一个知识库。MCP 的 `kolv_propose_knowledge` 可提交 `slug`、`title`、`reason`、`agentName` 和 `lesson: { solution, verification, evidence }`，此时省略 `body`。附上已入库的依据页标识或已索引的代码路径，共 1 至 8 项。验证记录由提交者提供，Kolv 不执行验证命令。审核通过后可用 `kolv_get_context_pack` 的 `mode=memory` 加 `task` 核对。依据变化、被质疑或已知本地文件丢失时暂停推荐。重新核实后用原经验页标识再次提交。
 - **证据**。在「使用与连接 AI」输入主题，展开「核对依据、历史与已审核经验」。也可用 `POST /api/memory/recall` 传入 `{"task":"订单存储"}`。状态记录指向编译输入行或手写页面正文行。历史来自已接受提案，直接在磁盘编辑不生成历史。手动读取旧页仍可查阅档案。
 - **边界**。离线规则仅处理明确的中英文短句，例如 `已停用 订单存储：MySQL`、`Current Orders database: MySQL`。不同环境请写不同主题名。同义词、模糊时间和任意长文不保证识别。代码仓库按代码快照编译，需要逐行核对的业务说明可单独编译文件。每次编译或监听同步后更新，远程材料需要重新导入。
 
 构建后运行 `pnpm bench:memory --check` 回放 30 个模拟检查点。另见[评测说明](scripts/ab/memory.md)及基于 Kolv 自身提交的历史回放。
+
+### 观察记忆在实际使用中的变化
+
+本地编译器可从部分中英文短句提取会议地点、特定环境的服务、运行环境版本下限和配置默认值。`cache.limit defaults to 32` 表示文档默认值。即使另一个文件明确写了当前使用 64，两个值也会分别展示。带有条件、歧义或未生效的描述可能被跳过。已导入的本地文件需重新编译一次。
+
+在指定知识库选择启用 30 天的本地使用记录。以下命令使用上方示例里的 `kolv_demo`。
+
+```bash
+kolv_demo study start
+kolv_demo recall 订单存储
+# 使用返回的 observationId 替换 ID，选择 useful、wrong、stale 或 miss
+kolv_demo study rate ID useful
+kolv_demo study report
+kolv_demo study stop
+```
+
+统计主动发起的 recall、Web 核对面板、MCP memory 查询和直接调用 recallKnowledge 的请求。记录期内可在 Web 或 CLI 对每次查询评价一次。未评价的记录单列。普通打包和模型计费不在统计范围内。自动回放应使用单独的知识库。报告列出有查询的日期、跨天重复问题及结果变化次数。中止后保留数据，使用记录到期自动停写。独立记录位于 `.kolv/usage-study/`，包含时间、调用入口、随机标识、本地加密散列和评价，未保存查询、解法或路径原文。已有的打包遥测保持原行为。详见[数据范围和测量方法](scripts/ab/memory.md)。
+
+### 绑定代码并用业务别名查询
+
+在已经编译并审核过代码库的知识库里运行。将示例中的文件替换为源码定位结果里的相对路径，按实际验证结果填写经验。以下命令使用已安装的 CLI。直接运行源码构建时，将 kolv 换成 node packages/cli/dist/index.js。
+
+~~~bash
+kolv remember "Invoice redelivery" --aliases "重复入账,double charge" --code "src/ledger.py" \
+  --solution "对比收据编号，核对幂等记录" --verification "重复投递回归用例通过" --vault "$vault"
+kolv review --vault "$vault"
+# 审核后用实际提案号替换 ID
+kolv review --accept ID --vault "$vault"
+kolv recall "怎么排查重复入账" --vault "$vault"
+~~~
+
+- 可混合使用 `--code` 和 `--evidence`。MCP 的 lesson 使用字符串数组 `code`、`evidence` 和 `aliases`。别名最多 6 个，每个 3 至 80 个字符。用完整别名查询，匹配多个经验别名时会提示改用正式主题。原有经验需要重新提案才能增加绑定。
+- 文件必须有已入库的声明，在知识库里路径唯一，且不超过 1 MiB。提案绑定当时磁盘上的整份文件，审核和每次计算知识状态时读取文件核对 SHA-256。同一轮只读每个文件一次。文件变化、丢失、路径有歧义或无法读取时暂停推荐，无需等到下次编译。即使只改注释也要复核。文件完整恢复时可重新匹配。
+- 只核对已列出的文件，无法发现未绑定依赖的变化。外部文档仍需通过监听或重新编译刷新。经验正文、别名、相对路径和摘要会进入知识页，允许自动 Git 提交或接入助手前请确认这些内容可以共享。
 
 ### 接入本地代码库
 

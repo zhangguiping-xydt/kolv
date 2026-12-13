@@ -30,6 +30,7 @@ import {
 } from "./markdown.js";
 import { computeLineDiff } from "./diff.js";
 import { knowledgeLines, knowledgeState, recall, checkLesson, statusConflicts } from "./living-knowledge.js";
+import { codeRevisions } from "./lesson-code.js";
 import { appendTelemetryEvent, estimateTokens, estimateVaultRawTokens } from "./memory-compiler.js";
 import { ingestInput } from "./ingestors.js";
 import {
@@ -316,7 +317,11 @@ export class KolvVault {
         missing.add(page.slug);
       }
     }
-    return knowledgeState(pages, pending ?? this.listProposals("pending"), missing);
+    return knowledgeState(pages, pending ?? this.listProposals("pending"), missing, codeRevisions(pages, origins));
+  }
+
+  lessonCodeRevision() {
+    return codeRevisions(this.listPages(), new Set(this.getDB().listSourceOrigins()));
   }
 
   getNeighbors(slug: string, depth = 1): { pages: WikiPage[]; edges: Array<{ source: string; target: string }> } {
@@ -439,7 +444,7 @@ export class KolvVault {
       // content hashes. Do not retrigger remote compilation or code analysis.
       const localDocument =
         source.kind !== "codebase" && (options?.runtime?.provider ?? config.provider) === "local-heuristic";
-      const effectiveHash = source.contentHash + (isZh ? ":zh" : "") + (localDocument ? ":evidence-v1" : "");
+      const effectiveHash = source.contentHash + (isZh ? ":zh" : "") + (localDocument ? ":evidence-v4" : "");
       const prevHash = this.getDB().getSourceHash(source.origin);
       if (!options?.force && prevHash === effectiveHash) {
         skippedSources++;
@@ -794,7 +799,8 @@ export class KolvVault {
         parseFrontmatter(raw).meta.tags?.includes("kolv-lesson")
       )
     ) {
-      checkLesson(finalContent, proposal.targetSlug, this.listPages(), this.knowledge().blocked);
+      checkLesson(finalContent, proposal.targetSlug, this.listPages(), this.knowledge().blocked,
+        this.lessonCodeRevision(), proposal.newContent);
     }
     if (editedContent !== undefined) {
       const recomputed = computeLineDiff(proposal.oldContent ?? "", finalContent);

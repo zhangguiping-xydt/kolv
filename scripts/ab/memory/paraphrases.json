@@ -1,0 +1,182 @@
+[
+  [
+    "技术分享地点",
+    "技术分享的场地变更为二楼报告厅。",
+    "二楼报告厅"
+  ],
+  [
+    "绘画班地点",
+    "绘画班这学期改到了文创中心。",
+    "文创中心"
+  ],
+  [
+    "琴课地点",
+    "上琴课的地方搬到艺苑了。",
+    "艺苑"
+  ],
+  [
+    "游泳社地点",
+    "游泳社现在在南湖集合。",
+    "南湖"
+  ],
+  [
+    "英语角地点",
+    "英语角的新地址是青云广场。",
+    "青云广场"
+  ],
+  [
+    "售后工单检索",
+    "现在我们用Typesense来做售后工单检索。",
+    "Typesense"
+  ],
+  [
+    "夜间清算",
+    "夜间清算自今早起换成了新账本。",
+    "新账本"
+  ],
+  [
+    "开发环境账单缓存",
+    "开发环境账单缓存已经由本地内存迁到了KeyDB。",
+    "KeyDB"
+  ],
+  [
+    "订阅通知",
+    "订阅通知目前使用短信。",
+    "短信"
+  ],
+  [
+    "预发环境报表导出",
+    "预发环境里，报表导出用的工具是DuckDB。",
+    "DuckDB"
+  ],
+  [
+    "film society venue",
+    "The film society is currently held at the library.",
+    "the library"
+  ],
+  [
+    "design review venue",
+    "Our design review now takes place in Room Cedar.",
+    "Room Cedar"
+  ],
+  [
+    "reading circle venue",
+    "You can find the reading circle at Briar House these days.",
+    "Briar House"
+  ],
+  [
+    "seed exchange venue",
+    "The seed exchange is now held in Fox Hall.",
+    "Fox Hall"
+  ],
+  [
+    "chess practice venue",
+    "West Hall is the new home of chess practice.",
+    "West Hall"
+  ],
+  [
+    "QA pricing engine",
+    "Our QA pricing engine currently runs on GraalVM.",
+    "GraalVM"
+  ],
+  [
+    "staging thumbnail queue",
+    "The staging thumbnail queue runs on SQS currently.",
+    "SQS"
+  ],
+  [
+    "prod catalog",
+    "Prod now uses DynamoDB for the catalog.",
+    "DynamoDB"
+  ],
+  [
+    "audit log",
+    "We now keep the audit log in ClickHouse.",
+    "ClickHouse"
+  ],
+  [
+    "development mailer",
+    "In development, messages go through Mailpit for the mailer.",
+    "Mailpit"
+  ],
+  [
+    "书法课地点",
+    "书法课下学期改到了大礼堂。",
+    null
+  ],
+  [
+    "周会地点",
+    "如果大家同意，周会的地点改为培训室。",
+    null
+  ],
+  [
+    "订单归档",
+    "据说订单归档已改用冷存储。",
+    null
+  ],
+  [
+    "结算任务",
+    "以后可能会用Flink来做结算任务。",
+    null
+  ],
+  [
+    "日志过滤",
+    "我们目前用grep或者awk来做日志过滤。",
+    null
+  ],
+  [
+    "测试环境账单",
+    "测试环境账单计划迁移至分区表。",
+    null
+  ],
+  [
+    "代码审查地点",
+    "> 代码审查的地址改成了咖啡厅。",
+    null
+  ],
+  [
+    "订单支付",
+    "~~~\n订单支付从今早起改用积分。\n~~~",
+    null
+  ],
+  [
+    "production log",
+    "Production now uses S3 for the log when the drain is offline.",
+    null
+  ],
+  [
+    "retreat venue",
+    "The retreat is now held at Lake House on alternate Sundays.",
+    null
+  ],
+  [
+    "training venue",
+    "The training is now held at West Hall or East Hall.",
+    null
+  ],
+  [
+    "auth worker",
+    "The auth worker runs on Ubuntu and macOS.",
+    null
+  ],
+  [
+    "mailer",
+    "The mailer could run on Deno now.",
+    null
+  ],
+  [
+    "image index",
+    "The image index now runs on Solr?",
+    null
+  ],
+  [
+    "qa gateway",
+    "If the QA gateway now runs on Envoy, check the proxy.",
+    null
+  ],
+  [
+    "storage",
+    "Storage defaults to disk.",
+    null
+  ]
+]

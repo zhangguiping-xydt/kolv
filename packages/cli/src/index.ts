@@ -5,6 +5,7 @@ import {
   KolvVault,
   proposeLesson,
   recallKnowledge,
+  usageStudy,
   analyzeCodebaseDeep,
   analyzeGitDiffDrift,
   buildContextPackAsync,
@@ -43,6 +44,8 @@ const VALUE_FLAGS = new Set([
   "--solution",
   "--verification",
   "--evidence",
+  "--code",
+  "--aliases",
   "--agent",
   "--slug",
   "--schema",
@@ -186,6 +189,14 @@ async function main(): Promise<void> {
     } finally {
       vault.close();
     }
+    return;
+  }
+
+  if (command === "study") {
+    const root = path.resolve(parsed.values.get("--vault") ?? process.cwd());
+    assertExistingVault(root);
+    const [action = "report", id, rating] = parsed.positionals;
+    console.log(JSON.stringify(usageStudy(root, action, id, rating), null, 2));
     return;
   }
 
@@ -692,7 +703,7 @@ async function main(): Promise<void> {
         const topic = parsed.positionals.join(" ").trim();
         if (!topic || topic.length > 1000) throw new Error("Provide a topic or question");
         if (command === "recall") {
-          console.log(JSON.stringify(recallKnowledge(vault, topic), null, 2));
+          console.log(JSON.stringify(recallKnowledge(vault, topic, "cli"), null, 2));
         } else {
           const { id, targetSlug, status } = proposeLesson(vault, {
             topic,
@@ -703,6 +714,8 @@ async function main(): Promise<void> {
                 .get("--evidence")
                 ?.split(",")
                 .map((s) => s.trim()) ?? [],
+            code: parsed.values.get("--code")?.split(",").map((s) => s.trim()),
+            aliases: parsed.values.get("--aliases")?.split(",").map((s) => s.trim()),
             agentName: parsed.values.get("--agent"),
             slug: parsed.values.get("--slug"),
           });
@@ -911,7 +924,10 @@ Usage:
   kolv forget-history <repo> [--vault <dir>]          Delete this vault's project history index
   kolv related "<task>" [--vault <dir>]              List up to three files from local history
   kolv recall "<topic>" [--vault <dir>]              Compare current, planned, disputed and former claims
-  kolv remember "<topic>" --solution "<fix>" --verification "<test>" --evidence slug[,slug]
+  kolv study start|report|stop [--vault <dir>]        Opt in to a local 30-day study of explicit recalls
+  kolv study rate ID useful|wrong|stale|miss          Label a recall observation in the same vault
+  kolv remember "<topic>" --solution "<fix>" --verification "<test>"
+                 [--evidence slug[,slug]] [--code file[,file]] [--aliases phrase[,phrase]]
                  [--agent <name>] [--slug <slug>] [--vault <dir>]   Stage a verified lesson for review
   kolv excerpt <relative-path:line> [--vault <dir>]   Read up to 16 current lines from an accepted declaration
   kolv trace <relative-path:line> [--depth 1..3] [--history] [--vault <dir>]  Show upstream and downstream static calls

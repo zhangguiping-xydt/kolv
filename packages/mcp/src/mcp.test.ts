@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { KolvVault } from "@kolv/core";
+import { KolvVault, usageStudy } from "@kolv/core";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const mcpEntry = path.resolve(__dirname, "index.js");
@@ -50,6 +50,7 @@ test("two independent MCP processes share only approved, still-supported lessons
         solution: "rollback then retry",
         verification: "recovery test passed",
         evidence: ["handbook"],
+        aliases: ["发票超时"],
       },
     },
   };
@@ -63,16 +64,22 @@ test("two independent MCP processes share only approved, still-supported lessons
       getFirstText(
         await reader.callTool({
           name: "kolv_get_context_pack",
-          arguments: { task: "Invoice timeout", mode },
+          arguments: { task: "怎么处理发票超时", mode },
         })
       );
     assert.doesNotMatch(await query("memory"), /rollback then retry/);
+    usageStudy(dir, "start");
     vault.acceptProposal(proposalId);
     assert.equal(JSON.parse(await query("memory")).lessons[0].agent, "writer");
     assert.match(await query("brief"), /rollback then retry/);
     vault.savePage("handbook", "# Recovery\n\nCurrent Invoice store: Archive");
     assert.equal(JSON.parse(await query("memory")).stale.length, 1);
     assert.doesNotMatch(await query("brief"), /rollback then retry/);
+    const report = usageStudy(dir, "report");
+    assert.equal(report.observations, 2);
+    assert.equal(report.withLesson, 1);
+    assert.equal(report.withheld, 1);
+    assert.ok(report.receipts.every(receipt => receipt.channel === "mcp"));
   } finally {
     await reader.close();
   }

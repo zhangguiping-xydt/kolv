@@ -318,14 +318,17 @@ interface Evidence {
   slug: string;
   value: string;
   line: number;
-  phase: "current" | "retired" | "planned";
+  phase: "current" | "retired" | "planned" | "default";
 }
 
 export interface KnowledgeRecall {
+  observationId?: string;
+  ambiguousAlias?: boolean;
   topics: {
     topic: string;
     status: Evidence["phase"] | "conflict" | "review";
     current?: string;
+    defaultValue?: string;
     sources: number;
     planned: string[];
     fulfilled: string[];
@@ -338,6 +341,8 @@ export interface KnowledgeRecall {
     solution: string;
     verification: string;
     evidence: string[];
+    aliases?: string[];
+    code?: string[];
   }[];
   stale: { slug: string; topic: string }[];
   past: (Evidence & { changedBy: string; proposedAt: string })[];
@@ -581,6 +586,10 @@ export const api = {
     if (options?.repoDir) params.set("repo", options.repoDir);
     return req<MemoryHealthReport>(`/api/memory/health?${params.toString()}`, { signal: options?.signal });
   },
+  rateMemory: (vaultId: string, id: string, rating: string) =>
+    req<{saved:boolean}>("/api/memory/rate?vault="+encodeURIComponent(vaultId), {
+      method: "POST", body: JSON.stringify({id,rating}),
+    }),
   recallMemory: (vaultId: string, task: string, signal: AbortSignal) =>
     req<KnowledgeRecall>(`/api/memory/recall?vault=${encodeURIComponent(vaultId)}`, {
       method: "POST",

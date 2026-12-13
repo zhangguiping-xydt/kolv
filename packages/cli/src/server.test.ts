@@ -54,6 +54,25 @@ test("CLI and HTTP recall explain evidence, reviews and history", async (t) => {
   const response = await (await ask("cache")).text();
   assert.doesNotMatch(response, /clear queue/);
   assert.equal(JSON.parse(response).topics[0].status, "review");
+  const start = JSON.parse(run("study", "start"));
+  assert.equal(start.observations, 0);
+  const observed = (await (await ask("cache")).json()) as { observationId: string };
+  const vote = (rating: string) =>
+    fetch(new URL("/api/memory/rate?vault=workspace", url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: observed.observationId, rating }),
+    });
+  assert.equal((await vote("other")).status, 400);
+  assert.equal((await vote("useful")).status, 200);
+  assert.equal((await vote("stale")).status, 409);
+  const { observationId } = JSON.parse(run("recall", "none"));
+  const report = JSON.parse(run("study", "rate", observationId, "miss"));
+  assert.equal(report.observations, 2);
+  assert.equal(report.ratings.useful, 1);
+  assert.equal(report.ratings.miss, 1);
+  assert.equal(JSON.parse(run("study", "stop")).status, "stopped");
+  assert.doesNotMatch(await (await ask("cache")).text(), /observationId/);
 });
 
 test("CLI and HTTP can expand short hints on demand without adding source to the initial response", async t => {
@@ -106,6 +125,17 @@ test("CLI and HTTP can expand short hints on demand without adding source to the
       body: JSON.stringify({ indexed: true, location: "work.py:1" }),
     });
     assert.match(await result.text(), /987654/);
+    const { id } = JSON.parse(cli("remember", "Invoice lookup", "--code", "work.py",
+      "--aliases", "查账单,账单查询", "--solution", "verify paid amount", "--verification", "checked locally"));
+    cli("review", "--accept", id);
+    const recall = async () => (await (await fetch(new URL("/api/memory/recall?vault=workspace", url), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ task: "如何查账单" }),
+    })).json()) as { lessons: { code: string[] }[]; stale: unknown[] };
+    assert.deepEqual((await recall()).lessons[0].code, ["work.py"]);
+    fs.writeFileSync(path.join(project, "work.py"), "def fetch_invoice():\n    return 42\n");
+    assert.equal((await recall()).stale.length, 1);
+    assert.doesNotMatch(cli("recall", "账单查询"), /verify paid amount/);
   } finally { server.close(); }
 });
 

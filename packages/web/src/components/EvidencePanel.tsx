@@ -3,6 +3,48 @@ import { BookOpenCheck, ChevronDown } from "lucide-react";
 import { api, type KnowledgeRecall } from "../api";
 import { useI18n } from "../i18n";
 
+function Rating({ vaultId, id, zh }: { vaultId: string; id: string; zh: boolean }) {
+  const [state, setState] = useState<"ready" | "busy" | "done" | "error">("ready");
+  async function save(label: string) {
+    setState("busy");
+    try {
+      await api.rateMemory(vaultId, id, label);
+      setState("done");
+    } catch {
+      setState("error");
+    }
+  }
+  if (state === "done")
+    return <p className="text-emerald-300">{zh ? "反馈已保存在本地" : "Feedback saved locally"}</p>;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-2">
+      <span>{zh ? "本地使用反馈" : "Local feedback"}</span>
+      {Object.entries(
+        zh
+          ? { useful: "有帮助", wrong: "有误", stale: "已过时", miss: "没答到" }
+          : { useful: "Useful", wrong: "Wrong", stale: "Outdated", miss: "Missed" },
+      ).map(([value, label]) => (
+        <button
+          type="button"
+          key={value}
+          onClick={() => void save(value)}
+          disabled={state === "busy"}
+          className="rounded-md bg-white/5 px-2 py-1 hover:bg-white/10"
+        >
+          {label}
+        </button>
+      ))}
+      {state === "error" && (
+        <span className="text-amber-200">
+          {zh
+            ? "无法保存，请检查是否已评价或记录期已结束。"
+            : "Could not save. Check for a prior rating or an ended study."}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function EvidencePanel({ vaultId, task }: { vaultId: string; task: string }) {
   const zh = useI18n().locale === "zh";
   const [open, setOpen] = useState(false);
@@ -24,9 +66,17 @@ export function EvidencePanel({ vaultId, task }: { vaultId: string; task: string
     return () => controller.abort();
   }, [open, vaultId, task]);
   const labels = zh
-    ? { current: "当前", planned: "计划", retired: "已停用", review: "待审核", conflict: "有冲突" }
+    ? {
+        current: "当前",
+        planned: "计划",
+        retired: "已停用",
+        review: "待审核",
+        conflict: "有冲突",
+        default: "文档默认值",
+      }
     : {
         current: "Current",
+        default: "Documented default",
         planned: "Planned",
         retired: "Retired",
         review: "Under review",
@@ -55,12 +105,22 @@ export function EvidencePanel({ vaultId, task }: { vaultId: string; task: string
             <p>{zh ? "正在核对…" : "Checking…"}</p>
           ) : (
             <>
-              {Object.values(result).every((items) => !items.length) && (
-                <p>
+              {result.ambiguousAlias ? (
+                <p className="text-amber-200">
                   {zh
-                    ? "没有匹配的状态记录或经验。请试试文档中的主题名。"
-                    : "No matching claims or lessons. Try a topic from a source page."}
+                    ? "别名匹配多条经验，请使用完整主题核对。"
+                    : "Ambiguous lesson alias. Use the full topic."}
                 </p>
+              ) : (
+                [result.topics, result.lessons, result.stale, result.past].every(
+                  (items) => !items.length,
+                ) && (
+                  <p>
+                    {zh
+                      ? "没有匹配的状态记录或经验。请试试文档中的主题名。"
+                      : "No matching claims or lessons. Try a topic from a source page."}
+                  </p>
+                )
               )}
               {result.topics.map((t) => {
                 const caution = t.status === "conflict" || t.status === "review";
@@ -73,7 +133,7 @@ export function EvidencePanel({ vaultId, task }: { vaultId: string; task: string
                           caution ? "text-amber-300" : t.current ? "text-emerald-300" : "text-sky-300"
                         }
                       >
-                        {labels[t.status]} {t.current}
+                        {labels[t.status]} {t.current ?? t.defaultValue}
                       </span>
                       {t.current && t.sources > 1 && (
                         <span className="text-zinc-400">
@@ -113,8 +173,19 @@ export function EvidencePanel({ vaultId, task }: { vaultId: string; task: string
                     {zh ? "验证" : "Verification"} · {l.verification}
                   </p>
                   <p className="text-zinc-400">
-                    {l.agent} · {l.slug} ← {l.evidence.join(", ")}
+                    {l.agent} · {l.slug}
+                    {l.evidence.length > 0 && " ← " + l.evidence.join(", ")}
                   </p>
+                  {l.code?.map((f) => (
+                    <p key={f}>
+                      {zh ? "已核对源码" : "Checked file"} · <code>{f}</code>
+                    </p>
+                  ))}
+                  {l.aliases?.length ? (
+                    <p>
+                      {zh ? "业务别名" : "Aliases"} · {l.aliases.join(", ")}
+                    </p>
+                  ) : null}
                 </article>
               ))}
               {result.stale.map((l) => (
@@ -122,6 +193,9 @@ export function EvidencePanel({ vaultId, task }: { vaultId: string; task: string
                   {l.topic} · {zh ? "依据已变化，暂停推荐" : "Evidence changed. Lesson withheld."}
                 </p>
               ))}
+              {result.observationId && (
+                <Rating key={result.observationId} vaultId={vaultId} id={result.observationId} zh={zh} />
+              )}
               {result.past.length > 0 && (
                 <details>
                   <summary className="cursor-pointer text-indigo-200">

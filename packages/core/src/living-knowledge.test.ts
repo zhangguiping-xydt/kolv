@@ -279,3 +279,160 @@ test("completed migrations keep scope and do not infer retirement from a previou
     ],
   );
 });
+
+test("implicit venues and environment-specific services retain scope and source lines", async (t) => {
+  const { compile, read, vault } = setup(t);
+  await compile("groups", "从本月起，周会改在星河厅举行。\nThe chess circle now meets at Market Hall.");
+  assert.equal(read("周会地点").topics[0].current, "星河厅");
+  assert.equal(read("Chess circle venue").topics[0].current, "Market Hall");
+  assert.equal(read("Chess circle venue").topics[0].evidence[0].line, 2);
+  await compile(
+    "stores",
+    "Staging is now on Redis for the invoice cache.\nProduction now uses MemoryDB for the invoice cache.",
+  );
+  const versions = read("invoice cache").topics;
+  assert.equal(versions.length, 2);
+  assert.deepEqual(
+    new Set(versions.map((t) => t.topic)),
+    new Set(["Staging invoice cache", "Production invoice cache"]),
+  );
+  const pack = buildContextPack(vault, { task: "Production invoice cache", mode: "brief" });
+  assert.match(pack.content, /MemoryDB/);
+  assert.doesNotMatch(pack.content, /Redis/);
+});
+
+test("parse changes in word order without mixing plans, conditions and scoped deployments", async (t) => {
+  const { compile, read } = setup(t);
+  const examples = [
+    ["发货通知从本周起改用消息队列。", "发货通知", "消息队列"],
+    ["当前我们用OpenCV来处理图片裁剪。", "图片裁剪", "OpenCV"],
+    ["The staging index runs on Tantivy now.", "staging index", "Tantivy"],
+    ["茶会的场地已改为蓝厅。", "茶会地点", "蓝厅"],
+    ["编程课这学期搬到了新区。", "编程课地点", "新区"],
+    ["The spring fair is now held at Willow Park.", "spring fair venue", "Willow Park"],
+    ["接口地址已改为localhost。", "接口地址", "localhost"],
+  ];
+  await compile("memo", examples.map(([line]) => line).join("\n"));
+  for (const [index, [, topic, value]] of examples.entries()) {
+    const item = read(topic).topics[0];
+    assert.equal(item.current, value);
+    assert.equal(item.evidence[0].line, index + 1);
+  }
+  for (const line of [
+    "Staging now uses KeyDB for the invoice cache when Redis fails.",
+    "The staging index runs on Windows.",
+    "The staging index runs on MongoDB or Postgres now.",
+    "If the staging index now runs on MongoDB.",
+    "The spring fair is now held at Willow Park on Tuesdays.",
+    "The spring fair is now held at Willow Park next year.",
+    "培训课下学期搬到了新区。",
+    "准备将归档从本周起改用冷库。",
+    "据说发货通知已改用短信。",
+    "当前我们使用Pillow或OpenCV进行图片裁剪。",
+  ])
+    assert.deepEqual(extractStatements(line), [], line);
+});
+
+test("defaults have their own review history and never become the deployed value", async (t) => {
+  const { compile, read, vault } = setup(t);
+  await compile("manual", "- \x60cache.size\x60 defaults to \x6042\x60. Set it in the config file.");
+  const get = () => read("cache.size").topics[0];
+  assert.equal(get().defaultValue, "42");
+  assert.equal(get().current, undefined);
+  assert.equal(get().status, "default");
+  await compile("live", "Current cache.size: 17");
+  assert.equal(get().current, "17");
+  assert.equal(get().defaultValue, "42");
+  assert.match(
+    (await vault.ask("cache.size")).answer,
+    /Documented default \(verify deployment\) cache.size = 42/,
+  );
+  const edit = await compile("manual", "\x60cache.size\x60 默认为 \x6064\x60。");
+  assert.equal(edit.heldForReview.length, 1);
+  assert.equal(get().status, "review");
+  assert.equal(get().defaultValue, undefined);
+  vault.acceptProposal(edit.proposals[0].id);
+  assert.equal(get().defaultValue, "64");
+  assert.equal(get().current, "17");
+  assert.equal(read("cache.size").past[0].phase, "default");
+});
+
+test("read explicit runtime floors separately from recommendations and reject qualified claims", () => {
+  assert.equal(extractStatements("Runtime: **Node 25 (recommended) or Node 22.18+**.")[0].value, "22.18");
+  assert.equal(extractStatements("Requires Python >= 3.12")[0].value, "3.12");
+  const excluded = [
+    "The arts group now meets at Main Hall next month.",
+    "假设周会在北门举行。",
+    "下周读书会在古城举行。",
+    "研讨会不在海边举行。",
+    "Node 18+ is no longer supported.",
+    "Runtime: Node 25 (recommended).",
+    "The club now meets at the library or online.",
+    "If production is now on memory for the cache.",
+    "Previously the newsletter now uses text.",
+    "retries defaults to \x603\x60 when the network is down.",
+    "cache.size 默认为 0（仅离线）。",
+    "example defaults to 42.",
+    "\x60access_token\x60 defaults to \x60hidden\x60.",
+  ];
+  for (const line of excluded) assert.deepEqual(extractStatements(line), [], line);
+});
+
+test("written lower bounds preserve the runtime and reject feature-specific or historical floors", () => {
+  for (const [line, topic, value] of [
+    ["Support for Python 3.10+", "Python minimum", "3.10"],
+    ["Requires at least Node v18", "Node.js minimum", "18"],
+    ["Node.js 20.11 or higher is required.", "Node.js minimum", "20.11"],
+    ["The minimum supported NodeJS version for widgets is v20.", "Node.js minimum", "20"],
+    [
+      "The current version of Tools is supported on LTS, and requires at least node v18.",
+      "Node.js minimum",
+      "18",
+    ],
+  ])
+    assert.deepEqual(extractStatements(line), [{ topic, value, phase: "current", line: 1 }], line);
+  for (const line of [
+    "The previous version of widgets requires at least Node v18.",
+    "The minimum supported NodeJS version for widgets is v18 for tests.",
+    "Support for Python 3.10+ is planned.",
+    "Requires at least Python 3.11 on macOS.",
+    "The old release requires at least Python 3.10.",
+    "Node v20 or newer is optional.",
+  ])
+    assert.deepEqual(extractStatements(line), [], line);
+});
+
+test("runtime requirements never mix tools or promote recommended or partial versions", () => {
+  for (const line of [
+    "Runtime: Node 22+ and Python 3.11+",
+    "Requires Python 3.12+ or Node >=20",
+    "Node >=22.18.0.7",
+    "Requires Python >=3.12rc2",
+    "Runtime: Node >=22.x",
+    "Runtime: Node 24+ (recommended).",
+    "Node >=22 is recommended.",
+    "Node 22+ is optional.",
+    "Requirements: Node 22.13+ for testing.",
+  ])
+    assert.deepEqual(extractStatements(line), [], line);
+  assert.equal(extractStatements("Node 20+ (recommended) or Node 22.18+.")[0].value, "22.18");
+});
+
+test("only a same-major runtime floor is refined and the finer value gets its own citation", async (t) => {
+  const { compile, read, vault } = setup(t);
+  await compile("overview", "Runtime: **Node ≥20**.");
+  await compile("package", "Current Node.js minimum: 20.18.1");
+  const topic = read("Node.js minimum").topics[0];
+  assert.equal(topic.current, "20.18.1");
+  assert.equal(topic.sources, 1);
+  assert.equal(topic.evidence.length, 2);
+  assert.match(
+    buildContextPack(vault, { task: topic.topic, mode: "brief" }).content,
+    /20.18.1 \[\[package\]\] L1 · Major only 20 \[\[overview\]\]/,
+  );
+  await compile("install", "Requires Node 20.18+");
+  assert.equal(read(topic.topic).topics[0].status, "review");
+  await compile("port", "Current Port: 20");
+  await compile("server", "Current Port: 20.18");
+  assert.equal(read("Port").topics[0].status, "review");
+});
