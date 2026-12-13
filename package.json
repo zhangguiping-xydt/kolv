@@ -26,6 +26,7 @@
     "clean": "pnpm -r clean"
   },
   "devDependencies": {
+    "@vscode/tree-sitter-wasm": "0.3.1",
     "typescript": "^5.8.2",
     "@types/node": "^22.13.10"
   }

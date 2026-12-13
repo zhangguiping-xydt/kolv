@@ -560,6 +560,7 @@ export class KolvIndexDB {
             Array.isArray(f.rows) &&
             f.rows.length <= 256 &&
             f.rows.every((row) => typeof row === "string") &&
+            Array.isArray(f.imports) && f.imports.every((m) => typeof m === "string") &&
             Array.isArray(f.calls) &&
             f.calls.length <= 4096 &&
             f.calls.every(

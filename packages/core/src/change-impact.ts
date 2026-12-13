@@ -1,11 +1,11 @@
 import path from "node:path";
+import { scanImports } from "./source-imports.js";
 import { stripCommentsPreserveLines } from "./codebase-analyzer.js";
 import { snapshot } from "./lesson-code.js";
 import type { LessonConditions } from "./lesson-conditions.js";
 import { recall } from "./living-knowledge.js";
 import { historyHints } from "./project-history.js";
 import {
-  bindings,
   extractFileFacts,
   functionBody,
   linkCalls,
@@ -38,10 +38,11 @@ const none = (withheld: ChangeImpact["withheld"]): ChangeImpact => ({ checks: []
 function inspect(file: string, source: string) {
   const ext = path.extname(file).toLowerCase();
   const clean = stripCommentsPreserveLines(source, ext, true);
-  const facts = extractFileFacts(file, ext, clean, source);
+  const parsed = scanImports(source, ext);
+  const facts = extractFileFacts(file, ext, clean, source, parsed);
   const lines = clean.split(/\r?\n/);
   const py = ext === ".py";
-  const imports = bindings(lines, source.split(/\r?\n/), py);
+  const imports = parsed.bindings;
   const declarations = facts.rows.flatMap((row) => parseDeclaration(row) ?? []);
   const symbols = new Map<string, number>();
   for (const d of declarations) symbols.set(d.symbol, (symbols.get(d.symbol) ?? 0) + 1);
@@ -57,7 +58,7 @@ type Suggest = (target: Decl, reason: ImpactCheck["reason"], score: number, at?:
 // Inspect only direct local calls. A bare identifier in a method is not a
 // reference to another method. Parameters and simple rebindings shadow it.
 function localCalls(entry: Decl, indexed: Decl[], mod: Module, suggest: Suggest) {
-  if (!mod.py && !/\.(?:[jt]sx?|[mc]js)$/i.test(entry.file)) return;
+  if (!mod.py && !/\.(?:[jt]sx?|[mc][jt]s)$/i.test(entry.file)) return;
   const functions = new Map(
     indexed.filter((d) => d.file === entry.file && mod.valid(d)).map((d) => [d.symbol, d]),
   );

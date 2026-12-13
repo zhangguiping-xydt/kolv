@@ -1,4 +1,5 @@
 import path from "node:path";
+import { scanImports, type ImportBinding } from "./source-imports.js";
 import {
   collectSourceLocations,
   isLocationSource,
@@ -7,16 +8,13 @@ import {
 } from "./source-locations.js";
 import type { WikiPage } from "./types.js";
 
-interface Import {
-  module: string;
-  name: string;
-}
-interface Site extends Import {
+interface Site extends ImportBinding {
   from: number;
   line: number;
 }
 export interface FileFacts {
   rows: string[];
+  imports: string[];
   calls: Site[];
   exports: string[];
   localLines?: number[];
@@ -37,65 +35,6 @@ export interface CallEdge {
 
 const identifier = /^[A-Za-z_$][\w$]*$/;
 const MAX_CALLS = 4096;
-
-// Resolve only statically imported bindings. Unqualified name similarity is
-// never sufficient to claim a cross-file edge.
-export function bindings(clean: string[], raw: string[], py: boolean) {
-  const result = new Map<string, Import | null>();
-  function add(local: string, module: string, name: string) {
-    if (!identifier.test(local) || module.length > 180 || !/^[\w./@-]+$/.test(module)) return;
-    result.set(local, result.has(local) ? null : { module, name });
-  }
-  function named(list: string, module: string) {
-    for (const part of list.split(",")) {
-      const [name, alias] = part.trim().split(/\s+as\s+|\s*:\s*/);
-      if (identifier.test(name)) add(alias ?? name, module, name);
-    }
-  }
-  for (let i = 0; i < clean.length; i++) {
-    const code = clean[i];
-    if (py) {
-      const from = /^from\s+([\w.]+)\s+import\s+(.+)/.exec(code);
-      if (from) {
-        let list = from[2];
-        if (list.startsWith("("))
-          for (let j = i + 1; j < Math.min(i + 16, clean.length) && !list.includes(")"); j++)
-            list += " " + clean[j].trim();
-        named(list.replace(/[()]/g, ""), from[1]);
-      }
-      const imp = /^import\s+([\w.]+)(?:\s+as\s+(\w+))?\s*$/.exec(code);
-      if (imp) add(imp[2] ?? imp[1], imp[1], "*");
-    } else if (/^import\s+/.test(code) && !/^import\s+type\b/.test(code)) {
-      let line = raw[i];
-      for (
-        let j = i + 1;
-        !/\bfrom\s*["']/.test(line) && j < Math.min(clean.length, i + 16) && line.length < 2048;
-        j++
-      ) {
-        if (!line.includes("{") || line.includes("}")) break;
-        line += " " + raw[j];
-      }
-      const imp = /^import\s+(.+?)\s+from\s*["'](\.[^"']+)["']/.exec(line.slice(0, 2048));
-      if (!imp) continue;
-      const [, spec, module] = imp;
-      const group = /\{([^}]+)\}/.exec(spec);
-      if (group) named(group[1], module);
-      const ns = /\*\s+as\s+(\w+)/.exec(spec);
-      if (ns) add(ns[1], module, "*");
-      const def = /^([\w$]+)(?:\s*,|$)/.exec(spec);
-      if (def) add(def[1], module, "default");
-    } else if (/^(?:const|let|var)\s+.*=\s*require\s*\(/.test(code)) {
-      const m = /^(?:const|let|var)\s+(\{[^}]+\}|[\w$]+)\s*=\s*require\s*\(\s*['"](\.[^"']+)['"]\s*\)/.exec(
-        raw[i],
-      );
-      if (m) {
-        if (m[1].startsWith("{")) named(m[1].slice(1, -1), m[2]);
-        else add(m[1], m[2], "*");
-      }
-    }
-  }
-  return result;
-}
 
 export function functionBody(lines: string[], start: number, py: boolean) {
   const indent = lines[start].search(/\S/);
@@ -157,11 +96,13 @@ export function functionBody(lines: string[], start: number, py: boolean) {
   return { signature, body };
 }
 
-export function extractFileFacts(file: string, ext: string, clean: string, source: string): FileFacts {
-  const facts: FileFacts = { rows: [], calls: [], exports: [] };
+export function extractFileFacts(
+  file: string, ext: string, clean: string, source: string, parsed = scanImports(source, ext),
+): FileFacts {
+  const facts: FileFacts = { rows: [], imports: parsed.modules, calls: [], exports: [] };
   collectSourceLocations(facts.rows, file, ext, clean, source);
   const py = ext === ".py";
-  if (!facts.rows.length || (!py && !/^\.(?:[jt]sx?|[mc]js)$/.test(ext))) return facts;
+  if (!facts.rows.length || (!py && !/^\.(?:[jt]sx?|[mc][jt]s)$/.test(ext))) return facts;
   const lines = clean.split(/\r?\n/);
   if (py) {
     // A nested function can be called inside its module, but cannot be
@@ -179,7 +120,7 @@ export function extractFileFacts(file: string, ext: string, clean: string, sourc
       scopes.push({ indent, local: local || kind === "def" });
     }
   }
-  const imports = bindings(lines, source.split(/\r?\n/), py);
+  const imports = parsed.bindings;
   if (!py) {
     facts.defaultName =
       /^(?:export\s+default\s+(?:(?:async\s+)?function\s+)?|module\.exports\s*=\s*)([\w$]+)/m.exec(
@@ -241,10 +182,11 @@ export function targets(file: string, module: string) {
     return bases.flatMap((b) => [b + ".py", b + "/__init__.py"]);
   }
   const base = path.posix.join(dir, module);
-  if (/\.[jt]sx?$|\.[mc]js$/.test(base))
+  if (/\.[mc]js$/.test(base)) return [base, base.slice(0, -2) + "ts"];
+  if (/\.[jt]sx?$|\.[mc]ts$/.test(base))
     return [base, ...(/\.js$/.test(base) ? [base.slice(0, -3) + ".ts", base.slice(0, -3) + ".tsx"] : [])];
   return [base, base + "/index"].flatMap((b) =>
-    ["ts", "tsx", "js", "jsx", "mjs", "cjs"].map((ext) => b + "." + ext),
+    ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"].map((ext) => b + "." + ext),
   );
 }
 

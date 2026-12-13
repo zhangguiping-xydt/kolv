@@ -15,7 +15,7 @@ export type LanguageFamily =
 
 export function detectLanguageFamily(ext: string): LanguageFamily {
   const e = ext.toLowerCase();
-  if ([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"].includes(e)) return "js";
+  if ([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"].includes(e)) return "js";
   if (e === ".py" || e === ".pyi") return "python";
   if (e === ".go") return "go";
   if (e === ".rs") return "rust";
@@ -34,6 +34,8 @@ export const SUPPORTED_CODE_EXTENSIONS = new Set([
   ".jsx",
   ".mjs",
   ".cjs",
+  ".mts",
+  ".cts",
   ".py",
   ".go",
   ".rs",

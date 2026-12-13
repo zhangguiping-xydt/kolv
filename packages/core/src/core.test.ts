@@ -139,7 +139,8 @@ test("DeepWiki multi-pass codebase analyzer & compiler produces Mermaid architec
 
   assert.ok(analysis.totalFiles >= 10, "Should scan Kolv monorepo files");
   assert.ok(analysis.modules.length >= 3, "Should detect monorepo packages");
-  assert.ok(analysis.moduleEdges.length >= 2, "Should resolve real cross-package imports (@kolv/core, @kolv/mcp)");
+  const cliCore = analysis.moduleEdges.find((e) => e.from === "packages/cli" && e.to === "packages/core");
+  assert.deepEqual(cliCore?.files, ["packages/cli/src/index.ts", "packages/cli/src/server.ts"]);
   assert.ok(analysis.readingPath.length >= 3, "Should rank PageRank reading path");
   assert.ok(analysis.architectureMermaid.includes("flowchart TD"), "Should generate Mermaid architecture flowchart");
   assert.ok(analysis.executionMermaid.includes("sequenceDiagram"), "Should generate Mermaid sequence diagram");

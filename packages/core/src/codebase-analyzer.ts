@@ -1,9 +1,10 @@
+import { scanImports } from "./source-imports.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { isLocationSource, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
-import { extractFileFacts, linkCalls, selectRows, type FileFacts, type SourceCache } from "./source-calls.js";
+import { extractFileFacts, linkCalls, selectRows, targets, type FileFacts, type SourceCache } from "./source-calls.js";
 import {
   SUPPORTED_CODE_EXTENSIONS,
   deriveAdaptiveModuleKey,
@@ -96,6 +97,7 @@ export interface AnalyzedModule {
   key: string;
   packageName?: string;
   fileCount: number;
+  filePaths: string[];
   totalLines: number;
   pageRank: number;
   exports: string[];
@@ -116,7 +118,7 @@ export interface DeepCodebaseAnalysis {
   languages: Record<string, number>;
   manifests: string[];
   modules: AnalyzedModule[];
-  moduleEdges: Array<{ from: string; to: string; weight: number }>;
+  moduleEdges: Array<{ from: string; to: string; weight: number; files: string[] }>;
   readingPath: Array<{ relPath: string; moduleKey: string; pageRank: number; reason: string }>;
   sourceLocations?: string[];
   sourceCalls?: string[];
@@ -253,7 +255,7 @@ export function analyzeCodebaseDeep(
   const primaryFiles: FileFacts[] = [];
   const sourceFiles = new Map<string, FileFacts>();
   function collect(file: string, ext: string, source: string, group: FileFacts[]) {
-    const digest = createHash("sha256").update("source-v2\0").update(source).digest("hex");
+    const digest = createHash("sha256").update("source-v3\0").update(source).digest("hex");
     let facts = cache?.load(resolved, file, digest);
     if (!facts) {
       facts = extractFileFacts(file, ext, stripCommentsPreserveLines(source, ext, true), source);
@@ -261,6 +263,7 @@ export function analyzeCodebaseDeep(
     }
     sourceFiles.set(file, facts);
     group.push(facts);
+    return facts.imports;
   }
   let totalLines = 0;
 
@@ -285,14 +288,14 @@ export function analyzeCodebaseDeep(
     languages[rf.ext] = (languages[rf.ext] ?? 0) + 1;
     const lineCount = countLinesFast(content);
     totalLines += lineCount;
-    if (isLocationSource(rf.relPath)) {
-      collect(rf.relPath, rf.ext, content, primaryFiles);
-    }
+    // Imports and bindings use the same syntax tree, independently of the excerpt budget.
+    const rawImports = isLocationSource(rf.relPath)
+      ? collect(rf.relPath, rf.ext, content, primaryFiles)
+      : extractImports(content, rf.ext);
     const clipped = content.slice(0, 24_000);
 
     const exports = extractSymbols(clipped, rf.ext);
     const routes = extractApiRoutes(clipped, rf.ext);
-    const rawImports = extractImports(clipped, rf.ext);
     const resolvedImports = resolveImportTargets(
       rf.relPath,
       rf.ext,
@@ -332,7 +335,7 @@ export function analyzeCodebaseDeep(
     modMap.set(f.moduleKey, arr);
   }
 
-  const edgeCounts = new Map<string, number>();
+  const edgeFiles = new Map<string, string[]>();
   const dependsOnMap = new Map<string, Set<string>>();
   const dependedByMap = new Map<string, Set<string>>();
 
@@ -341,7 +344,9 @@ export function analyzeCodebaseDeep(
       const targetMod = target.startsWith("mod:") ? target.slice(4) : deriveModuleKey(target);
       if (!targetMod || targetMod === f.moduleKey || !modMap.has(targetMod)) continue;
       const edgeKey = `${f.moduleKey}\0${targetMod}`;
-      edgeCounts.set(edgeKey, (edgeCounts.get(edgeKey) ?? 0) + 1);
+      const evidence = edgeFiles.get(edgeKey) ?? [];
+      evidence.push(f.relPath);
+      edgeFiles.set(edgeKey, evidence);
       const depSet = dependsOnMap.get(f.moduleKey) ?? new Set<string>();
       depSet.add(targetMod);
       dependsOnMap.set(f.moduleKey, depSet);
@@ -351,10 +356,10 @@ export function analyzeCodebaseDeep(
     }
   }
 
-  const moduleEdges = Array.from(edgeCounts.entries())
-    .map(([k, weight]) => {
+  const moduleEdges = Array.from(edgeFiles.entries())
+    .map(([k, files]) => {
       const [from, to] = k.split("\0");
-      return { from, to, weight };
+      return { from, to, weight: files.length, files: [...new Set(files)].sort() };
     })
     .sort((a, b) => b.weight - a.weight);
 
@@ -376,6 +381,7 @@ export function analyzeCodebaseDeep(
         key,
         packageName: moduleToPackageName.get(key),
         fileCount: modFiles.length,
+        filePaths: modFiles.map((file) => file.relPath).sort(),
         totalLines: modFiles.reduce((acc, f) => acc + f.lines, 0),
         pageRank: Number(modPr.toFixed(3)),
         exports,
@@ -629,7 +635,7 @@ function extractSymbols(content: string, ext = ".ts"): string[] {
   const clean = stripCommentsPreserveLines(content, ext);
   const symbols = new Set<string>(extractLanguageSymbols(clean, ext, 16));
   // Also capture explicit named JS/TS re-export lists: `export { Foo, Bar as Baz }`
-  if (symbols.size < 16 && [".ts", ".tsx", ".js", ".jsx", ".mjs"].includes(ext)) {
+  if (symbols.size < 16 && /^\.(?:[jt]sx?|[mc][jt]s)$/.test(ext)) {
     for (const block of clean.matchAll(/^[ \t]*export[ \t]+(?:type[ \t]+)?\{([^};'"`]{1,320})\}/gm)) {
       for (const item of block[1].split(",")) {
         const parts = item.trim().split(/\s+as\s+/i);
@@ -651,45 +657,10 @@ function extractApiRoutes(content: string, ext = ".ts"): string[] {
 }
 
 function extractImports(content: string, ext: string): string[] {
-  const clean = stripCommentsPreserveLines(content, ext);
+  if (/^\.(?:[jt]sx?|[mc][jt]s|py|rs|go)$/.test(ext)) return scanImports(content, ext).modules;
+  const clean = stripCommentsPreserveLines(content.slice(0, 24_000), ext);
   const imports = new Set<string>();
-  if ([".ts", ".tsx", ".js", ".jsx", ".mjs"].includes(ext)) {
-    // Line-anchored, clause-bounded regex prevents O(N^2) backtracking & cross-statement false positives
-    for (const m of clean.matchAll(
-      /^[ \t]*(?:import|export)[ \t]+(?:type[ \t]+)?(?:[^;'"\r\n]{0,180}?\bfrom[ \t]+)?["']([^"'\r\n]+)["']/gm
-    )) {
-      if (m[1]) imports.add(m[1]);
-    }
-    // Multiline destructured imports/re-exports: import/export {\n a, b \n} from "spec"
-    for (const m of clean.matchAll(
-      /^[ \t]*(?:import|export)[ \t]+(?:type[ \t]+)?\{[^};'"`]{1,400}\}[ \t]*from[ \t]+["']([^"'\r\n]+)["']/gm
-    )) {
-      if (m[1]) imports.add(m[1]);
-    }
-    for (const m of clean.matchAll(/(?:import|require)\(\s*["']([^"'\r\n]+)["']\s*\)/g)) {
-      if (m[1]) imports.add(m[1]);
-    }
-  } else if (ext === ".py") {
-    for (const m of clean.matchAll(/^[ \t]*(?:from[ \t]+([A-Za-z0-9_.]+)[ \t]+import|import[ \t]+([A-Za-z0-9_.]+))/gm)) {
-      const target = m[1] || m[2];
-      if (target) imports.add(target);
-    }
-  } else if (ext === ".rs") {
-    for (const m of clean.matchAll(/\buse\s+crate::([A-Za-z0-9_:]+)/g)) {
-      imports.add(`crate::${m[1]}`);
-    }
-  } else if (ext === ".go") {
-    // Single-line: import [alias] "pkg"
-    for (const m of clean.matchAll(/^[ \t]*import[ \t]+(?:[A-Za-z0-9_.]+\s+)?"([^"\r\n]+)"/gm)) {
-      if (m[1]) imports.add(m[1]);
-    }
-    // Grouped: import ( ... )
-    for (const block of clean.matchAll(/^[ \t]*import[ \t]*\(([\s\S]{0,4000}?)\)/gm)) {
-      for (const m of block[1].matchAll(/^[ \t]*(?:[A-Za-z0-9_.]+\s+)?"([^"\r\n]+)"/gm)) {
-        if (m[1]) imports.add(m[1]);
-      }
-    }
-  } else if ([".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"].includes(ext)) {
+  if ([".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"].includes(ext)) {
     // Local relative includes: #include "foo/bar.h"
     for (const m of clean.matchAll(/^[ \t]*#include[ \t]+"([^"\r\n]+)"/gm)) {
       if (m[1]) imports.add(m[1]);
@@ -722,38 +693,16 @@ function resolveImportTargets(
   const fromDir = path.posix.dirname(fromRelPath);
 
   for (const imp of rawImports) {
-    // Workspace package exact or subpath import (e.g. "@kolv/core" or "@kolv/core/utils")
-    let matchedPkg = false;
-    for (const [pkgName, modKey] of packageNameToModule.entries()) {
-      if (imp === pkgName || imp.startsWith(`${pkgName}/`)) {
-        resolved.add(`mod:${modKey}`);
-        matchedPkg = true;
-        break;
+    if (/^\.(?:[jt]sx?|[mc][jt]s)$/.test(ext)) {
+      if (imp.startsWith(".")) {
+        // Use the same extension mapping as cross-file call resolution.
+        const match = targets(fromRelPath, imp).find((candidate) => fileSet.has(candidate));
+        if (match) resolved.add(match);
+      } else {
+        const name = imp.split("/").slice(0, imp.startsWith("@") ? 2 : 1).join("/");
+        const key = packageNameToModule.get(name);
+        if (key) resolved.add("mod:" + key);
       }
-    }
-    if (matchedPkg) continue;
-
-    // JS / TS relative imports (including .mjs and root index)
-    if ([".ts", ".tsx", ".js", ".jsx", ".mjs"].includes(ext) && imp.startsWith(".")) {
-      const joined = path.posix.normalize(path.posix.join(fromDir, imp)).replace(/\.(js|mjs|cjs)$/, "");
-      const candidates =
-        joined === "." || joined === ""
-          ? ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs"]
-          : [
-              joined,
-              `${joined}.ts`,
-              `${joined}.tsx`,
-              `${joined}.js`,
-              `${joined}.jsx`,
-              `${joined}.mjs`,
-              `${joined}/index.ts`,
-              `${joined}/index.tsx`,
-              `${joined}/index.js`,
-              `${joined}/index.jsx`,
-              `${joined}/index.mjs`,
-            ];
-      const match = candidates.find((c) => fileSet.has(c));
-      if (match) resolved.add(match);
       continue;
     }
 

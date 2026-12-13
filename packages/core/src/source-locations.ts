@@ -9,7 +9,7 @@ const MAX_REFERENCES = 8;
 
 export function isLocationSource(file: string): boolean {
   return /^[\p{L}\p{N}_@+./ -]{1,180}$/u.test(file) && !/(^|\/)\.|\.(?:min|generated|d)\./i.test(file)
-    && /\.(?:[jt]sx?|[mc]js|py|go|rs)$/i.test(file) && !isNonProductionFile(file);
+    && /\.(?:[jt]sx?|[mc][jt]s|py|go|rs)$/i.test(file) && !isNonProductionFile(file);
 }
 
 function declaration(text: string, ext: string, inClass: boolean): string | undefined {
