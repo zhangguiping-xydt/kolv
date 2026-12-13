@@ -116,8 +116,27 @@ kolv recall "怎么排查重复入账" --vault "$vault"
 ~~~
 
 - 可混合使用 `--code` 和 `--evidence`。MCP 的 lesson 使用字符串数组 `code`、`evidence` 和 `aliases`。别名最多 6 个，每个 3 至 80 个字符。用完整别名查询，匹配多个经验别名时会提示改用正式主题。原有经验需要重新提案才能增加绑定。
-- 文件必须有已入库的声明，在知识库里路径唯一，且不超过 1 MiB。提案绑定当时磁盘上的整份文件，审核和每次计算知识状态时读取文件核对 SHA-256。同一轮只读每个文件一次。文件变化、丢失、路径有歧义或无法读取时暂停推荐，无需等到下次编译。即使只改注释也要复核。文件完整恢复时可重新匹配。
+- 文件必须有已入库的声明，在知识库里路径唯一，且不超过 1 MiB。使用纯文件路径时，提案绑定当时磁盘上的整份文件，审核和每次计算知识状态时读取文件核对 SHA-256。同一轮只读每个文件一次。文件变化、丢失、路径有歧义或无法读取时暂停推荐，无需等到下次编译。即使只改注释也要复核。文件完整恢复时可重新匹配。
 - 只核对已列出的文件，无法发现未绑定依赖的变化。外部文档仍需通过监听或重新编译刷新。经验正文、别名、相对路径和摘要会进入知识页，允许自动 Git 提交或接入助手前请确认这些内容可以共享。
+
+### 从通过的回归测试生成待审经验
+
+在已编译、已接受源码定位页的项目根目录运行。只在可信项目中运行测试。下面是两种独立用法。
+
+~~~bash
+# 只有一份已跟踪源码相对 HEAD 改变时，尝试自动定位
+kolv learn tests/test_ledger.py::test_duplicate_is_ignored --vault "$vault"
+
+# 跨文件修复可列出多个函数或文件，并补充修复原因
+kolv learn ledger.test.cjs --code 'src/ledger.js#settle,src/receipts.js#Receipt.save' \
+  --topic 'Invoice redelivery' --solution '先按收据编号去重，再写入账本' --vault "$vault"
+kolv review --vault "$vault"
+~~~
+
+- **绑定范围**。手工提交的 `remember` 和 MCP 的 `lesson.code` 也接受 `文件#函数`，例如 `src/ledger.py#Ledger.post`。Python、JS/TS、Go、Rust 中可被索引和解析的唯一声明支持此写法。函数校验包含签名、装饰器、字面量和函数体。移动行号、普通独立注释和同文件其他函数的改动通常不触发复核。目标消失、重名、语法无法可靠解析或摘要改变时暂停。普通文件路径沿用整文件校验。调用方、被调方、全局配置等依赖需要单独列出。
+- **术语**。用 `kolv compile terms.md --provider local-heuristic --vault "$vault"` 编译术语资料并审核。例如单独一行写 `Invoice redelivery（重复入账）`、`post_receipt 又称 票据二投` 或 `Invoice redelivery also known as double charge`。也可导入名为 `glossary.json`、`glossary.zh-CN.json` 或 `术语表.json` 的数组，每项仅含 `source` 与 `target` 字符串。术语在本地编译的来源页中列出。已接受页面里的定义按正式主题或函数名匹配，旧经验也能使用。用 `kolv recall 重复入账` 核对出处和行号。更新外部资料后重新编译。别名冲突会暂停推荐。
+- **审核**。只支持一个 pytest 用例或一个只有一条具名用例的 Node 测试文件。需要相应的本地测试环境。最多运行 120 秒，输出上限 2 MiB。失败、跳过、空用例、测试前后绑定文件或测试文件字节不同均不生成经验。自动定位只看 Git 已跟踪的变化，无法隔离到单个函数时绑定整份文件。默认以测试名概括预期行为，可以用 `--topic` 和 `--solution` 补充。单项测试不能证明完整修复或覆盖范围。Kolv 不保存测试日志，提案包含测试标识和校验摘要。审核后定期核对的是绑定源码，测试文件摘要仅记录运行时的版本。
+- **跨助手使用**。可选 `kolv attach . --learn-tests --vault "$vault"` 会按常规接入项目，并更新 CLAUDE.md 和 AGENTS.md 的 Kolv 指引，建议助手在授权的修复结束时运行 `kolv learn`。这依赖助手遵循指引，不会监听会话或安装全局钩子。MCP 不执行测试。相同结果命中已存在的待审、通过或拒绝记录，批量审核跳过自动生成的经验。人工核实后用 `kolv review --accept ID --vault "$vault"` 单独通过。
 
 ### 接入本地代码库
 

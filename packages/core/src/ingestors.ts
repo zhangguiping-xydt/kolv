@@ -7,6 +7,7 @@ import { extractText, getDocumentProxy } from "unpdf";
 import type { CompileInput, IngestedSource } from "./types.js";
 import { analyzeCodebaseDeep, resolveEffectiveRepoRoot, type DeepCodebaseAnalysis } from "./codebase-analyzer.js";
 import type { SourceCache } from "./source-calls.js";
+import { isGlossaryFile } from "./business-terms.js";
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -216,7 +217,7 @@ export async function ingestInput(
         throw new Error(`Unsupported binary file "${filename}". Upload PDF, Markdown, or plain text files.`);
       }
     }
-    const text = buf.subarray(0, MAX_TEXT_FILE_BYTES).toString("utf8").slice(0, 80_000);
+    const text = buf.subarray(0, MAX_TEXT_FILE_BYTES).toString("utf8").slice(0, isGlossaryFile(filename) ? 200_001 : 80_000);
     return [
       {
         id: `upload-${sha256(filename + text)}`,
@@ -293,7 +294,7 @@ async function ingestFile(filePath: string): Promise<IngestedSource> {
     name,
     origin: filePath,
     contentHash: sha256(raw),
-    text: raw.slice(0, 80_000),
+    text: raw.slice(0, isGlossaryFile(name) ? 200_001 : 80_000),
   };
 }
 

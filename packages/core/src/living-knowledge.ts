@@ -5,6 +5,7 @@ import { explicitProse, type Phase } from "./prose.js";
 import { recordLookup } from "./usage-study.js";
 import type { CodeRevision } from "./lesson-code.js";
 import { LOCATION_TAG } from "./source-locations.js";
+import { businessTerms, matchedTerms, termKey as normalize, type BusinessTerm } from "./business-terms.js";
 import type { Contradiction, ReviewProposal, WikiPage } from "./types.js";
 import type { KolvVault } from "./vault.js";
 
@@ -14,7 +15,6 @@ export const FACTS = "kolv-evidence";
 type Statement = { topic: string; phase: Phase; value: string; line: number };
 type Evidence = Statement & { slug: string };
 type Source = Pick<WikiPage, "body" | "slug" | "tags">;
-const normalize = (s: string) => s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const safe = (s: string) =>
   redactSecrets(s)
@@ -235,6 +235,7 @@ type Lesson = {
   bindings: { slug: string; digest: string }[];
   files: { file: string; digest: string }[];
   aliases: string[];
+  learnedAliases?: BusinessTerm[];
 };
 function validAlias(s: string) {
   return /^[\p{L}\p{N}][\p{L}\p{N} ._/-]{2,79}$/u.test(s) && safe(s) === s;
@@ -272,6 +273,17 @@ function readLesson(p: Source): Lesson | undefined {
 }
 
 export function proposeLesson(vault: KolvVault, input: LessonInput) {
+  return stageLesson(vault, input);
+}
+
+export function stageLesson(
+  vault: KolvVault,
+  input: LessonInput,
+  check?: {
+    key: string;
+    revisions: Map<string, string>;
+  },
+) {
   vault.refreshIfStale();
   const field = (s: string, n: number) => {
     if (typeof s !== "string" || !s.trim() || s.length > n || /[\r\n]|\[\[|\]\]|[<>]/.test(s))
@@ -314,7 +326,9 @@ export function proposeLesson(vault: KolvVault, input: LessonInput) {
     const revisionFor = vault.lessonCodeRevision();
     for (const file of new Set(code)) {
       const digest = typeof file === "string" && revisionFor(file);
-      if (!digest) throw new Error("Expected an unambiguous indexed source file up to 1 MiB");
+      if (!digest)
+        throw new Error("Expected a unique indexed file or file#function up to 1 MiB with valid syntax");
+      if (check && check.revisions.get(file) !== digest) throw new Error("Source changed during the test");
       bindings.push("- Code: " + file + " @ " + digest);
     }
   }
@@ -331,6 +345,7 @@ export function proposeLesson(vault: KolvVault, input: LessonInput) {
     ...[...new Set(aliases)].map((s) => "- Alias: " + s),
   ].join("\n");
   return vault.stageProposal({
+    learningKey: check?.key,
     targetSlug: slug,
     title: topic,
     reason: input.reason
@@ -360,11 +375,14 @@ export function checkLesson(
   blocked: Set<string>,
   revisionFor: CodeRevision,
   original: string,
+  verifiedRun = false,
 ) {
   const { body, meta } = parseFrontmatter(raw);
   const lesson = readLesson({ slug, body, tags: meta.tags ?? [] });
   const before = parseFrontmatter(original);
   const staged = readLesson({ slug, body: before.body, tags: before.meta.tags ?? [] });
+  if (verifiedRun && lesson?.verification !== staged?.verification)
+    throw new Error("Preserve the original verification record.");
   if (
     !lesson ||
     !staged ||
@@ -475,16 +493,47 @@ export function knowledgeState(
     });
   }
   const lessons: Lesson[] = [];
+  const terms = pages.some((p) => p.tags.includes(LESSON)) ? businessTerms(pages, blocked) : [];
+  const byName = new Map<string, BusinessTerm[]>();
+  const meanings = new Map<string, Set<string>>();
+  for (const t of terms) {
+    const name = normalize(t.name),
+      alias = normalize(t.alias);
+    if (!byName.has(name)) byName.set(name, []);
+    if (!meanings.has(alias)) meanings.set(alias, new Set());
+    meanings.get(alias)!.add(name);
+    byName.get(name)!.push(t);
+  }
+  const disputedAliases = new Set<string>();
+  const knownAliases = new Set(meanings.keys());
   const stale: { slug: string; topic: string; aliases: string[] }[] = [];
   for (const p of pages.filter((p) => p.tags.includes(LESSON))) {
     const lesson = readLesson(p);
+    if (lesson) {
+      const keys = [lesson.topic, ...lesson.files.map((f) => f.file.split("#")[1]).filter(Boolean)];
+      const aliases = new Set(lesson.aliases.map(normalize));
+      for (const alias of aliases) knownAliases.add(alias);
+      for (const key of keys) {
+        for (const term of byName.get(normalize(key)) ?? []) {
+          const alias = normalize(term.alias);
+          if (meanings.get(alias)!.size > 1) {
+            disputedAliases.add(alias);
+            continue;
+          }
+          if (aliases.has(alias) || aliases.size >= 6) continue;
+          aliases.add(alias);
+          (lesson.learnedAliases ??= []).push(term);
+          lesson.aliases.push(term.alias);
+        }
+      }
+    }
     if (lesson && isFresh(lesson, pages, blocked, revisionFor)) lessons.push(lesson);
     else {
       blocked.add(p.slug);
       stale.push({ slug: p.slug, topic: p.title, aliases: lesson?.aliases ?? [] });
     }
   }
-  return { topics, lessons, stale, blocked };
+  return { topics, lessons, stale, blocked, disputedAliases, knownAliases };
 }
 export type KnowledgeState = ReturnType<typeof knowledgeState>;
 
@@ -510,29 +559,21 @@ export function recall(state: KnowledgeState, task: string) {
   const related = new Set(topics.flatMap((t) => t.evidence.map((e) => e.slug)));
   // Business nicknames must be complete phrases. If a phrase names more
   // than one lesson (even one that expired), ask for the canonical topic.
-  const q = normalize(task);
-  const byAlias = [...state.lessons, ...state.stale].filter((l) =>
-    l.aliases.some((a) => {
-      const name = normalize(a);
-      for (let i = q.indexOf(name); i >= 0; i = q.indexOf(name, i + 1)) {
-        if (/^[a-z0-9_]/.test(name) && /[a-z0-9_]/.test(q.charAt(i - 1))) continue;
-        if (/[a-z0-9_]$/.test(name) && /[a-z0-9_]/.test(q.charAt(i + name.length))) continue;
-        return true;
-      }
-      return false;
-    }),
-  );
+  const terms = matchedTerms(task, state.knownAliases);
+  const matchesAlias = (a: string) => terms.has(normalize(a));
+  const byAlias = [...state.lessons, ...state.stale].filter((l) => l.aliases.some(matchesAlias));
   const alias = byAlias.length === 1 ? byAlias[0].slug : undefined;
-  const ambiguous = byAlias.length > 1;
+  const ambiguous = byAlias.length > 1 || [...state.disputedAliases].some(matchesAlias);
   const lessons = state.lessons
     .filter(
       (l) =>
         !ambiguous &&
-        (l.slug === alias || relevant(task, l.topic) || l.bindings.some((b) => related.has(b.slug))),
+        (alias ? l.slug === alias : relevant(task, l.topic) || l.bindings.some((b) => related.has(b.slug))),
     )
     .slice(0, 4)
-    .map(({ bindings, files, aliases, ...lesson }) => ({
+    .map(({ bindings, files, aliases, learnedAliases, ...lesson }) => ({
       ...lesson,
+      ...(learnedAliases ? { learnedAliases: learnedAliases.filter((t) => matchesAlias(t.alias)) } : {}),
       evidence: bindings.map((b) => b.slug),
       ...(files.length ? { code: files.map((f) => f.file) } : {}),
       ...(aliases.length ? { aliases } : {}),
@@ -680,7 +721,11 @@ export function knowledgeLines(report: ReturnType<typeof recall>, zh: boolean) {
         " [[" +
         lesson.slug +
         "]] ← " +
-        [...lesson.evidence.map((s) => "[[" + s + "]]"), ...(lesson.code ?? [])].join(" "),
+        [
+          ...lesson.evidence.map((s) => "[[" + s + "]]"),
+          ...(lesson.code ?? []),
+          ...(lesson.learnedAliases ?? []).map((t) => t.alias + " [[" + t.slug + "]] L" + t.line),
+        ].join(" "),
     );
   return lines;
 }

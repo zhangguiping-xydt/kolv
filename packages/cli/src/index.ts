@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   KolvVault,
+  learnFromTest,
   proposeLesson,
   recallKnowledge,
   usageStudy,
@@ -42,6 +43,7 @@ const VALUE_FLAGS = new Set([
   "--port",
   "--depth",
   "--solution",
+  "--topic",
   "--verification",
   "--evidence",
   "--code",
@@ -63,7 +65,7 @@ const VALUE_FLAGS = new Set([
   "--format",
   "--lang",
 ]);
-const BOOL_FLAGS = new Set(["--history", "--warm", "--force", "--auto-accept", "--no-git", "--no-claude-md", "--sessions", "--help", "-h"]);
+const BOOL_FLAGS = new Set(["--history", "--warm", "--force", "--auto-accept", "--no-git", "--no-claude-md", "--learn-tests", "--sessions", "--help", "-h"]);
 
 // Keep stdin bounded even if a client never sends a newline.
 async function* requestLines() {
@@ -140,9 +142,9 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
 }
 
-function upsertManagedClaudeMd(filePath: string, projectName: string, vaultDir: string): void {
+function agentGuide(filePath: string, projectName: string, vaultDir: string, learn: boolean): string {
   const relVault = path.relative(path.dirname(filePath), vaultDir).replace(/\\/g, "/") || ".wiki";
-  const block = [
+  return [
     `## Kolv Compiled Knowledge Brain (\`${projectName}\`)`,
     "",
     `This repository has a locally compiled living architecture wiki at \`${relVault}/wiki/\` exposed via the \`kolv\` MCP server.`,
@@ -152,8 +154,11 @@ function upsertManagedClaudeMd(filePath: string, projectName: string, vaultDir: 
     "- **Trace dependencies**: call \`kolv_graph_neighbors\` to inspect cross-module links.",
     "- **Check open conflicts**: call \`kolv_list_contradictions\` to avoid repeating deprecated patterns.",
     "- **Save discoveries**: when you uncover a non-obvious gotcha or architectural decision, call \`kolv_propose_knowledge\` to stage a reviewable Markdown diff (never silently overwrite docs).",
+    ...(learn ? [
+      "- For an authorized fix in a trusted project, use 'kolv learn TEST --vault PATH' as the final regression check. Use this project's vault and a pytest file::test_name or a Node test file with one named test.",
+      "- Supply --solution with a short, non-sensitive description of the fix. For changes across files, list the relevant file#function bindings in --code, separated by commas. Report the proposal ID and leave approval to the user.",
+    ] : []),
   ].join("\n");
-  syncHarnessRules(path.dirname(filePath), "claude", block);
 }
 
 async function main(): Promise<void> {
@@ -539,7 +544,13 @@ async function main(): Promise<void> {
     let claudeMdPath: string | null = null;
     if (!parsed.booleans.has("--no-claude-md")) {
       claudeMdPath = path.join(projectDir, "CLAUDE.md");
-      upsertManagedClaudeMd(claudeMdPath, path.basename(projectDir), vaultDir);
+      syncHarnessRules(projectDir, "claude", agentGuide(claudeMdPath, path.basename(projectDir), vaultDir, parsed.booleans.has("--learn-tests")));
+    }
+    if (parsed.booleans.has("--learn-tests")) {
+      const agents = path.join(projectDir, "AGENTS.md");
+      if (fs.lstatSync(agents, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("Refusing to replace linked AGENTS.md");
+      syncHarnessRules(projectDir, "agents", agentGuide(agents, path.basename(projectDir), vaultDir, true));
+      console.log("  • Test handoff enabled in " + agents);
     }
 
     console.log(`\n✓ Kolv attached to "${path.basename(projectDir)}"`);
@@ -688,6 +699,7 @@ async function main(): Promise<void> {
       "related",
       "recall",
       "remember",
+      "learn",
     ].includes(command)
   ) {
     const dir = path.resolve(parsed.values.get("--vault") ?? process.cwd());
@@ -697,6 +709,21 @@ async function main(): Promise<void> {
       vault.init();
       if (command === "index-semantic") {
         console.log(JSON.stringify(await indexSourceSemantics(vault)));
+        return;
+      }
+      if (command === "learn") {
+        if (parsed.positionals.length !== 1 || parsed.booleans.size ||
+            [...parsed.values.keys()].some((k) => !["--code", "--topic", "--solution", "--agent", "--vault"].includes(k)))
+          throw new Error("Use learn <test> [--code file#function] [--topic title] [--solution text] [--agent name] [--vault dir]");
+        const { staged, proposal: { id, targetSlug, status } } = learnFromTest(vault, {
+          root: process.cwd(),
+          test: parsed.positionals[0],
+          topic: parsed.values.get("--topic"),
+          solution: parsed.values.get("--solution"),
+          code: parsed.values.get("--code")?.split(",").map((s) => s.trim()),
+          agentName: parsed.values.get("--agent"),
+        });
+        console.log(JSON.stringify({ staged, id, targetSlug, status }));
         return;
       }
       if (command === "recall" || command === "remember") {
@@ -912,7 +939,7 @@ Kolv — The Local-First AI Knowledge Compiler
 Usage:
   kolv serve [--port 4789] [--vault <dir>] [--warm]   Start the Web UI & API server
   kolv pack-stream [--vault <dir>] [--warm]           Read brief JSONL tasks from stdin. --warm keeps MiniLM loaded
-  kolv attach [dir] [--vault <dir>] [--provider <p>]  Use local models by default; compile repo, wire MCP & CLAUDE.md
+  kolv attach [dir] [--vault <dir>] [--provider <p>] [--learn-tests]  Use local models by default; compile repo, wire MCP & CLAUDE.md
   kolv drift [dir] [--vault <dir>] [--base <git-ref>] Check which compiled wiki pages drifted after git changes
   kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] Mine Git bug-pattern hotspots or AI sessions into Review Inbox
   kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept] Deep-compile a specific subsystem (invariants, churn & audit checklist)
@@ -926,8 +953,10 @@ Usage:
   kolv recall "<topic>" [--vault <dir>]              Compare current, planned, disputed and former claims
   kolv study start|report|stop [--vault <dir>]        Opt in to a local 30-day study of explicit recalls
   kolv study rate ID useful|wrong|stale|miss          Label a recall observation in the same vault
+  kolv learn <test_case.py::test_name|case.test.js> [--code file#function] [--topic title] [--solution text]
+                 [--agent name] [--vault dir]         Run one trusted local regression and stage a lesson on success
   kolv remember "<topic>" --solution "<fix>" --verification "<test>"
-                 [--evidence slug[,slug]] [--code file[,file]] [--aliases phrase[,phrase]]
+                 [--evidence slug[,slug]] [--code file[#function][,file]] [--aliases phrase[,phrase]]
                  [--agent <name>] [--slug <slug>] [--vault <dir>]   Stage a verified lesson for review
   kolv excerpt <relative-path:line> [--vault <dir>]   Read up to 16 current lines from an accepted declaration
   kolv trace <relative-path:line> [--depth 1..3] [--history] [--vault <dir>]  Show upstream and downstream static calls

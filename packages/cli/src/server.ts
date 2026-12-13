@@ -1029,7 +1029,8 @@ async function handleApi(
     const onlySafe = Boolean(body.onlySafe);
     const payload = await withVaultWriteLock(active.dir, () => {
       const pending = vault.listProposals("pending");
-      const targets = onlySafe ? pending.filter((p) => p.contradictions.length === 0) : pending;
+      // A reviewer needs to check the scope and explanation inferred from each test.
+      const targets = pending.filter((p) => !p.id.startsWith("learn-") && (!onlySafe || p.contradictions.length === 0));
       const acceptedSlugs: string[] = [];
       const failed: Array<{ id: string; targetSlug: string; error: string }> = [];
 

@@ -342,6 +342,7 @@ export interface KnowledgeRecall {
     verification: string;
     evidence: string[];
     aliases?: string[];
+    learnedAliases?: { name: string; alias: string; slug: string; line: number }[];
     code?: string[];
   }[];
   stale: { slug: string; topic: string }[];

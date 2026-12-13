@@ -40,14 +40,15 @@ import {
   type LLMRuntimeOptions,
 } from "./llm.js";
 
-function writeFileAtomic(filePath: string, content: string): void {
+function writeFileAtomic(filePath: string, content: string, exclusive = false): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`);
   const mode = fs.statSync(filePath, { throwIfNoEntry: false })?.mode;
   try {
     fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode });
-    fs.renameSync(tmpPath, filePath);
+    if (exclusive) fs.linkSync(tmpPath, filePath);
+    else fs.renameSync(tmpPath, filePath);
   } finally {
     fs.rmSync(tmpPath, { force: true });
   }
@@ -444,7 +445,7 @@ export class KolvVault {
       // content hashes. Do not retrigger remote compilation or code analysis.
       const localDocument =
         source.kind !== "codebase" && (options?.runtime?.provider ?? config.provider) === "local-heuristic";
-      const effectiveHash = source.contentHash + (isZh ? ":zh" : "") + (localDocument ? ":evidence-v4" : "");
+      const effectiveHash = source.contentHash + (isZh ? ":zh" : "") + (localDocument ? ":evidence-v5" : "");
       const prevHash = this.getDB().getSourceHash(source.origin);
       if (!options?.force && prevHash === effectiveHash) {
         skippedSources++;
@@ -564,6 +565,7 @@ export class KolvVault {
   }
 
   stageProposal(params: {
+    learningKey?: string;
     compilerRevision?: string;
     targetSlug: string;
     title: string;
@@ -598,7 +600,7 @@ export class KolvVault {
 
     const proposal: ReviewProposal = {
       compilerRevision: params.compilerRevision,
-      id: `prop-${randomUUID().slice(0, 8)}`,
+      id: params.learningKey ? "learn-" + params.learningKey : `prop-${randomUUID().slice(0, 8)}`,
       title: params.title,
       targetSlug: slug,
       action: params.action ?? (existing ? "update" : "create"),
@@ -620,7 +622,8 @@ export class KolvVault {
 
     writeFileAtomic(
       this.resolveProposalPath(proposal.id),
-      JSON.stringify(proposal, null, 2) + "\n"
+      JSON.stringify(proposal, null, 2) + "\n",
+      !!params.learningKey
     );
     return proposal;
   }
@@ -791,6 +794,8 @@ export class KolvVault {
     }
 
     const finalContent = editedContent ?? proposal.newContent;
+    if (proposal.id.startsWith("learn-") && options?.onlySafe)
+      throw new Error("Review test lessons individually.");
     if (options?.onlySafe && statusConflicts(proposal.targetSlug, finalContent, this.listPages()).length) {
       throw new Error("A newly accepted source disagrees. Review this proposal separately.");
     }
@@ -800,7 +805,7 @@ export class KolvVault {
       )
     ) {
       checkLesson(finalContent, proposal.targetSlug, this.listPages(), this.knowledge().blocked,
-        this.lessonCodeRevision(), proposal.newContent);
+        this.lessonCodeRevision(), proposal.newContent, proposal.id.startsWith("learn-"));
     }
     if (editedContent !== undefined) {
       const recomputed = computeLineDiff(proposal.oldContent ?? "", finalContent);
@@ -845,6 +850,7 @@ export class KolvVault {
       const sources = new Set([
         ...report.topics.flatMap((t) => t.evidence.map((e) => e.slug)),
         ...report.lessons.map((l) => l.slug),
+        ...report.lessons.flatMap((l) => l.learnedAliases?.map((t) => t.slug) ?? []),
       ]);
       const referenced = this.listPages().filter((p) => sources.has(p.slug));
       return {

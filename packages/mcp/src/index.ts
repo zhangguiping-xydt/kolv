@@ -250,7 +250,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     "kolv_propose_knowledge",
     {
       description:
-        "Stage a page or reusable lesson for human review. For a lesson use the symptom as title, include verification and 1–8 accepted evidence slugs or indexed relative code paths, optionally add business aliases, and omit body.",
+        "Stage a page or reusable lesson for human review. Include verification and 1–8 evidence slugs or indexed paths (file or file#function), omit body. Approved terminology matching the title or bound function supplies business aliases automatically.",
       inputSchema: {
         slug: z.string().trim().min(1).max(200).describe("Target page slug (e.g. 'auth-token-gotchas')"),
         title: z.string().trim().min(1).max(200).describe("Human-readable page title"),
@@ -270,7 +270,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
             solution: z.string().trim().min(1).max(400),
             verification: z.string().trim().min(1).max(240),
             evidence: z.array(z.string().trim().min(1).max(180)).max(8).optional(),
-            code: z.array(z.string().trim().min(1).max(180)).max(8).optional(),
+            code: z.array(z.string().trim().min(1).max(326)).max(8).optional(),
             aliases: z.array(z.string().trim().min(3).max(80)).max(6).optional(),
           })
           .optional(),

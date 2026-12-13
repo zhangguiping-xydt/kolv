@@ -422,6 +422,8 @@ test("CLI attach wires local MCP, defaults to local inference and shares the man
     fs.writeFileSync(path.join(tmpRepo, "package.json"), JSON.stringify({ name: "sample-app" }), "utf8");
     fs.writeFileSync(path.join(tmpRepo, "CLAUDE.md"), "# Existing Project Rules\n\nKeep tests green.\n", "utf8");
     fs.writeFileSync(path.join(tmpRepo, "src", "core", "app.ts"), "export function bootApp() { return true; }\n", "utf8");
+    const handler = path.join(tmpRepo, "src", "core", "invoice.js");
+    fs.writeFileSync(handler, "function settle() { return 1; }\nmodule.exports = settle;\n");
     execFileSync("git", ["-C", tmpRepo, "init"], { stdio: "ignore" });
     execFileSync("git", ["-C", tmpRepo, "-c", "user.name=Test", "-c", "user.email=t@local", "add", "-A"], { stdio: "ignore" });
     execFileSync("git", ["-C", tmpRepo, "-c", "user.name=Test", "-c", "user.email=t@local", "commit", "--no-verify", "-m", "init"], { stdio: "ignore" });
@@ -441,15 +443,29 @@ test("CLI attach wires local MCP, defaults to local inference and shares the man
     const claudeMd = fs.readFileSync(path.join(tmpRepo, "CLAUDE.md"), "utf8");
     assert.ok(claudeMd.includes("# Existing Project Rules"), "Existing CLAUDE.md prose must be preserved");
     assert.ok(claudeMd.includes("<!-- KOLV-MEMORY:START -->"), "Managed Kolv section must be inserted");
+    assert.doesNotMatch(claudeMd, /kolv learn TEST/);
+    assert.ok(!fs.existsSync(path.join(tmpRepo, "AGENTS.md")));
+    fs.writeFileSync(path.join(tmpRepo, "AGENTS.md"), "Retain local notes.\n");
     syncHarnessRules(tmpRepo, "claude", "Studio content");
     fs.appendFileSync(path.join(tmpRepo, "CLAUDE.md"), "\nKeep this text.\n<!-- kolv:start -->\nLegacy setup\n<!-- kolv:end -->\n");
 
     // Re-running attach must update in-place without duplicating markers
-    execFileSync(process.execPath, [cliEntry, "attach", tmpRepo, "--provider", "local-heuristic"], { stdio: "pipe" });
+    execFileSync(process.execPath, [cliEntry, "attach", tmpRepo, "--provider", "local-heuristic", "--learn-tests"], { stdio: "pipe" });
     const claudeMd2 = fs.readFileSync(path.join(tmpRepo, "CLAUDE.md"), "utf8");
     assert.equal(claudeMd2.split("<!-- KOLV-MEMORY:START -->").length - 1, 1, "Managed section must not duplicate");
     assert.doesNotMatch(claudeMd2, /Studio content|<!-- kolv:start -->/);
     assert.match(claudeMd2, /Keep this text\./);
+    assert.match(claudeMd2, /kolv learn TEST/);
+    assert.match(fs.readFileSync(path.join(tmpRepo, "AGENTS.md"), "utf8"), /Retain local notes\.[\s\S]+kolv learn TEST/);
+    fs.writeFileSync(handler, "function settle() { return 2; }\nmodule.exports = settle;\n");
+    fs.writeFileSync(path.join(tmpRepo, "invoice.test.cjs"),
+      'require("node:test")("two postings", () => require("node:assert").equal(require("./src/core/invoice")(), 2));');
+    const kb = path.join(tmpRepo, ".wiki");
+    const learned = JSON.parse(execFileSync(process.execPath, [cliEntry, "learn", "invoice.test.cjs", "--vault", kb],
+      { cwd: tmpRepo, encoding: "utf8", stdio: "pipe" }));
+    assert.ok(learned.staged);
+    const proposal = JSON.parse(fs.readFileSync(path.join(kb, ".kolv/proposals", learned.id + ".json"), "utf8"));
+    assert.match(proposal.newContent, /Code: src\/core\/invoice\.js#settle @/);
 
     // Modify file and run `kolv drift`
     fs.appendFileSync(path.join(tmpRepo, "src", "core", "app.ts"), "\nexport const VERSION = 2;\n", "utf8");
@@ -562,4 +578,107 @@ test("HTTP /api/attach-project safely writes MCP & managed AI rules and blocks h
     fs.rmSync(tmpVault, { recursive: true, force: true });
     fs.rmSync(tmpProject, { recursive: true, force: true });
   }
+});
+
+test("learn runs one trusted regression, deduplicates reviews, and does not publish in bulk", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-learn-"));
+  const project = path.join(dir, "billing"),
+    root = path.join(dir, "kb");
+  fs.mkdirSync(project);
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  fs.writeFileSync(
+    path.join(project, "ledger.js"),
+    "function settle() { return 42; }\nmodule.exports = settle;\n",
+  );
+  const testFile = path.join(project, "ledger.test.cjs");
+  const passed =
+    'require("node:test")("invoice sent once", () => {console.log("opaque-test-output"); require("node:assert").equal(require("./ledger")(),42);});\n';
+  fs.writeFileSync(testFile, passed);
+  const vault = new KolvVault(root);
+  vault.init({ schema: "codebase", autoGitCommit: false });
+  t.after(() => vault.close());
+  await vault.compile([{ kind: "codebase", value: project }], {
+    autoMergeClean: true,
+    runtime: { provider: "local-heuristic" },
+  });
+  vault.savePage("terms", "# Billing\nsettle（结算去重）");
+  const cli = (...args: string[]) =>
+    execFileSync(process.execPath, [cliEntry, ...args, "--vault", root], {
+      cwd: project,
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  const learn = (...args: string[]) =>
+    JSON.parse(cli("learn", "ledger.test.cjs", "--code", "ledger.js#settle", ...args));
+  assert.throws(() => learn("--auto-accept"));
+  const first = learn();
+  assert.equal(first.staged, true);
+  assert.equal(first.status, "pending");
+  const proposal = vault.getProposal(first.id)!;
+  assert.doesNotMatch(JSON.stringify(proposal), /opaque-test-output/);
+  assert.match(proposal.newContent, /invoice sent once/);
+  assert.match(proposal.newContent, /node --test ledger.test.cjs passed/);
+  assert.throws(() => vault.acceptProposal(first.id, proposal.newContent.replace("ledger.test.cjs", "other.test.cjs"), { force: true }), /verification record/);
+  assert.equal(learn().staged, false);
+  const { server, url } = await startKolvServer({ port: 0, host: "127.0.0.1", vaultDir: root });
+  t.after(() => {
+    server.close();
+  });
+  const result = await fetch(new URL("/api/proposals/accept-all?vault=workspace", url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: '{"onlySafe":false}',
+  });
+  assert.equal(result.status, 200);
+  assert.equal(((await result.json()) as { acceptedCount: number }).acceptedCount, 0);
+  const recall = () => JSON.parse(cli("recall", "结算去重"));
+  assert.equal(recall().lessons.length, 0);
+  cli("review", "--accept", first.id);
+  assert.equal(recall().lessons[0].learnedAliases[0].slug, "terms");
+  assert.equal(learn().status, "accepted");
+  const second = learn("--solution", "Check invoice keys first");
+  assert.ok(second.staged);
+  vault.rejectProposal(second.id);
+  const replay = learn("--solution", "Check invoice keys first");
+  assert.equal(replay.status, "rejected");
+  assert.equal(replay.staged, false);
+  assert.equal(vault.listProposals("pending").length, 0);
+});
+
+test("learn declines empty, skipped, failing or moving test evidence", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-learn-negative-"));
+  const project = path.join(dir, "project");
+  fs.mkdirSync(project);
+  const root = path.join(dir, "vault");
+  const file = path.join(project, "calc.js");
+  fs.writeFileSync(file, "function add() {return 2;}\n");
+  const vault = new KolvVault(root);
+  vault.init({ schema: "codebase", autoGitCommit: false });
+  t.after(() => {
+    vault.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await vault.compile([{ kind: "codebase", value: project }], {
+    autoMergeClean: true,
+    runtime: { provider: "local-heuristic" },
+  });
+  const run = (file: string) =>
+    execFileSync(process.execPath, [cliEntry, "learn", file, "--code", "calc.js#add", "--vault", root], {
+      cwd: project,
+      stdio: "pipe",
+    });
+  const testFile = path.join(project, "math.test.cjs");
+  for (const sample of [
+    "",
+    'require("node:test").skip("skipped",()=>{});',
+    'require("node:test")("failure",()=>{throw Error("private")});',
+    'require("node:test")("one",()=>{}); require("node:test")("two",()=>{});',
+    'require("node:test")("rewrite",()=>require("node:fs").appendFileSync(__filename,"// changed"));',
+    'require("node:test")("rewrite",()=>require("node:fs").appendFileSync("calc.js","// changed"));',
+  ]) {
+    fs.writeFileSync(testFile, sample);
+    assert.throws(() => run("math.test.cjs"));
+  }
+  assert.throws(() => run("../math.test.cjs"));
+  assert.equal(vault.listProposals("pending").length, 0);
 });

@@ -178,7 +178,7 @@ export function EvidencePanel({ vaultId, task }: { vaultId: string; task: string
                   </p>
                   {l.code?.map((f) => (
                     <p key={f}>
-                      {zh ? "已核对源码" : "Checked file"} · <code>{f}</code>
+                      {zh ? "已核对源码" : "Checked source"} · <code>{f}</code>
                     </p>
                   ))}
                   {l.aliases?.length ? (
@@ -186,6 +186,11 @@ export function EvidencePanel({ vaultId, task }: { vaultId: string; task: string
                       {zh ? "业务别名" : "Aliases"} · {l.aliases.join(", ")}
                     </p>
                   ) : null}
+                  {l.learnedAliases?.map((term) => (
+                    <p key={term.alias} className="text-indigo-200">
+                      {zh ? "术语出处" : "Term source"} · {term.alias} = {term.name} · {term.slug} L{term.line}
+                    </p>
+                  ))}
                 </article>
               ))}
               {result.stale.map((l) => (

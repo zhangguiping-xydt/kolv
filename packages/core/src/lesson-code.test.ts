@@ -130,3 +130,182 @@ test("conflicting nicknames do not silently pick a solution, even if one lesson 
     assert.doesNotMatch((await v.ask("重复入账")).answer, /other advice|unique receipt/);
   }
 });
+
+test("function evidence survives relocation, formatting and sibling edits, but fails closed on a changed target", async (t) => {
+  const { v, file, read, index } = await setup(t);
+  const source = '@audit("a")\ndef post_receipt(amount=1):\n    return f"#ref {amount} paid"\n';
+  fs.writeFileSync(file, source);
+  const scoped = { ...input, code: ["ledger.py#post_receipt"] };
+  const p = proposeLesson(v, scoped);
+  const moved =
+    "def other():\n    return 42\n\n" +
+    source.replace("    return", "    # verify\n    return") +
+    "\n# trailing\n";
+  fs.writeFileSync(file, moved);
+  v.acceptProposal(p.id);
+  await index();
+  v.close();
+  v.init();
+  assert.deepEqual(read("重复入账").lessons[0].code, scoped.code);
+  for (const changed of [
+    moved.replace('audit("a")', 'audit("b")'),
+    moved.replace("amount=1", "amount=2"),
+    moved.replace(" paid", " unpaid"),
+    moved.replace("#ref", "#new"),
+    moved.replace("post_receipt", "renamed"),
+    moved.replace("amount=1):", "amount=1:"),
+    moved + source,
+    "def other():\n    return 42\n",
+  ]) {
+    fs.writeFileSync(file, changed);
+    assert.equal(read(input.topic).stale.length, 1, changed);
+    assert.doesNotMatch(buildContextPack(v, { task: "重复入账", mode: "brief" }).content, /unique receipt/);
+  }
+  fs.writeFileSync(file, source);
+  assert.equal(read(input.topic).lessons.length, 1);
+  const q = proposeLesson(v, scoped);
+  fs.writeFileSync(file, source.replace("amount=1", "amount=2"));
+  assert.throws(() => v.acceptProposal(q.id, undefined, { force: true }), /Stale/);
+  for (const binding of [
+    "ledger.py#",
+    "ledger.py#other",
+    "ledger.py#missing",
+    "ledger.py#post_receipt\n- Alias: forged",
+  ])
+    assert.throws(() => proposeLesson(v, { ...input, code: [binding] }), /indexed/);
+});
+
+test("functions, methods and arrows keep language and literal boundaries", async (t) => {
+  const { v, file, read, index } = await setup(t);
+  for (const [name, symbol, source, comment] of [
+    [
+      "bill.ts",
+      "Bill.charge",
+      "export class Bill {\n  charge(x: number) { return x + 123; }\n  other(){return 2;}\n}",
+      "// ok",
+    ],
+    ["refund.js", "refund", 'export const refund = x => "https://example.org/123" + x;', "// ok"],
+    ["ledger.py", "Ledger.post", "class Ledger:\n    def post(self):\n        return 123\n", "# ok"],
+    ["work.go", "Bill", "package app\nfunc Bill() int { return 123 }\n", "// ok"],
+    ["app.rs", "pay", "pub fn pay() -> usize { 123 }", "// ok"],
+    ["render.tsx", "render", "export function render() { return <p>123</p> }", "// ok"],
+  ]) {
+    const target = path.join(path.dirname(file), name);
+    fs.writeFileSync(target, source);
+    await index();
+    const binding = name + "#" + symbol;
+    const p = proposeLesson(v, { ...input, code: [binding] });
+    v.acceptProposal(p.id);
+    fs.writeFileSync(target, comment + "\n" + source);
+    assert.deepEqual(read(input.topic).lessons[0]?.code, [binding]);
+    fs.writeFileSync(target, source.replace("123", "124"));
+    assert.equal(read(input.topic).stale.length, 1, binding);
+  }
+});
+
+test("accepted glossary definitions work retroactively and withdraw independently of a lesson", async (t) => {
+  const { v, read } = await setup(t);
+  const p = proposeLesson(v, { ...input, code: ["ledger.py#post_receipt"], aliases: [] });
+  v.acceptProposal(p.id);
+  const compile = (value: string) =>
+    v.compile([{ kind: "text", title: "dictionary", value }], { runtime: { provider: "local-heuristic" } });
+  const definitions =
+    "# Terms\n\n- Invoice redelivery（重复入账）\n- post_receipt 又称 票据二投\nInvoice redelivery also known as double charge";
+  const first = await compile(definitions);
+  const next = first.heldForReview[0];
+  assert.match(next.newContent, /Business terms and source lines/);
+  assert.equal(read("重复入账").lessons.length, 0);
+  v.acceptProposal(next.id);
+  assert.equal(read("重复入账").lessons[0].learnedAliases?.[0].line, 3);
+  assert.equal(read("票据二投").lessons[0].learnedAliases?.[0].name, "post_receipt");
+  assert.equal(read("DOUBLE CHARGE!").lessons[0].solution, input.solution);
+  assert.equal(read("double charges").lessons.length, 0);
+  assert.match(buildContextPack(v, { task: "重复入账", mode: "brief" }).content, /\[\[dictionary\]\] L3/);
+  assert.ok((await v.ask("票据二投")).citations.some((c) => c.location === "wiki/dictionary.md"));
+  v.savePage("legacy", "# Legacy\nCancel payment（重复入账）");
+  assert.ok(read("重复入账").ambiguousAlias);
+  assert.equal(read("重复入账").lessons.length, 0);
+  v.savePage("legacy", "# Legacy");
+  const update = await compile("Invoice redelivery（重复收款）");
+  assert.equal(read("重复入账").lessons.length, 0);
+  assert.equal(read("重复收款").lessons.length, 0);
+  assert.equal(read(input.topic).lessons.length, 1);
+  v.acceptProposal(update.heldForReview[0].id);
+  assert.equal(read("重复入账").lessons.length, 0);
+  assert.equal(read("重复收款").lessons.length, 1);
+  assert.equal(read("票据二投").lessons.length, 0);
+});
+
+test("suppressed, indented, conditional and quoted terminology cannot train aliases", async (t) => {
+  const { v, read } = await setup(t);
+  v.acceptProposal(proposeLesson(v, { ...input, aliases: [] }).id);
+  const bad = [
+    "~~~md",
+    "Invoice redelivery（重复入账）",
+    "~~~",
+    "> Invoice redelivery（重复入账）",
+    "    Invoice redelivery（重复入账）",
+    "Invoice redelivery 可能又称 重复入账",
+    "Invoice redelivery（重复入账）？",
+    "Invoice redelivery aka secret token",
+    "Invoice redelivery (example)",
+    "Invoice redelivery aka if available",
+  ].join("\n");
+  await v.compile([{ kind: "text", title: "examples", value: bad }], {
+    autoMergeClean: true,
+    runtime: { provider: "local-heuristic" },
+  });
+  v.savePage("negative", bad);
+  assert.equal(read("重复入账").lessons.length, 0);
+  assert.equal(read(input.topic).lessons[0].aliases, undefined);
+});
+
+test("Python overload stubs support one implementation and a bare yield outside the target", async (t) => {
+  const { v, file, index, read } = await setup(t);
+  const source =
+    "def stream():\n    yield\n\n@typing.overload\ndef post_receipt(x: str) -> str: ...\n\ndef post_receipt(x):\n    return x\n";
+  fs.writeFileSync(file, source);
+  await index();
+  v.acceptProposal(proposeLesson(v, { ...input, code: ["ledger.py#post_receipt"] }).id);
+  fs.writeFileSync(file, source.replace("yield", "yield 1"));
+  assert.equal(read(input.topic).lessons.length, 1);
+  for (const next of [
+    source.replace("x: str", "x: int"),
+    source.slice(0, source.indexOf("\n\ndef post_receipt")),
+    source + "\ndef post_receipt(x): return x\n",
+  ]) {
+    fs.writeFileSync(file, next);
+    assert.equal(read(input.topic).stale.length, 1);
+  }
+});
+
+test("a named JSON glossary honors the complete phrase, including when only a shorter alias has a lesson", async (t) => {
+  const { v, read } = await setup(t);
+  const proposal = proposeLesson(v, { ...input, aliases: [] });
+  v.acceptProposal(proposal.id);
+  const rows = [
+    { source: input.topic, target: "重复入账" },
+    { source: "Manual recovery", target: "线下重复入账" },
+  ];
+  const compile = (title: string, data: unknown) =>
+    v.compile([{ kind: "text", title, value: JSON.stringify(data, null, 2) }], {
+      autoMergeClean: true,
+      runtime: { provider: "local-heuristic" },
+    });
+  await compile("routes.json", rows);
+  assert.equal(read("重复入账").lessons.length, 0);
+  await compile("glossary.json", [...rows, { from: "other", to: "something" }]);
+  assert.equal(read("重复入账").lessons.length, 0);
+  await compile("glossary.zh-CN.json", rows);
+  assert.equal(read("重复入账").lessons[0]?.learnedAliases?.[0].line, 3);
+  assert.equal(read("如何防止线下重复入账？").lessons.length, 0);
+  const other = proposeLesson(v, {
+    ...input,
+    topic: "Manual recovery",
+    aliases: [],
+    solution: "inspect the form",
+  });
+  v.acceptProposal(other.id);
+  assert.equal(read("如何防止线下重复入账？").lessons[0].solution, "inspect the form");
+  assert.ok(read("线下重复入账和重复入账是什么关系？").ambiguousAlias);
+});

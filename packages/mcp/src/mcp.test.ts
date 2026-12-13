@@ -27,6 +27,7 @@ test("two independent MCP processes share only approved, still-supported lessons
     fs.rmSync(dir, { recursive: true, force: true });
   });
   vault.savePage("handbook", "# Recovery\n\nCurrent Invoice store: Ledger");
+  vault.savePage("terms", "# Billing\n\nInvoice timeout（发票超时）");
   const connect = async (name: string) => {
     const client = new Client({ name, version: "1.0.0" });
     await client.connect(
@@ -50,7 +51,6 @@ test("two independent MCP processes share only approved, still-supported lessons
         solution: "rollback then retry",
         verification: "recovery test passed",
         evidence: ["handbook"],
-        aliases: ["发票超时"],
       },
     },
   };
@@ -70,7 +70,10 @@ test("two independent MCP processes share only approved, still-supported lessons
     assert.doesNotMatch(await query("memory"), /rollback then retry/);
     usageStudy(dir, "start");
     vault.acceptProposal(proposalId);
-    assert.equal(JSON.parse(await query("memory")).lessons[0].agent, "writer");
+    const lesson = JSON.parse(await query("memory")).lessons[0];
+    assert.equal(lesson.agent, "writer");
+    assert.equal(lesson.learnedAliases[0].slug, "terms");
+    assert.equal(lesson.learnedAliases[0].line, 3);
     assert.match(await query("brief"), /rollback then retry/);
     vault.savePage("handbook", "# Recovery\n\nCurrent Invoice store: Archive");
     assert.equal(JSON.parse(await query("memory")).stale.length, 1);

@@ -69,3 +69,18 @@ node scripts/ab/reuse.mjs "$PARENT" "$BASE"
 The 36 bilingual prompts are hand-authored regression cases. The gate requires at least 12 of 20 positive responses with the exact topic, live value and source line, no wrong values or extra active topics on those responses, and all 16 negative controls without any live assertion. Omissions count as misses. These checks do not estimate field accuracy.
 
 For each fix the Python probe runs the same test from the fixing commit against its parent, the complete fixed tree and the fixed tree with a trailing comment added to the bound file. The Node probe simulates approval of an observation about the old behavior. The previous build binds a source locations page. The new one binds a specific indexed file and a supplied nickname. Both see the same canonical query before and after the working tree changes, including the interval before recompilation. A separate query uses the nickname. After reviewing a replacement, the probe adds an unrelated file, adds the same comment to the bound file and restores the original bytes. These are repeated observations of three chosen changes. The tests do not measure assistant behavior or prove that every edit to those files changes behavior.
+
+## Function freshness, imported vocabulary and verified runs
+
+From a built workspace use a separate build of the preceding file-binding version for BASE. The default repair benchmark now checks function freshness. Its output directory supplies KOLV_BENCH for a paired replay. The glossary benchmark reads OpenClaw commit 3a54aa311e30c0b2b052c75d4bfdb3b1b9af5af7 locally. The final command runs real Python tests and requires the same trusted repositories and dependencies as reuse-tests.py.
+
+~~~bash
+node scripts/ab/function-memory.mjs "$BASE"
+node scripts/ab/glossary.mjs "$OPENCLAW" "$BASE"
+node scripts/ab/glossary.mjs "$OPENCLAW" "$BASE" --holdout
+node scripts/ab/learning.mjs "$PARENT" "$BASE"
+~~~
+
+- Function freshness starts with the known target in each pinned package release, approves a fixture lesson, then independently tests a trailing comment, another task's mutation in the same file when available, the target mutation, and restoration. Different functions can interact. These checks measure binding scope, not behavioral independence or automatic localization.
+- The glossary probe sorts the 1,044 non-identical Chinese translation pairs by SHA-256 of their JSON pair. The first 100 were used for development. The next 100 use an unquoted question. Both arms receive the full glossary and the same simulated English lessons with no hand-written aliases. A hit requires exactly the intended lesson and one meaning in the reference. Record ambiguous, missing and incorrect answers separately. The two samples use one public document and do not estimate accuracy on private vocabulary.
+- The learning probe uses three explicit function names and simulated business definitions. Run the fixed test on the parent and fixed code, then repeat it. Human approval is simulated. The previous version receives the same expectation manually with a file binding. Reopen the vault, alter a comment, add another function, rename the target and restore the parent before recompilation. These tests measure the review workflow. No assistant or user sessions are measured.

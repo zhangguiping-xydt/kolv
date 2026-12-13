@@ -1,29 +1,30 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { functionRevisions } from "./function-revision.js";
 import { parseDeclaration } from "./source-calls.js";
 import { LOCATION_TAG, isLocationSource } from "./source-locations.js";
 import type { WikiPage } from "./types.js";
 
-// A lesson refers to a file, not the whole architecture snapshot. Resolve a
-// relative name only through an accepted declaration and a known local origin.
+// A symbol must be unique in both the accepted index and the live source.
 function indexedRoots(pages: WikiPage[], origins: Set<string>) {
-  const result = new Map<string, Set<string>>();
+  const result = new Map<string, { roots: Set<string>; counts: Map<string, number> }>();
   for (const page of pages) {
     if (!page.tags.includes(LOCATION_TAG)) continue;
     const roots = page.sources.filter((root) => path.isAbsolute(root) && origins.has(root));
     for (const line of page.body.split("\n")) {
       const d = parseDeclaration(line);
       if (!d) continue;
-      let set = result.get(d.file);
-      if (!set) result.set(d.file, (set = new Set()));
-      for (const root of roots) set.add(root);
+      let entry = result.get(d.file);
+      if (!entry) result.set(d.file, (entry = { roots: new Set(), counts: new Map() }));
+      for (const root of roots) entry.roots.add(root);
+      if (roots.length) entry.counts.set(d.symbol, (entry.counts.get(d.symbol) ?? 0) + 1);
     }
   }
   return result;
 }
 
-function fileDigest(root: string, file: string) {
+export function snapshot(root: string, file: string) {
   const target = path.join(root, file);
   const realRoot = fs.realpathSync(root);
   if (
@@ -49,34 +50,47 @@ function fileDigest(root: string, file: string) {
       fs.lstatSync(target).ino !== after.ino
     )
       return;
-    return createHash("sha256")
+    const digest = createHash("sha256")
       .update(JSON.stringify([realRoot, file]))
       .update("\0")
       .update(data)
       .digest("hex");
+    return { data, digest, realRoot };
   } finally {
     fs.closeSync(fd);
   }
 }
 
-// Cache only within this call to knowledge(), never across edits or requests.
+// Read fresh bytes once per file per knowledge pass, including when multiple
+// lessons rely on different functions in the same module.
 export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
   let indexed: ReturnType<typeof indexedRoots> | undefined;
-  const seen = new Map<string, string | undefined>();
-  return (file: string): string | undefined => {
-    if (seen.has(file)) return seen.get(file);
+  const failed = new Set<string>();
+  const seen = new Map<string, ReturnType<typeof snapshot>>();
+  return (binding: string, expectedRoot?: string): string | undefined => {
+    const marker = binding.indexOf("#");
+    const file = marker < 0 ? binding : binding.slice(0, marker);
+    const symbol = marker < 0 ? undefined : binding.slice(marker + 1);
     if (!isLocationSource(file) || path.isAbsolute(file) || path.posix.normalize(file) !== file) return;
     indexed ??= indexedRoots(pages, origins);
-    const roots = indexed.get(file);
-    if (roots?.size !== 1) return;
-    let digest: string | undefined;
+    const entry = indexed.get(file);
+    if (entry?.roots.size !== 1 || (symbol !== undefined && entry.counts.get(symbol) !== 1)) return;
     try {
-      digest = fileDigest([...roots][0], file);
+      if (!seen.has(file)) seen.set(file, snapshot([...entry.roots][0], file));
+      const current = seen.get(file);
+      if (!current || (expectedRoot && current.realRoot !== expectedRoot)) return;
+      if (symbol === undefined) return current.digest;
+      if (failed.has(file)) return;
+      const functions = functionRevisions(path.extname(file).toLowerCase(), current.data, current.digest);
+      const hash = functions.get(symbol)?.digest;
+      if (hash)
+        return createHash("sha256")
+          .update(JSON.stringify(["function-v1", current.realRoot, binding, hash]))
+          .digest("hex");
     } catch {
-      /* unreadable or removed */
+      // Unreadable, removed, or unparseable. Never downgrade to a whole-file match.
+      failed.add(file);
     }
-    seen.set(file, digest);
-    return digest;
   };
 }
 export type CodeRevision = ReturnType<typeof codeRevisions>;

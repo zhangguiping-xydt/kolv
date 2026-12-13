@@ -13,6 +13,7 @@ import { parseFrontmatter, serializeCompiledMarkdown, slugify } from "./markdown
 import { redactSecrets } from "./memory-distiller.js";
 import { LOCATION_TAG } from "./source-locations.js";
 import { FACTS, statementSection } from "./living-knowledge.js";
+import { termSection } from "./business-terms.js";
 import {
   callLLM,
   formatFriendlyLlmError,
@@ -926,6 +927,7 @@ function compileLocallyHeuristic(
 
   const rawCleanTitle = source.name.replace(/\.(md|txt|json|yaml|pdf)$/i, "").trim();
   const statements = statementSection(source.text, isZh);
+  const glossary = termSection(source.text, isZh, source.name);
   const baseSlug = slugify(rawCleanTitle || source.name);
   const targets = reservedTargets ?? new Map(existingPages.map((page) => [page.slug, page.sources]));
   const previous = Array.from(targets).find(([, origins]) => origins.includes(source.origin));
@@ -1010,6 +1012,7 @@ function compileLocallyHeuristic(
             : `- Ingested from \`${source.origin}\` using Kolv local compiler. [^1]`,
         ]),
     statements,
+    ...(glossary ? [glossary] : []),
     relatedSection,
     isZh ? "## 原文溯源引用" : "## Sources & Citations",
     "",
