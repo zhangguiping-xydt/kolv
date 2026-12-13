@@ -1,0 +1,8 @@
+{
+  "suite": "871e74bdbba94b25c275d7209e58e1b701b287db4d5809e4574a31b01b6d2c03",
+  "top1": 78,
+  "top3": 89,
+  "file_hit": 94,
+  "implicit_top3": 44,
+  "max_wrong_suggestions": 8
+}

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { collectSourceLocations, isLocationSource, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
+import { isLocationSource, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
+import { extractFileFacts, linkCalls, selectRows, type FileFacts, type SourceCache } from "./source-calls.js";
 import {
   SUPPORTED_CODE_EXTENSIONS,
   deriveAdaptiveModuleKey,
@@ -72,6 +73,9 @@ const TIER0_CORE_ROOTS = new Set(["src", "packages", "core", "crates", "server",
 const TIER1_EXTENSION_ROOTS = new Set(["apps", "extensions", "plugins", "modules"]);
 const MAX_TOTAL_FILES = 2500;
 const MAX_FILES_PER_MODULE = 120;
+// A flat package can contain hundreds of small, separately exported JS modules.
+// Limit the additional declaration-only pass to 8 MiB and a quarter of the index.
+const MAX_EXTRA_ROOT_SCRIPTS = 512;
 
 const CODE_EXTENSIONS = SUPPORTED_CODE_EXTENSIONS;
 
@@ -115,6 +119,7 @@ export interface DeepCodebaseAnalysis {
   moduleEdges: Array<{ from: string; to: string; weight: number }>;
   readingPath: Array<{ relPath: string; moduleKey: string; pageRank: number; reason: string }>;
   sourceLocations?: string[];
+  sourceCalls?: string[];
   recentCommits: string[];
   readmeExcerpt: string;
   overviewExcerpt: string;
@@ -168,7 +173,8 @@ export function resolveEffectiveRepoRoot(inputDir: string): string {
 export function analyzeCodebaseDeep(
   repoDir: string,
   explicitTitle?: string,
-  lang: "en" | "zh" = "en"
+  lang: "en" | "zh" = "en",
+  cache?: SourceCache
 ): DeepCodebaseAnalysis {
   const isZh = lang === "zh";
   const initialDir = path.resolve(repoDir);
@@ -183,6 +189,8 @@ export function analyzeCodebaseDeep(
   const packageNameToModule = new Map<string, string>();
   const moduleToPackageName = new Map<string, string>();
   const rawFiles: Array<{ fullPath: string; relPath: string; ext: string }> = [];
+  const extraScripts: typeof rawFiles = [];
+  const moduleScripts: typeof rawFiles = [];
 
   const moduleCounts = new Map<string, number>();
   let goModulePath = "";
@@ -226,6 +234,11 @@ export function analyzeCodebaseDeep(
     const modKey = deriveModuleKey(relPath);
     const curCount = moduleCounts.get(modKey) ?? 0;
     if (curCount >= MAX_FILES_PER_MODULE || rawFiles.length >= MAX_TOTAL_FILES) {
+      const extras = modKey === "root" ? extraScripts : moduleScripts;
+      if (extras.length < MAX_EXTRA_ROOT_SCRIPTS && !base.startsWith("_")
+        && /\.[jt]sx?$/.test(ext) && isLocationSource(relPath)) {
+        extras.push({ fullPath, relPath, ext });
+      }
       return rawFiles.length < MAX_TOTAL_FILES;
     }
 
@@ -236,8 +249,31 @@ export function analyzeCodebaseDeep(
 
   const fileSet = new Set(rawFiles.map((f) => f.relPath));
   const files: AnalyzedFile[] = [];
-  const sourceLocations: string[] = [];
+  const extraFiles: FileFacts[] = [];
+  const primaryFiles: FileFacts[] = [];
+  const sourceFiles = new Map<string, FileFacts>();
+  function collect(file: string, ext: string, source: string, group: FileFacts[]) {
+    const digest = createHash("sha256").update("source-v2\0").update(source).digest("hex");
+    let facts = cache?.load(resolved, file, digest);
+    if (!facts) {
+      facts = extractFileFacts(file, ext, stripCommentsPreserveLines(source, ext, true), source);
+      cache?.save(resolved, file, digest, facts);
+    }
+    sourceFiles.set(file, facts);
+    group.push(facts);
+  }
   let totalLines = 0;
+
+  // Keep a separate root allowance so nested builds do not displace public entry points.
+  for (const { fullPath, relPath, ext } of [...extraScripts,...moduleScripts].slice(0,MAX_EXTRA_ROOT_SCRIPTS)) {
+    let source: string;
+    try {
+      source = readFileHeadUtf8(fullPath, 16 * 1024);
+    } catch {
+      continue;
+    }
+    collect(relPath, ext, source, extraFiles);
+  }
 
   for (const rf of rawFiles) {
     let content = "";
@@ -249,8 +285,8 @@ export function analyzeCodebaseDeep(
     languages[rf.ext] = (languages[rf.ext] ?? 0) + 1;
     const lineCount = countLinesFast(content);
     totalLines += lineCount;
-    if (sourceLocations.length < MAX_SOURCE_LOCATIONS && isLocationSource(rf.relPath)) {
-      collectSourceLocations(sourceLocations, rf.relPath, rf.ext, stripCommentsPreserveLines(content, rf.ext, true));
+    if (isLocationSource(rf.relPath)) {
+      collect(rf.relPath, rf.ext, content, primaryFiles);
     }
     const clipped = content.slice(0, 24_000);
 
@@ -279,6 +315,11 @@ export function analyzeCodebaseDeep(
       excerpt: buildCompactExcerpt(clipped, 1800),
     });
   }
+
+  cache?.prune(resolved, new Set(sourceFiles.keys()));
+  const sourceLocations = selectRows(extraFiles, MAX_SOURCE_LOCATIONS / 4);
+  sourceLocations.push(...selectRows(primaryFiles, MAX_SOURCE_LOCATIONS - sourceLocations.length));
+  const sourceCalls = linkCalls(sourceFiles, sourceLocations);
 
   // Run PageRank over file-level dependency graph (18 iterations, d = 0.85)
   computePageRank(files);
@@ -476,6 +517,7 @@ export function analyzeCodebaseDeep(
     moduleEdges,
     readingPath,
     sourceLocations,
+    sourceCalls,
     recentCommits,
     readmeExcerpt,
     overviewExcerpt,
@@ -499,6 +541,7 @@ function deriveModuleKey(relPath: string): string {
 export function stripCommentsPreserveLines(content: string, ext: string, maskStrings = false): string {
   const isHashLang = ext === ".py" || ext === ".rb";
   const isCStyle = !isHashLang;
+  const js = /\.[cm]?[jt]sx?$/.test(ext);
   let out = "";
   let i = 0;
   const n = content.length;
@@ -548,6 +591,25 @@ export function stripCommentsPreserveLines(content: string, ext: string, maskStr
         i++;
       }
       continue;
+    }
+
+    // Regex literals may include quotes, backticks and slashes. Only consume
+    // a complete literal in expression position, never a division operator.
+    if (js && ch === "/" && /(?:^|[=(:,!?;{\[]|\breturn)\s*$/.test(content.slice(Math.max(0, i - 48), i))) {
+      let inClass = false;
+      let end = i + 1;
+      for (; end < n && content[end] !== "\n" && content[end] !== "\r"; end++) {
+        const c = content[end];
+        if (c === "\\" && !/[\r\n]/.test(content[end + 1] ?? "")) end++;
+        else if (c === "[") inClass = true;
+        else if (c === "]") inClass = false;
+        else if (!inClass && c === "/") break;
+      }
+      if (content[end] === "/") {
+        out += maskStrings ? " " : content.slice(i, end + 1);
+        i = end + 1;
+        continue;
+      }
     }
 
     // Hash line comment # (Python/Ruby)

@@ -17,6 +17,7 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
+    "semantic/encoder.py",
     "!dist/**/*.test.*"
   ],
   "exports": {
@@ -48,6 +49,11 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@lezer/common": "^1.5.7",
+    "@lezer/go": "^1.0.3",
+    "@lezer/javascript": "^1.5.8",
+    "@lezer/python": "^1.1.22",
+    "@lezer/rust": "^1.0.3",
     "unpdf": "^2.2.3"
   },
   "devDependencies": {

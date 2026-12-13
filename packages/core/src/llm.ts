@@ -12,6 +12,8 @@ import { tokenizeMixed } from "./embeddings.js";
 import { parseFrontmatter, serializeCompiledMarkdown, slugify } from "./markdown.js";
 import { redactSecrets } from "./memory-distiller.js";
 import { LOCATION_TAG } from "./source-locations.js";
+import { FACTS, statementSection } from "./living-knowledge.js";
+import { termSection } from "./business-terms.js";
 import {
   callLLM,
   formatFriendlyLlmError,
@@ -233,6 +235,7 @@ export async function compileSourceToCandidates(
 
             const meta = {
               slug,
+              sourceRevision: source.contentHash,
               title: rawTitle ?? existing?.title ?? slug,
               category: asNonEmptyString(p.category) ?? (config.schema === "codebase" ? "Architecture" : "Concepts"),
               tags: normalizeStringArray(p.tags).slice(0, 10),
@@ -646,8 +649,8 @@ async function compileCodebaseDeep(
     const summary = rows.length === 0
       ? isZh ? "本次扫描未找到支持的函数或方法声明。" : "This scan found no supported function or method declarations."
       : isZh
-        ? "静态提取的函数和方法声明，附附近标识符及行号。并非完整调用图。"
-        : "Static function and method declarations with nearby identifiers and line numbers, not a complete call graph.";
+        ? "静态提取的函数和方法声明，附附近标识符、行号和从说明中识别的主题词。"
+        : "Static declarations with nearby identifiers, line numbers and vocabulary terms from documentation.";
     const meta = {
       slug: locationSlug,
       title,
@@ -657,7 +660,10 @@ async function compileCodebaseDeep(
       category: isZh ? "源码定位" : "Source Locations",
       tags: [LOCATION_TAG, "codebase", slugify(analysis.repoName)],
     };
-    const body = [`# ${title}`, "", summary, "", ...rows].join("\n");
+    const calls = analysis.sourceCalls ?? [];
+    const body = [`# ${title}`, "", summary, "", ...rows,
+      ...(calls.length ? ["", isZh ? "## 跨文件调用（静态推断）" : "## Cross-file calls (static)", "", ...calls] : []),
+    ].join("\n");
     candidates.push({
       ...meta,
       targetSlug: locationSlug,
@@ -920,6 +926,8 @@ function compileLocallyHeuristic(
   const now = new Date().toISOString();
 
   const rawCleanTitle = source.name.replace(/\.(md|txt|json|yaml|pdf)$/i, "").trim();
+  const statements = statementSection(source.text, isZh);
+  const glossary = termSection(source.text, isZh, source.name);
   const baseSlug = slugify(rawCleanTitle || source.name);
   const targets = reservedTargets ?? new Map(existingPages.map((page) => [page.slug, page.sources]));
   const previous = Array.from(targets).find(([, origins]) => origins.includes(source.origin));
@@ -947,7 +955,7 @@ function compileLocallyHeuristic(
   const lowerText = source.text.toLowerCase();
   const matchedPages = existingPages
     .filter((p) => {
-      if (p.slug === slug) return false;
+      if (p.slug === slug || p.tags.includes(FACTS) || p.tags.includes("kolv-lesson")) return false;
       const keywords = [p.title.toLowerCase(), p.slug.replace(/-/g, " ")];
       return keywords.some((kw) => kw.length >= 4 && lowerText.includes(kw));
     })
@@ -1003,6 +1011,8 @@ function compileLocallyHeuristic(
             ? `- 已通过 Kolv 本地编译器从 \`${source.origin}\` 抽取整理。[^1]`
             : `- Ingested from \`${source.origin}\` using Kolv local compiler. [^1]`,
         ]),
+    statements,
+    ...(glossary ? [glossary] : []),
     relatedSection,
     isZh ? "## 原文溯源引用" : "## Sources & Citations",
     "",
@@ -1014,9 +1024,13 @@ function compileLocallyHeuristic(
   const tags = extractKeywords(source.text, config.schema === "codebase" ? ["codebase"] : ["compiled"]);
   const meta = {
     slug: existing?.slug ?? slug,
+    sourceRevision: source.contentHash,
     title: existing?.title ?? cleanTitle,
     category: existing?.category ?? (config.schema === "codebase" ? (isZh ? "架构总览" : "Architecture") : (isZh ? "知识词条" : "Concepts")),
-    tags: Array.from(new Set([...(existing?.tags ?? []), ...tags])).slice(0, 6),
+    tags: Array.from(new Set([
+      ...(statements ? [FACTS] : []),
+      ...[...(existing?.tags ?? []), ...tags].filter(t => t !== FACTS && t !== "kolv-lesson"),
+    ])).slice(0, 6),
     summary: excerpt.slice(0, 140),
     updatedAt: now,
     sources: Array.from(new Set([...(existing?.sources ?? []), source.origin])),

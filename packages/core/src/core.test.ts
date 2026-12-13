@@ -1,16 +1,41 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   KolvVault,
+  KolvIndexDB,
   analyzeCodebaseDeep,
   computeLineDiff,
   extractWikiLinks,
   seedDemoVault,
 } from "./index.js";
+
+test("an initial SQLite schema probe waits for a competing process to release its lock", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-lock-"));
+  const file = path.join(root, "index.sqlite");
+  const lock = spawn(process.execPath, ["--input-type=module", "-e", [
+    'import { DatabaseSync } from "node:sqlite";',
+    "const db = new DatabaseSync(process.argv[1]);",
+    'db.exec("BEGIN EXCLUSIVE");',
+    'console.log("locked");',
+    'setTimeout(() => { db.exec("COMMIT"); db.close(); }, 250);',
+  ].join("\n"), file]);
+  const done = once(lock, "exit");
+  t.after(async () => {
+    await done;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const ready = await Promise.race([once(lock.stdout, "data"), done]);
+  assert.equal(String(ready[0]).trim(), "locked");
+  const db = new KolvIndexDB(file);
+  db.close();
+  assert.equal((await done)[0], 0);
+});
 
 test("extractWikiLinks parses standard and aliased Obsidian links", () => {
   const links = extractWikiLinks("See [[Compiled Knowledge Bases]] and [[mcp-bridge|MCP Bridge]] plus [[node#sec]].");

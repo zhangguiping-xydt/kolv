@@ -313,7 +313,60 @@ export interface MemoryHealthReport {
 
 export type HarnessFormat = "markdown" | "claude" | "cursor" | "agents";
 
+interface Evidence {
+  topic: string;
+  slug: string;
+  value: string;
+  line: number;
+  phase: "current" | "retired" | "planned" | "default";
+}
+
+export interface ChangeImpact {
+  entry?: { location: string; symbol: string };
+  checks: {
+    location: string;
+    symbol: string;
+    reason: "caller" | "callee" | "typed-use" | "parallel" | "named" | "task-match";
+    at?: number;
+  }[];
+  withheld?: "stale" | "ambiguous" | "unavailable" | "low-confidence";
+}
+
+export interface KnowledgeRecall {
+  observationId?: string;
+  conditionMismatch?: boolean;
+  sourceHint?: { file: string; symbol: string; line: number };
+  requiredKeys?: string[];
+  ambiguousAlias?: boolean;
+  topics: {
+    topic: string;
+    status: Evidence["phase"] | "conflict" | "review";
+    current?: string;
+    defaultValue?: string;
+    sources: number;
+    planned: string[];
+    fulfilled: string[];
+    evidence: Evidence[];
+  }[];
+  lessons: {
+    slug?: string;
+    topic?: string;
+    agent?: string;
+    solution: string;
+    when?: Record<string, string>;
+    verification?: string;
+    evidence?: string[];
+    aliases?: string[];
+    learnedAliases?: { name: string; alias: string; slug: string; line: number }[];
+    code?: string[];
+  }[];
+  stale: { slug: string; topic: string }[];
+  past?: (Evidence & { changedBy: string; proposedAt: string })[];
+}
+
 export interface ContextPackResult {
+  mode: "brief" | "full";
+  retrieval?: "lexical" | "intent" | "semantic";
   task: string;
   format: HarnessFormat;
   language: "zh" | "en";
@@ -549,9 +602,25 @@ export const api = {
     if (options?.repoDir) params.set("repo", options.repoDir);
     return req<MemoryHealthReport>(`/api/memory/health?${params.toString()}`, { signal: options?.signal });
   },
+  rateMemory: (vaultId: string, id: string, rating: string) =>
+    req<{saved:boolean}>("/api/memory/rate?vault="+encodeURIComponent(vaultId), {
+      method: "POST", body: JSON.stringify({id,rating}),
+    }),
+  impact: (vaultId: string, task: string, signal: AbortSignal, when?: Record<string, string>) =>
+    req<ChangeImpact>(`/api/memory/impact?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify({ task, when }),
+      signal,
+    }),
+  recallMemory: (vaultId: string, task: string, signal: AbortSignal, details: boolean, when?: Record<string, string>) =>
+    req<KnowledgeRecall>(`/api/memory/recall?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify({ task, when, details }),
+      signal,
+    }),
   buildContextPack: (
     vaultId: string,
-    payload: { task: string; maxTokens: number; language: "zh" | "en"; format: HarnessFormat }
+    payload: { task: string; when?: Record<string, string>; maxTokens: number; language: "zh" | "en"; format: HarnessFormat; mode?: "brief" | "full"; retrieval?: "auto" | "semantic" | "lexical"; intent?: { description: string; symbols?: string[] } }
   ) =>
     req<ContextPackResult>(`/api/memory/context-pack?vault=${encodeURIComponent(vaultId)}`, {
       method: "POST",
@@ -604,7 +673,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  previewCitation: (vaultId: string, payload: { source: string; location: string; excerpt?: string }) =>
+  previewCitation: (vaultId: string, payload: { source: string; location: string; excerpt?: string; indexed?: boolean }) =>
     req<{
       found: boolean;
       binary?: boolean;

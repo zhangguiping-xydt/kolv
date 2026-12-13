@@ -1,0 +1,38 @@
+[
+  {
+    "repo": "repo-to-skill",
+    "fix": "29edc9aa8dec866a4b4aabd312054172b11003ac",
+    "file": "repo_to_skill/skillgen/callable_selector.py",
+    "test": "tests/test_callable_selector.py::test_response_names_are_evidence_but_request_fields_are_not",
+    "topic": "Quota interface selection",
+    "alias": "额度查错接口",
+    "question": "用户反馈额度查错接口，先核对什么？",
+    "before": "Check the upload candidate returned for the quota request field",
+    "after": "Check the usage response field and exclude the upload request field",
+    "symptom": "AssertionError"
+  },
+  {
+    "repo": "loreloop",
+    "fix": "20099cd791972f0b8884eb46a32fe62cd8187c5f",
+    "file": "src/loreloop/knowledge/harvest.py",
+    "test": "tests/test_harvest.py::test_retrying_old_harvest_does_not_rewind_a_newer_snapshot",
+    "topic": "Harvest retry handling",
+    "alias": "历史批次重跑",
+    "question": "历史批次重跑时怎样保护新快照？",
+    "before": "Check the old retry which returns without an error",
+    "after": "Expect HarvestError for the old run and keep the newer snapshot",
+    "symptom": "DID NOT RAISE"
+  },
+  {
+    "repo": "starry-diagram",
+    "fix": "df2ddc3d0dd60c2370c96025856825a8e28feee0",
+    "file": "scripts/validate_semantic_source.py",
+    "test": "tests/test_starry_diagram.py::test_semantic_svg_checks_decoded_text_not_raw_xml",
+    "topic": "SVG entity validation",
+    "alias": "图中文字转义",
+    "question": "图中文字转义会影响校验吗？",
+    "before": "Reproduce rejection of the escaped ampersand in visible text",
+    "after": "Check decoded visible text and reject a title-only label",
+    "symptom": "AssertionError"
+  }
+]

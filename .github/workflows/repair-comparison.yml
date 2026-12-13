@@ -1,0 +1,63 @@
+name: Paired CLI comparison
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: vars.KOLV_LIVE_BENCH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Use an isolated runner directory
+        run: echo "KOLV_BENCH=$RUNNER_TEMP/kolv-repair" >> "$GITHUB_ENV"
+      - name: Build and check the fixed suite before spending quota
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          python3 -m pip install -r scripts/ab/requirements.txt
+          python3 scripts/ab/suite.py
+          node scripts/ab/packs.mjs
+          python3 scripts/ab/score.py --check
+          pnpm bench:repair --locations
+      - name: Install the two clients and record their versions
+        run: |
+          npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.226
+          { git rev-parse HEAD; codex --version; claude --version; node --version; python3 --version; } > "$KOLV_BENCH/evidence/versions.txt"
+      - name: Compare 100 pairs on public source snapshots
+        env:
+          CODEX_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          KOLV_CODEX_MODEL: ${{ vars.KOLV_CODEX_MODEL }}
+        run: |
+          test -n "$CODEX_API_KEY" && test -n "$ANTHROPIC_API_KEY" && test -n "$KOLV_CODEX_MODEL" || {
+            echo "Set OPENAI_API_KEY, ANTHROPIC_API_KEY and KOLV_CODEX_MODEL before starting the live benchmark."
+            exit 1
+          }
+          python3 scripts/ab/paired.py --workers 4 --call-clis
+      - name: Reconcile CLI usage and replay all patches
+        run: python3 scripts/ab/score.py --check --replay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kolv-repair-${{ github.sha }}
+          path: ${{ runner.temp }}/kolv-repair/evidence/
+          retention-days: 30
+          if-no-files-found: error

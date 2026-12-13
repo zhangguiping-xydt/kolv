@@ -8,7 +8,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   KolvVault,
+  recallKnowledge,
+  parseConditions,
+  usageStudy,
   buildContextPack,
+  buildContextPackAsync,
+  parseSourceIntent,
   compileSubsystemDeepPage,
   computeMemoryHealth,
   detectLocalEnvironmentProviders,
@@ -17,6 +22,9 @@ import {
   distillAgentSessions,
   distillGitHistory,
   loadSavedCredentials,
+  readIndexedSource,
+  traceSourceCalls,
+  predictImpact,
   redactSecrets,
   resolveEffectiveRepoRoot,
   saveUserCredentials,
@@ -36,6 +44,16 @@ import {
 } from "@kolv/core";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function recallOptions(body: Record<string, unknown>) {
+  if (body.details !== undefined && typeof body.details !== "boolean")
+    throw new HttpError(400, "Expected Boolean details");
+  try {
+    return { when: parseConditions(body.when), details: body.details === true };
+  } catch {
+    throw new HttpError(400, "Expected short string conditions in when");
+  }
+}
 
 export function getMcpEntry(vaultDir: string) {
   if (path.basename(path.resolve(__dirname, "..")) === "cli" && fs.existsSync(path.resolve(__dirname, "../../../pnpm-workspace.yaml"))) {
@@ -376,7 +394,8 @@ function mapProposalError(err: unknown): HttpError {
   const msg = err instanceof Error ? err.message : String(err);
   if (/Invalid proposal (id|path)/i.test(msg)) return new HttpError(400, msg);
   if (/Proposal not found/i.test(msg)) return new HttpError(404, msg);
-  if (/already (accepted|rejected)|Stale proposal/i.test(msg)) return new HttpError(409, msg);
+  if (/already (accepted|rejected)|Stale proposal|Stale or malformed lesson/i.test(msg))
+    return new HttpError(409, msg);
   return new HttpError(500, msg);
 }
 
@@ -1022,13 +1041,14 @@ async function handleApi(
     const onlySafe = Boolean(body.onlySafe);
     const payload = await withVaultWriteLock(active.dir, () => {
       const pending = vault.listProposals("pending");
-      const targets = onlySafe ? pending.filter((p) => p.contradictions.length === 0) : pending;
+      // A reviewer needs to check the scope and explanation inferred from each test.
+      const targets = pending.filter((p) => !p.id.startsWith("learn-") && (!onlySafe || p.contradictions.length === 0));
       const acceptedSlugs: string[] = [];
       const failed: Array<{ id: string; targetSlug: string; error: string }> = [];
 
       for (const prop of targets) {
         try {
-          const { page } = vault.acceptProposal(prop.id);
+          const { page } = vault.acceptProposal(prop.id, undefined, { onlySafe });
           acceptedSlugs.push(page.slug);
         } catch (err) {
           failed.push({
@@ -1117,18 +1137,89 @@ async function handleApi(
   }
 
   // Task-Scoped Token-Budgeted Context Pack Compiler
+  if (req.method === "POST" && pathname === "/api/memory/rate") {
+    const { id, rating } = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof id !== "string" || typeof rating !== "string") throw new HttpError(400, "Missing rating or ID");
+    try {
+      await withVaultWriteLock(active.dir, async () => {
+        usageStudy(active.dir, "rate", id, rating);
+      });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") throw new HttpError(409, "Already rated");
+      throw new HttpError(400, "Invalid rating or observation");
+    }
+    sendJson(res, 200, { saved: true });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/memory/recall") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const { task } = body;
+    if (typeof task !== "string" || !task.trim() || task.length > 1000) {
+      throw new HttpError(400, "Expected a topic or question of up to 1000 characters");
+    }
+    sendJson(res, 200, recallKnowledge(vault, task, "web", recallOptions(body)));
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/memory/impact") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const { task, useHistory = false } = body;
+    if (typeof task !== "string" || !task.trim() || task.length > 1000 || typeof useHistory !== "boolean")
+      throw new HttpError(400, "Expected a task or declaration and optional Boolean useHistory");
+    sendJson(res, 200, predictImpact(vault, task, { when: recallOptions(body).when, useHistory }));
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/memory/call-chain") {
+    const { location, depth = 2, useHistory = false } = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof location !== "string" || location.length > 190 || typeof useHistory !== "boolean" || typeof depth !== "number") {
+      throw new HttpError(400, "Expected a declaration location and numeric depth");
+    }
+    try {
+      sendJson(res, 200, traceSourceCalls(vault, location, depth, useHistory));
+    } catch {
+      throw new HttpError(400, "Expected a unique accepted declaration and depth 1..3");
+    }
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/api/memory/context-pack") {
     const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     const task = typeof body.task === "string" ? body.task.trim() : "";
-    const maxTokens = typeof body.maxTokens === "number" ? body.maxTokens : 3000;
+    const maxTokens = typeof body.maxTokens === "number" ? body.maxTokens : undefined;
+    if (body.mode !== undefined && body.mode !== "brief" && body.mode !== "full") {
+      throw new HttpError(400, "Expected mode brief or full");
+    }
+    if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < (body.mode === "full" ? 600 : 300) || maxTokens > 16000)) {
+      throw new HttpError(400, "Invalid context pack budget");
+    }
     const language = body.language === "zh" ? "zh" : "en";
     const validFormats = new Set<HarnessFormat>(["markdown", "claude", "cursor", "agents"]);
     const format: HarnessFormat =
       typeof body.format === "string" && validFormats.has(body.format as HarnessFormat)
         ? (body.format as HarnessFormat)
         : "markdown";
-    const pack = buildContextPack(vault, {
+    const retrieval = body.retrieval ?? "auto";
+    if (body.useHistory !== undefined && typeof body.useHistory !== "boolean") {
+      throw new HttpError(400, "Invalid history option");
+    }
+    if (retrieval !== "auto" && retrieval !== "semantic" && retrieval !== "lexical") {
+      throw new HttpError(400, "Invalid retrieval policy");
+    }
+    let intent;
+    try {
+      intent = parseSourceIntent(body.intent);
+    } catch {
+      throw new HttpError(400, "Invalid search intent");
+    }
+    const pack = await buildContextPackAsync(vault, {
+      ...recallOptions(body),
+      intent,
+      useHistory: body.useHistory === true,
+      retrieval,
       task: task || (language === "zh" ? "项目架构与核心踩坑规范" : "project architecture & gotchas"),
+      mode: body.mode === "brief" || body.mode === "full" ? body.mode : undefined,
       maxTokens,
       language,
       format,
@@ -1241,6 +1332,14 @@ async function handleApi(
     const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     const source = typeof body.source === "string" ? body.source : "";
     const location = typeof body.location === "string" ? body.location : "";
+    if (body.indexed === true) {
+      try {
+        sendJson(res, 200, { found: true, ...readIndexedSource(vault, location) });
+      } catch {
+        sendJson(res, 200, { found: false });
+      }
+      return;
+    }
     const excerpt = typeof body.excerpt === "string" ? body.excerpt : "";
     const resolved = resolveSafeCitationFile(active.dir, source, location, vault.getCompiledSourceRoots());
     if (!resolved) {

@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { KolvVault } from "@kolv/core";
+import { KolvVault, usageStudy } from "@kolv/core";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const mcpEntry = path.resolve(__dirname, "index.js");
@@ -17,6 +17,99 @@ function getFirstText(result: unknown): string {
   const first = arr[0] as { type?: string; text?: string } | undefined;
   return first?.text ?? "";
 }
+
+test("two independent MCP processes share only approved, still-supported lessons", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-handoff-"));
+  const vault = new KolvVault(dir);
+  vault.init({ autoGitCommit: false });
+  t.after(() => {
+    vault.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  vault.savePage("handbook", "# Recovery\n\nCurrent Invoice store: Ledger");
+  vault.savePage("terms", "# Billing\n\nInvoice timeout（发票超时）");
+  const connect = async (name: string) => {
+    const client = new Client({ name, version: "1.0.0" });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [mcpEntry, "--vault", dir],
+        stderr: "pipe",
+      })
+    );
+    return client;
+  };
+  const author = await connect("writer");
+  const request = {
+    name: "kolv_propose_knowledge",
+    arguments: {
+      slug: "invoice-timeout",
+      title: "Invoice timeout",
+      agentName: "writer",
+      reason: "reproduced and fixed",
+      lesson: {
+        solution: "rollback then retry",
+        verification: "recovery test passed",
+        evidence: ["handbook"],
+      },
+    },
+  };
+  const scoped = await author.callTool({name: request.name, arguments: {
+    ...request.arguments, title:"Ledger replay", slug:"ledger-replay",
+    lesson:{...request.arguments.lesson, when:{kind:"refund"}, solution:"use refund branch"}
+  }});
+  assert.notEqual(scoped.isError,true);
+  vault.acceptProposal(JSON.parse(getFirstText(scoped)).proposalId);
+  const proposed = await author.callTool(request);
+  await author.close();
+  assert.notEqual(proposed.isError, true);
+  const { proposalId } = JSON.parse(getFirstText(proposed));
+  const reader = await connect("reader");
+  try {
+    const query = async (mode: string, details = false) =>
+      getFirstText(
+        await reader.callTool({
+          name: "kolv_get_context_pack",
+          arguments: { task: "怎么处理发票超时", mode, details },
+        })
+      );
+    assert.doesNotMatch(await query("memory"), /rollback then retry/);
+    vault.acceptProposal(proposalId);
+    const compact = JSON.parse(await query("memory"));
+    assert.deepEqual(compact.lessons, [{solution: "rollback then retry", evidence: ["handbook"]}]);
+    assert.equal(compact.past, undefined);
+    const scopedQuery = async (mode: string, kind?: string, details = false) => getFirstText(await reader.callTool({
+      name:"kolv_get_context_pack", arguments:{task:"Ledger replay",mode,details,when:kind?{kind}:undefined}
+    }));
+    assert.doesNotMatch(await scopedQuery("memory"),/use refund branch/);
+    assert.doesNotMatch(await scopedQuery("memory","sale",true),/use refund branch/);
+    assert.match(await scopedQuery("memory","refund"),/use refund branch/);
+    assert.match(await scopedQuery("memory","refund",true),/recovery test passed/);
+    assert.match(await scopedQuery("brief","refund"),/use refund branch/);
+    for (const mode of ["memory","brief"]) {
+      const inline = (task: string) => reader.callTool({name:"kolv_get_context_pack",arguments:{task,mode}});
+      assert.match(getFirstText(await inline("Ledger replay kind=refund")), /use refund branch/);
+      assert.doesNotMatch(getFirstText(await inline("Ledger replay kind=sale")), /use refund branch/);
+    }
+    assert.doesNotMatch(await scopedQuery("full","sale"),/use refund branch/);
+    usageStudy(dir, "start");
+    const lesson = JSON.parse(await query("memory", true)).lessons[0];
+    assert.equal(lesson.agent, "writer");
+    assert.equal(lesson.learnedAliases[0].slug, "terms");
+    assert.equal(lesson.learnedAliases[0].line, 3);
+    assert.match(await query("brief"), /rollback then retry/);
+    vault.savePage("handbook", "# Recovery\n\nCurrent Invoice store: Archive");
+    assert.equal(JSON.parse(await query("memory")).stale.length, 1);
+    assert.doesNotMatch(await query("brief"), /rollback then retry/);
+    const report = usageStudy(dir, "report");
+    assert.equal(report.observations, 2);
+    assert.equal(report.withLesson, 1);
+    assert.equal(report.withheld, 1);
+    assert.ok(report.receipts.every(receipt => receipt.channel === "mcp"));
+  } finally {
+    await reader.close();
+  }
+});
 
 test("MCP stdio server: tools/list, search, read, graph, contradictions, propose & cross-process refresh", async () => {
   const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-mcp-test-"));
@@ -152,6 +245,32 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
     assert.ok(packJson.packTokens > 0 && packJson.packTokens <= 1700);
     assert.ok(packJson.includedPages.some((p) => p.slug === "core-architecture"));
     assert.match(packJson.content, /Kolv Compiled Context Pack/);
+    const brief = await client.callTool({
+      name: "kolv_get_context_pack", arguments: { task: "nebula", mode: "brief", maxTokens: 400 },
+    });
+    assert.equal(JSON.parse(getFirstText(brief)).mode, "brief");
+    assert.doesNotMatch(getFirstText(brief), /core-architecture|tokensSaved/);
+    const badIntent = await client.callTool({
+      name: "kolv_get_context_pack", arguments: { task: "test", intent: { description: "test", symbols: ["path/to/code"] } },
+    });
+    assert.equal(badIntent.isError, true);
+    const missingSource = await client.callTool({
+      name: "kolv_get_context_pack", arguments: { task: "../outside.py:1", mode: "source" },
+    });
+    assert.equal(missingSource.isError, true);
+    fs.writeFileSync(path.join(tmpVault,"wiki","trace-sample.md"),
+      "---\ntitle: Trace sample\ntags: [kolv-source-locations]\n---\n\n# Trace sample\n\n" +
+      "- \x60a.py:1\x60 · \x60call_job\x60\n- \x60b.py:2\x60 · \x60run_job\x60\n  call a.py:1 @3 -> b.py:2\n");
+    const trace = await client.callTool({
+      name: "kolv_get_context_pack", arguments: { task: "a.py:1", mode: "trace", depth: 1 },
+    });
+    assert.equal(JSON.parse(getFirstText(trace)).edges[0].callee, "b.py:2");
+    for (const depth of [1, 4]) {
+      const missingTrace = await client.callTool({
+        name: "kolv_get_context_pack", arguments: { task: "outside.py:1", mode: "trace", depth },
+      });
+      assert.equal(missingTrace.isError, true);
+    }
 
     const contradictions = await client.callTool({
       name: "kolv_list_contradictions",
@@ -163,4 +282,33 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
     await client.close();
     fs.rmSync(tmpVault, { recursive: true, force: true });
   }
+});
+
+test("impact mode shows only live related declarations through MCP",async(t)=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"kolv-impact-mcp-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const project=path.join(dir,"source");
+  const root=path.join(dir,"vault");
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project,"api.py"),"from ledger import post_entry\ndef invoice():\n    return post_entry()\n");
+  fs.writeFileSync(path.join(project,"ledger.py"),"def post_entry():\n    return 736298\n");
+  const vault=new KolvVault(root);
+  vault.init({schema:"codebase",autoGitCommit:false});
+  try {
+    await vault.compile([{kind:"codebase",value:project}],{
+      autoMergeClean:true,runtime:{provider:"local-heuristic"},
+    });
+  } finally { vault.close(); }
+  const client = new Client({name:"scope",version:"1.0.0"});
+  await client.connect(new StdioClientTransport({command:process.execPath,args:[mcpEntry,"--vault",root],stderr:"pipe"}));
+  try{
+    const query=async (task:string)=>getFirstText(await client.callTool({
+      name:"kolv_get_context_pack",arguments:{task,mode:"impact"},
+    }));
+    const result=await query("post_entry");
+    assert.doesNotMatch(result,/736298/);
+    assert.deepEqual(JSON.parse(result).checks,[{location:"api.py:2",symbol:"invoice",reason:"caller",at:3}]);
+    fs.unlinkSync(path.join(project,"api.py"));
+    assert.deepEqual(JSON.parse(await query("ledger.py:1")).checks,[]);
+  } finally { await client.close(); }
 });

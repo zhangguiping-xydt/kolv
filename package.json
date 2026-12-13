@@ -20,6 +20,8 @@
     "dev": "pnpm --filter @kolv/web dev",
     "serve": "node packages/cli/dist/index.js serve",
     "test": "pnpm -r test",
+    "bench:repair": "python3 scripts/ab/benchmark.py",
+    "bench:memory": "node scripts/ab/evolution.mjs",
     "typecheck": "pnpm -r typecheck",
     "clean": "pnpm -r clean"
   },

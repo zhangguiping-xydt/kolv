@@ -20,6 +20,7 @@ export function ReviewInboxView({
   const isZh = locale === "zh";
   const [filter, setFilter] = useState<"pending" | "all">("pending");
   const pendingProposals = proposals.filter((p) => p.status === "pending");
+  const batchCount = pendingProposals.filter((p) => !p.id.startsWith("learn-")).length;
   const filtered = filter === "pending" ? pendingProposals : proposals;
   const [selectedId, setSelectedId] = useState<string | null>(filtered[0]?.id ?? null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -95,7 +96,12 @@ export function ReviewInboxView({
             </div>
           </div>
 
-          {pendingProposals.length > 0 && (
+          {batchCount < pendingProposals.length && (
+            <p className="text-xs text-amber-200">
+              {isZh ? "请逐条核对测试生成的经验，确认用例覆盖了所选代码。" : "Review each test lesson separately. Check that the test covers the selected code."}
+            </p>
+          )}
+          {batchCount > 0 && (
             <button
               disabled={isMutating}
               onClick={async () => {
@@ -117,7 +123,7 @@ export function ReviewInboxView({
               className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500/90 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
             >
               <CheckCheck className="h-3.5 w-3.5" />
-              {t("acceptAllBtn")} ({pendingProposals.length})
+              {t("acceptAllBtn")} ({batchCount})
             </button>
           )}
         </div>

@@ -9,6 +9,8 @@ import {
   type RuntimeConfig,
 } from "../api";
 import { useI18n } from "../i18n";
+import { ImpactPanel } from "./ImpactPanel";
+import { EvidencePanel } from "./EvidencePanel";
 
 const DEFAULT_LLM_MODEL_BY_PROVIDER: Record<string, string> = {
   "local-heuristic": "",
@@ -35,7 +37,10 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
 
   // Tab 1: Context Pack for ANY AI (ChatGPT, Claude, Gemini, Doubao, docs, writing)
   const [packTask, setPackTask] = useState("");
-  const [packBudget, setPackBudget] = useState<1500 | 3000 | 6000>(3000);
+  const [packWhen, setPackWhen] = useState<Record<string, string>>();
+  const [packBudget, setPackBudget] = useState<400 | 1500 | 3000 | 6000>(3000);
+  const [excerpt, setExcerpt] = useState<string | null>(null);
+  const requestId = useRef(0);
   const [packData, setPackData] = useState<ContextPackResult | null>(null);
   const [packing, setPacking] = useState(false);
   const [packError, setPackError] = useState<string | null>(null);
@@ -65,7 +70,10 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
 
   useEscapeClose(onClose);
 
-  const generatePack = async (taskText: string, budget: number) => {
+  const generatePack = async (taskText: string, budget: number, when?: Record<string, string>) => {
+    const id = ++requestId.current;
+    setExcerpt(null);
+    setPackData(null);
     setPacking(true);
     setPackError(null);
     try {
@@ -74,14 +82,27 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
           taskText.trim() ||
           (isZh ? "项目核心架构、重要结论与历史避坑规范" : "core architecture, key findings, and gotchas"),
         maxTokens: budget,
+        when,
         language: locale,
         format: "markdown",
       });
-      setPackData(res);
+      if (id === requestId.current) setPackData(res);
     } catch (err) {
-      setPackError(err instanceof Error ? err.message : String(err));
+      if (id === requestId.current) setPackError(err instanceof Error ? err.message : String(err));
     } finally {
-      setPacking(false);
+      if (id === requestId.current) setPacking(false);
+    }
+  };
+
+  const preview = async (location: string) => {
+    const id = ++requestId.current;
+    setExcerpt("…");
+    try {
+      const result = await api.previewCitation(vaultId, { source: "", location, indexed: true });
+      if (id === requestId.current) setExcerpt(result.lines?.map(l => `${l.line}  ${l.text}`).join("\n")
+        || (isZh ? "无法核对这个位置，请重新编译项目。" : "Cannot verify this location. Recompile the project."));
+    } catch (err) {
+      if (id === requestId.current) setExcerpt(String(err));
     }
   };
 
@@ -99,8 +120,12 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
           setLoadError(err instanceof Error ? err.message : t("mcpLoadError"));
         }
       });
+    setPackBudget(3000);
+    setPackWhen(undefined);
+    setPackData(null);
     void generatePack("", 3000);
     return () => {
+      requestId.current++;
       controller.abort();
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
@@ -214,14 +239,21 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void generatePack(packTask, packBudget);
+                void generatePack(packTask, packBudget, packWhen);
               }}
               className="flex gap-2"
             >
               <input
                 type="text"
                 value={packTask}
-                onChange={(e) => setPackTask(e.target.value)}
+                onChange={(e) => {
+                  requestId.current++;
+                  setPackWhen(undefined);
+                  setPackTask(e.target.value);
+                  setPackData(null);
+                  setPackError(null);
+                  setPacking(false);
+                }}
                 placeholder={
                   isZh
                     ? "输入你准备做的事（如：写一份架构评审、梳理论文分歧、排查报错...）"
@@ -246,6 +278,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                     key={st}
                     type="button"
                     onClick={() => {
+                      setPackWhen(undefined);
                       setPackTask(st);
                       void generatePack(st, packBudget);
                     }}
@@ -256,24 +289,37 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                 ))}
               </div>
               <div className="flex items-center gap-1 rounded-lg border border-white/8 bg-zinc-900 p-0.5 text-[10px]">
-                {([1500, 3000, 6000] as const).map((b) => (
+                {([400, 1500, 3000, 6000] as const).map((b) => (
                   <button
                     key={b}
                     type="button"
+                    aria-pressed={packBudget === b}
+                    disabled={b === 400 && !packTask.trim()}
                     onClick={() => {
                       setPackBudget(b);
-                      void generatePack(packTask, b);
+                      void generatePack(packTask, b, packWhen);
                     }}
                     className={`rounded-md px-2 py-0.5 font-medium transition ${
                       packBudget === b ? "bg-indigo-500/25 text-indigo-200" : "text-zinc-500 hover:text-zinc-300"
                     }`}
                   >
-                    {b === 1500 ? (isZh ? "精炼" : "Compact") : b === 3000 ? (isZh ? "标准" : "Balanced") : isZh ? "完整" : "Full"}
+                    {b === 400 ? (isZh ? "源码定位" : "Locate") : b === 1500 ? (isZh ? "精炼" : "Compact") : b === 3000 ? (isZh ? "标准" : "Balanced") : isZh ? "完整" : "Full"}
                   </button>
                 ))}
               </div>
             </div>
 
+            {packTask.trim() && (
+              <EvidencePanel key={JSON.stringify([vaultId, packTask, locale])} vaultId={vaultId} task={packTask.trim()}
+                when={packWhen} setWhen={(when) => {
+                  setPackWhen(when);
+                  void generatePack(packTask, packBudget, when);
+                }} />
+            )}
+            {packTask.trim() && (
+              <ImpactPanel key={JSON.stringify([vaultId, packTask, packWhen, locale])} vaultId={vaultId}
+                task={packTask.trim()} when={packWhen} />
+            )}
             {packError && (
               <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 {packError}
@@ -288,7 +334,7 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                       ? `已精选 ${packData.includedPages.length} 篇最相关词条 · 约 ${packData.packTokens.toLocaleString()} tokens`
                       : `Packed ${packData.includedPages.length} relevant pages · ~${packData.packTokens.toLocaleString()} tokens`}
                   </span>
-                  {packData.tokensSaved > 0 && (
+                  {packData.mode !== "brief" && packData.tokensSaved > 0 && (
                     <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
                       {isZh
                         ? `比全库直塞节省 ${packData.compressionPercent}% 上下文`
@@ -300,6 +346,20 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                 <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-white/8 bg-black/60 p-3.5 font-mono text-[11px] leading-relaxed text-zinc-300">
                   {packData.content}
                 </pre>
+
+                {packData.mode === "brief" && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      {Array.from(packData.content.matchAll(/^- `([^`\n]+:\d+)` · /gm), ([, location]) => (
+                        <button key={location} type="button" disabled={packing} onClick={() => void preview(location)}
+                          className="max-w-full truncate rounded-md bg-indigo-500/15 px-2 py-1 text-xs text-indigo-200 hover:bg-indigo-500/25">
+                          {isZh ? "查看源码" : "Preview"} · {location}
+                        </button>
+                      ))}
+                    </div>
+                    {excerpt && <pre className="max-h-48 overflow-auto rounded-lg bg-black/60 p-3 text-xs text-zinc-200">{excerpt}</pre>}
+                  </div>
+                )}
 
                 <button
                   type="button"

@@ -1,0 +1,352 @@
+{
+  "N01": {
+    "repo": "beautifulsoup4",
+    "source": "bs4/element.py",
+    "line": 524,
+    "symbol": "PageElement.get_text",
+    "task": "从标签的所有后代取出可读文字，如何用给定分隔符连接并去掉首尾空格？"
+  },
+  "N02": {
+    "repo": "beautifulsoup4",
+    "source": "bs4/element.py",
+    "line": 635,
+    "symbol": "PageElement.decompose",
+    "task": "需要永久销毁一个节点连同它的所有子节点，避免继续留在文档树里。"
+  },
+  "N03": {
+    "repo": "beautifulsoup4",
+    "source": "bs4/element.py",
+    "line": 2030,
+    "symbol": "Tag.unwrap",
+    "task": "只移除最外层标签而保留内部子元素的原有顺序。"
+  },
+  "N04": {
+    "repo": "beautifulsoup4",
+    "source": "bs4/element.py",
+    "line": 2609,
+    "symbol": "Tag.prettify",
+    "task": "将网页节点输出成缩进清晰、每个标签分行的可读文本。"
+  },
+  "N05": {
+    "repo": "beautifulsoup4",
+    "source": "bs4/element.py",
+    "line": 2723,
+    "symbol": "Tag.find_all",
+    "task": "按标签名和属性筛出所有后代元素，并且能够限制返回数量。"
+  },
+  "N06": {
+    "repo": "sqlparse",
+    "source": "sqlparse/__init__.py",
+    "line": 62,
+    "symbol": "split",
+    "task": "一大段查询脚本中如何正确分离出多条独立语句，忽略字符串里面的分号？"
+  },
+  "N07": {
+    "repo": "sqlparse",
+    "source": "sqlparse/__init__.py",
+    "line": 45,
+    "symbol": "format",
+    "task": "根据配置对查询进行美化排版，统一关键字大小写和缩进。"
+  },
+  "N08": {
+    "repo": "sqlparse",
+    "source": "sqlparse/sql.py",
+    "line": 407,
+    "symbol": "Statement.get_type",
+    "task": "判断一条语句属于查询还是修改，要忽略开头的空白和注释。"
+  },
+  "N09": {
+    "repo": "sqlparse",
+    "source": "sqlparse/sql.py",
+    "line": 461,
+    "symbol": "Identifier.get_ordering",
+    "task": "如何从列标识符中读取排序方向，判断是升序还是降序？"
+  },
+  "N10": {
+    "repo": "sqlparse",
+    "source": "sqlparse/sql.py",
+    "line": 208,
+    "symbol": "TokenList.flatten",
+    "task": "遍历嵌套的词法结构，把分组里面的叶子标记依次展开。"
+  },
+  "N11": {
+    "repo": "tinydb",
+    "source": "tinydb/table.py",
+    "line": 181,
+    "symbol": "Table.insert_multiple",
+    "task": "一次向表中批量写入多个文档，并取回为每条记录生成的编号。"
+  },
+  "N12": {
+    "repo": "tinydb",
+    "source": "tinydb/table.py",
+    "line": 513,
+    "symbol": "Table.upsert",
+    "task": "存在相匹配的文档则修改，没有匹配项时自动新建记录。"
+  },
+  "N13": {
+    "repo": "tinydb",
+    "source": "tinydb/table.py",
+    "line": 617,
+    "symbol": "Table.truncate",
+    "task": "清空表内的全部数据并允许重新开始分配文档编号。"
+  },
+  "N14": {
+    "repo": "tinydb",
+    "source": "tinydb/table.py",
+    "line": 239,
+    "symbol": "Table.search",
+    "task": "按给定条件查询表中所有满足要求的文档，重复请求时要利用查询缓存。"
+  },
+  "N15": {
+    "repo": "tinydb",
+    "source": "tinydb/database.py",
+    "line": 176,
+    "symbol": "TinyDB.drop_table",
+    "task": "如何按表名删除整个表，并把它从已打开的表缓存中移除？"
+  },
+  "N16": {
+    "repo": "webcolors",
+    "source": "src/webcolors/_conversion.py",
+    "line": 21,
+    "symbol": "name_to_hex",
+    "task": "根据网页颜色的英文名称查出对应的六位十六进制色值。"
+  },
+  "N17": {
+    "repo": "webcolors",
+    "source": "src/webcolors/_conversion.py",
+    "line": 157,
+    "symbol": "hex_to_rgb",
+    "task": "把带井号的十六进制颜色解析成红绿蓝三个整数。"
+  },
+  "N18": {
+    "repo": "webcolors",
+    "source": "src/webcolors/_conversion.py",
+    "line": 313,
+    "symbol": "rgb_percent_to_name",
+    "task": "输入各通道所占的百分比，查找恰好匹配的标准颜色名称。"
+  },
+  "N19": {
+    "repo": "webcolors",
+    "source": "src/webcolors/_conversion.py",
+    "line": 263,
+    "symbol": "rgb_to_rgb_percent",
+    "task": "如何把三个取值从零到二百五十五的颜色分量都改成百分比表示？"
+  },
+  "N20": {
+    "repo": "webcolors",
+    "source": "src/webcolors/_normalization.py",
+    "line": 12,
+    "symbol": "normalize_hex",
+    "task": "三位的网页颜色简写要展开到六位，同时强制字母使用小写。"
+  },
+  "N21": {
+    "repo": "python-dateutil",
+    "source": "src/dateutil/easter.py",
+    "line": 16,
+    "symbol": "easter",
+    "task": "根据年份计算复活节的具体日期，区分东正教与西方算法。"
+  },
+  "N22": {
+    "repo": "python-dateutil",
+    "source": "src/dateutil/rrule.py",
+    "line": 271,
+    "symbol": "rrulebase.between",
+    "task": "查出指定开始时间和结束时间之间的所有重复事件，边界也可包含。"
+  },
+  "N23": {
+    "repo": "python-dateutil",
+    "source": "src/dateutil/rrule.py",
+    "line": 191,
+    "symbol": "rrulebase.before",
+    "task": "已知某一时刻，要找出它之前最近一次符合重复规则的时间。"
+  },
+  "N24": {
+    "repo": "python-dateutil",
+    "source": "src/dateutil/tz/tz.py",
+    "line": 1717,
+    "symbol": "datetime_ambiguous",
+    "task": "判断某个时区内的本地时间是否因为夏令时回拨而有歧义。"
+  },
+  "N25": {
+    "repo": "python-dateutil",
+    "source": "src/dateutil/tz/tz.py",
+    "line": 1763,
+    "symbol": "resolve_imaginary",
+    "task": "夏令时切换跳过了一段时间，如何把落在缺口内的本地时间向前调整为实际存在的时刻？"
+  },
+  "N26": {
+    "repo": "platformdirs",
+    "source": "src/platformdirs/__init__.py",
+    "line": 149,
+    "symbol": "user_cache_dir",
+    "task": "找出当前用户专属的应用缓存目录，返回字符串。"
+  },
+  "N27": {
+    "repo": "platformdirs",
+    "source": "src/platformdirs/__init__.py",
+    "line": 125,
+    "symbol": "site_config_dir",
+    "task": "要保存系统里所有用户共享的配置，应该获取哪个目录的字符串路径？"
+  },
+  "N28": {
+    "repo": "platformdirs",
+    "source": "src/platformdirs/__init__.py",
+    "line": 491,
+    "symbol": "user_log_path",
+    "task": "获取当前用户日志文件的存放位置，要求返回路径对象。"
+  },
+  "N29": {
+    "repo": "platformdirs",
+    "source": "src/platformdirs/__init__.py",
+    "line": 250,
+    "symbol": "user_downloads_dir",
+    "task": "获取当前用户接收下载文件的默认目录，结果需要字符串形式。"
+  },
+  "N30": {
+    "repo": "platformdirs",
+    "source": "src/platformdirs/__init__.py",
+    "line": 540,
+    "symbol": "user_desktop_path",
+    "task": "怎样用路径对象表示当前用户的桌面所在位置？"
+  },
+  "N31": {
+    "repo": "loguru",
+    "source": "loguru/_logger.py",
+    "line": 1405,
+    "symbol": "Logger.bind",
+    "task": "想给后续日志永久附带一组额外的键值字段并返回新的记录器。"
+  },
+  "N32": {
+    "repo": "loguru",
+    "source": "loguru/_logger.py",
+    "line": 1442,
+    "symbol": "Logger.contextualize",
+    "task": "在临时上下文里为日志附加请求信息，退出时恢复先前状态并隔离并发任务。"
+  },
+  "N33": {
+    "repo": "loguru",
+    "source": "loguru/_logger.py",
+    "line": 1068,
+    "symbol": "Logger.complete",
+    "task": "程序退出前要等待消息队列处理完毕，并等待异步日志任务结束。"
+  },
+  "N34": {
+    "repo": "loguru",
+    "source": "loguru/_logger.py",
+    "line": 1020,
+    "symbol": "Logger.remove",
+    "task": "通过注册时拿到的编号注销特定的日志处理器。"
+  },
+  "N35": {
+    "repo": "loguru",
+    "source": "loguru/_logger.py",
+    "line": 1535,
+    "symbol": "Logger.level",
+    "task": "怎样查找已有的日志等级或新增一个有名称、颜色和图标的等级？"
+  },
+  "N36": {
+    "repo": "python-docx",
+    "source": "src/docx/document.py",
+    "line": 71,
+    "symbol": "Document.add_picture",
+    "task": "在文档末尾插入图片，只指定宽度时自动保持原来的宽高比例。"
+  },
+  "N37": {
+    "repo": "python-docx",
+    "source": "src/docx/document.py",
+    "line": 100,
+    "symbol": "Document.add_table",
+    "task": "在文档中插入一张有给定行数和列数的表格，并套用样式。"
+  },
+  "N38": {
+    "repo": "python-docx",
+    "source": "src/docx/document.py",
+    "line": 40,
+    "symbol": "Document.add_heading",
+    "task": "根据层级添加一段标题，零级要使用文档大标题样式。"
+  },
+  "N39": {
+    "repo": "python-docx",
+    "source": "src/docx/document.py",
+    "line": 53,
+    "symbol": "Document.add_page_break",
+    "task": "怎样向文档里单独插入一个强制分页符？"
+  },
+  "N40": {
+    "repo": "python-docx",
+    "source": "src/docx/document.py",
+    "line": 125,
+    "symbol": "Document.iter_inner_content",
+    "task": "按文档中的实际顺序遍历段落和表格，不能分开列出。"
+  },
+  "N41": {
+    "repo": "ramda",
+    "source": "es/transpose.js",
+    "line": 27,
+    "symbol": "transpose",
+    "task": "矩阵的行和列怎么互换，对各行长度不同的输入也要能处理。"
+  },
+  "N42": {
+    "repo": "ramda",
+    "source": "es/partition.js",
+    "line": 29,
+    "symbol": "partition",
+    "task": "根据一个判断条件把输入拆成两组，一组满足条件，一组不满足。"
+  },
+  "N43": {
+    "repo": "ramda",
+    "source": "es/uniqBy.js",
+    "line": 26,
+    "symbol": "uniqBy",
+    "task": "先按给定函数计算每个元素的比较值，再去除重复项，保留首次出现者。"
+  },
+  "N44": {
+    "repo": "ramda",
+    "source": "es/median.js",
+    "line": 21,
+    "symbol": "median",
+    "task": "找出一列数字的中位数，偶数项时取中间两项的平均数。"
+  },
+  "N45": {
+    "repo": "ramda",
+    "source": "es/fromPairs.js",
+    "line": 19,
+    "symbol": "fromPairs",
+    "task": "如何把由键值二元组组成的数组转换为对象？"
+  },
+  "N46": {
+    "repo": "validator",
+    "source": "es/lib/isEmail.js",
+    "line": 59,
+    "symbol": "isEmail",
+    "task": "验证输入的是不是合法电子邮箱地址，并支持带显示名称的地址。"
+  },
+  "N47": {
+    "repo": "validator",
+    "source": "es/lib/isCreditCard.js",
+    "line": 23,
+    "symbol": "isCreditCard",
+    "task": "判断银行卡号码是否符合指定发卡机构的信用卡格式。"
+  },
+  "N48": {
+    "repo": "validator",
+    "source": "es/lib/isPostalCode.js",
+    "line": 81,
+    "symbol": "isPostalCode",
+    "task": "按指定国家或地区检查邮政编码是否合法。"
+  },
+  "N49": {
+    "repo": "validator",
+    "source": "es/lib/isMobilePhone.js",
+    "line": 176,
+    "symbol": "isMobilePhone",
+    "task": "按国家地区判断手机号码格式是否正确，可要求必须使用国际区号。"
+  },
+  "N50": {
+    "repo": "validator",
+    "source": "es/lib/isStrongPassword.js",
+    "line": 81,
+    "symbol": "isStrongPassword",
+    "task": "根据长度、符号和大小写数量评估密码强度。"
+  }
+}

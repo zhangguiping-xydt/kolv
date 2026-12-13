@@ -7,15 +7,22 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import {
   KolvVault,
+  proposeLesson,
+  recallKnowledge,
   appendTelemetryEvent,
-  buildContextPack,
+  buildContextPackAsync,
   detectLinkedGitRepos,
   estimateTokens,
   estimateVaultRawTokens,
   inspectSubsystemDeep,
   mineGitHotspots,
+  readIndexedSource,
+  traceSourceCalls,
+  predictImpact,
 } from "@kolv/core";
 
+const conditions = z.record(z.string(), z.string()).optional()
+  .describe("Exact verified conditions as short string values. Never guess missing inputs.");
 const MAX_NEIGHBORS = 50;
 const MAX_EDGES = 200;
 
@@ -130,6 +137,9 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
         const payloadText = JSON.stringify(
           {
             slug: page.slug,
+            ...(vault.knowledge().blocked.has(page.slug)
+              ? { warning: "Evidence changed or disputed. Do not rely on this page as current." }
+              : {}),
             title: page.title,
             category: page.category,
             tags: page.tags,
@@ -180,6 +190,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
           };
         }
         const { pages, edges } = vault.getNeighbors(center.slug, depth ?? 1);
+        const { blocked } = vault.knowledge();
         const truncated = pages.length > MAX_NEIGHBORS || edges.length > MAX_EDGES;
         return {
           content: [
@@ -193,7 +204,9 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
                     slug: p.slug,
                     title: p.title,
                     category: p.category,
-                    summary: p.summary,
+                    summary: blocked.has(p.slug)
+                      ? "Evidence changed or disputed. Recheck before use."
+                      : p.summary,
                   })),
                   edges: edges.slice(0, MAX_EDGES),
                 },
@@ -239,7 +252,8 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
   server.registerTool(
     "kolv_propose_knowledge",
     {
-      description: "Stage a new or updated Markdown wiki page into Kolv's Git-style Review Inbox for human approval (never silently overwrites notes).",
+      description:
+        "Stage a page or reusable lesson for human review. Include verification and 1–8 evidence slugs or indexed paths (file or file#function), omit body. Approved terminology matching the title or bound function supplies business aliases automatically.",
       inputSchema: {
         slug: z.string().trim().min(1).max(200).describe("Target page slug (e.g. 'auth-token-gotchas')"),
         title: z.string().trim().min(1).max(200).describe("Human-readable page title"),
@@ -252,7 +266,18 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
           .max(200_000)
           .describe(
             "Markdown content starting with '# Title', using [[wikilinks]] and inline [^1] footnotes backed by '## Sources & Citations' lines in format: - [^1] path/to/file | L12 | \"Exact quote\""
-          ),
+          )
+          .optional(),
+        lesson: z
+          .object({
+            solution: z.string().trim().min(1).max(400),
+            verification: z.string().trim().min(1).max(240),
+            when: conditions,
+            evidence: z.array(z.string().trim().min(1).max(180)).max(8).optional(),
+            code: z.array(z.string().trim().min(1).max(326)).max(8).optional(),
+            aliases: z.array(z.string().trim().min(3).max(80)).max(6).optional(),
+          })
+          .optional(),
         reason: z.string().trim().min(1).max(1000).describe("Why this knowledge update is proposed"),
         agentName: z.string().trim().min(1).max(80).optional().describe("Calling agent identifier (e.g. Claude Code, Cursor, Codex)"),
       },
@@ -260,7 +285,16 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     },
     async (args) => {
       try {
-        const proposal = vault.proposeFromAgent(args);
+        if (!!args.lesson === !!args.body) throw new Error("Supply exactly one of body or lesson");
+        const proposal = args.lesson
+          ? proposeLesson(vault, {
+              ...args.lesson,
+              slug: args.slug,
+              topic: args.title,
+              agentName: args.agentName,
+              reason: args.reason,
+            })
+          : vault.proposeFromAgent({ ...args, body: args.body! });
         return {
           content: [
             {
@@ -290,19 +324,48 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
   server.registerTool(
     "kolv_get_context_pack",
     {
-      description: "Compile a token-budgeted, task-scoped Context Pack containing top relevant pages, mandatory Gotchas/ADRs, and active contradiction warnings.",
+      description:
+        "Get source hints. Use mode=memory with the original task. A sourceHint is for navigation only. Provide known when fields for scoped lessons. Add details=true for verification and prior claims. Pass a returned path:line with mode=trace for static calls or mode=source for current lines. Use mode=impact with a task or path:line to check up to three related locations before editing. Use mode=full for architecture.",
       inputSchema: {
         task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
-        maxTokens: z.number().int().min(600).max(16000).optional().describe("Maximum token budget (default 3000)"),
+        intent: z.object({
+          description: z.string().trim().min(1).max(512),
+          symbols: z.array(z.string().regex(/^[\w$#.]{1,160}$/)).max(3).optional(),
+        }).optional().describe("For non-English brief tasks, supply an English behavioral paraphrase and up to three likely identifiers in order of confidence. Omit uncertain names. No paths or code."),
+        mode: z.enum(["brief", "full", "source", "trace", "memory", "impact"]).optional(),
+        when: conditions,
+        details: z.boolean().optional(),
+        useHistory: z.boolean().optional().describe("Include learned file hints in brief mode or coChanges in trace and impact modes."),
+        depth: z.number().int().min(1).max(3).optional(),
+        retrieval: z.enum(["auto", "semantic", "lexical"]).optional().describe("Auto preserves existing source hits. Semantic prioritizes local vectors when indexed."),
+        maxTokens: z.number().int().min(300).max(16000).optional().describe("Estimated tokens. Brief defaults to 400, full to 3000."),
         language: z.enum(["en", "zh"]).optional().describe("Output framing language ('en' or 'zh')"),
         format: z.enum(["markdown", "claude", "cursor", "agents"]).optional().describe("Target agent format"),
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ task, maxTokens, language, format }) => {
+    async ({ task, maxTokens, language, format, mode, intent, retrieval, depth, useHistory, when, details }) => {
       try {
-        const pack = buildContextPack(vault, {
+        if (mode === "memory") {
+          return { content: [{ type: "text", text: JSON.stringify(recallKnowledge(vault, task, "mcp", { when, details })) }] };
+        }
+        if (mode === "impact") {
+          return { content: [{ type: "text", text: JSON.stringify(predictImpact(vault, task, { when, useHistory })) }] };
+        }
+        if (mode === "trace") {
+          return { content: [{ type: "text", text: JSON.stringify(traceSourceCalls(vault, task, depth, useHistory)) }] };
+        }
+        if (mode === "source") {
+          return { content: [{ type: "text", text: JSON.stringify(readIndexedSource(vault, task)) }] };
+        }
+        const pack = await buildContextPackAsync(vault, {
+          when,
+          details,
+          intent,
+          useHistory,
+          retrieval,
           task,
+          mode,
           maxTokens,
           language,
           format,
@@ -313,7 +376,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
             {
               type: "text",
               text: JSON.stringify(
-                {
+                pack.mode === "brief" ? { mode: pack.mode, content: pack.content, packTokens: pack.packTokens } : {
                   packTokens: pack.packTokens,
                   baselineTokens: pack.baselineTokens,
                   tokensSaved: pack.tokensSaved,

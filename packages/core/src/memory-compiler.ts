@@ -3,7 +3,12 @@ import path from "node:path";
 import type { KolvVault } from "./vault.js";
 import type { WikiPage } from "./types.js";
 import { analyzeGitDiffDrift, type GitDiffDriftReport } from "./codebase-analyzer.js";
-import { LOCATION_TAG, matchSourceLocations } from "./source-locations.js";
+import { isOverviewTask, LOCATION_TAG, matchSourceLocations } from "./source-locations.js";
+import { parseDeclaration, tracePageCalls } from "./source-calls.js";
+import { historyHints } from "./project-history.js";
+import type { LessonConditions } from "./lesson-conditions.js";
+import { knowledgeLines, recall } from "./living-knowledge.js";
+import { parseSourceIntent, semanticLocations, snapshot, type SourceIntent } from "./semantic-source.js";
 
 export type TelemetrySource = "mcp" | "context-pack" | "web-ask" | "cli";
 export type HarnessFormat = "markdown" | "claude" | "cursor" | "agents";
@@ -40,6 +45,7 @@ export interface MemoryHealthReport {
 }
 
 export interface ContextPackResult {
+  mode: "brief" | "full";
   task: string;
   format: HarnessFormat;
   language: "zh" | "en";
@@ -371,31 +377,208 @@ function trimMarkdownToBudget(markdown: string, tokenBudget: number): string {
  * Compiles a token-budgeted, task-scoped Context Pack for Claude Code / Cursor / Codex / MCP agents.
  * Always prioritizes active Contradiction warnings and relevant Gotchas/ADRs alongside hybrid search hits.
  */
-export function buildContextPack(
+export interface ContextPackOptions {
+  when?: LessonConditions;
+  details?: boolean;
+  task: string;
+  maxTokens?: number;
+  mode?: "brief" | "full";
+  language?: "zh" | "en";
+  format?: HarnessFormat;
+  source?: TelemetrySource;
+  useHistory?: boolean;
+}
+
+export function buildContextPack(vault: KolvVault, options: ContextPackOptions): ContextPackResult {
+  return renderPack(vault,options);
+}
+
+export type RetrievalPolicy = "auto" | "semantic" | "lexical" | "rerank";
+
+export async function buildContextPackAsync(
   vault: KolvVault,
-  options: {
-    task: string;
-    maxTokens?: number;
-    language?: "zh" | "en";
-    format?: HarnessFormat;
-    source?: TelemetrySource;
+  options: ContextPackOptions & { intent?: SourceIntent; retrieval?: RetrievalPolicy },
+) {
+  const task = options.task.trim();
+  const intent = parseSourceIntent(options.intent);
+  const brief = options.mode ? options.mode === "brief" : options.maxTokens === undefined || Math.round(options.maxTokens) < 600;
+  if (options.retrieval !== "lexical" && brief && task && !isOverviewTask(task)) {
+    vault.refreshIfStale();
+    const result = await semanticLocations(vault, vault.listPages(), task, intent, options.retrieval)
+      .catch(() => undefined);
+    if (result) {
+      vault.refreshIfStale();
+      if (snapshot(vault.listPages()).fingerprint === result.fingerprint) {
+        return { ...renderPack(vault, options, result.hits), retrieval: result.reranked ? "rerank" : result.neural ? "semantic" : "intent" };
+      }
+    }
   }
-): ContextPackResult {
+  return { ...buildContextPack(vault, options), retrieval: "lexical" };
+}
+
+function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiPage[]): ContextPackResult {
   vault.refreshIfStale();
   const task = options.task.trim() || "project architecture & gotchas";
-  const maxTokens = Math.max(600, Math.min(16_000, Math.round(options.maxTokens ?? 3000)));
   const language = options.language ?? "en";
   const isZh = language === "zh";
   const format: HarnessFormat = options.format ?? "markdown";
 
   const allPages = vault.listPages();
   const pending = vault.listProposals("pending");
+  const state = vault.knowledge(pending);
+  const knowledge = recall(state, task, options.when);
+  const memory = knowledgeLines(knowledge, isZh, options.details);
   const { compiledWikiTokens, estimatedRawTokens } = estimateVaultRawTokens(vault, allPages);
 
-  // 1. Primary hybrid search hits
   const locationPages = allPages.filter((page) => page.tags.includes(LOCATION_TAG));
-  const isOverview = (page: Pick<WikiPage, "tags">) => !page.tags.includes(LOCATION_TAG);
-  const searchHits = vault.search(task, 6 + locationPages.length).filter(isOverview).slice(0, 6);
+  const budget = typeof options.maxTokens === "number" && Number.isFinite(options.maxTokens) ? Math.round(options.maxTokens) : undefined;
+  if (options.mode === "full" && budget !== undefined && budget < 600) {
+    throw new RangeError("Full packs require at least 600 tokens. Use brief mode for a smaller budget.");
+  }
+  const brief = options.mode ? options.mode === "brief"
+    : budget !== undefined ? budget < 600 : locationPages.length > 0 && !isOverviewTask(task);
+  const maxTokens = brief ? Math.max(300, Math.min(500, budget ?? 400))
+    : Math.max(600, Math.min(16_000, budget ?? 3000));
+
+  // Both modes surface pending contradictions ahead of source hints.
+  const activeWarnings: ContextPackResult["activeWarnings"] = [];
+  for (const prop of pending) {
+    for (const c of prop.contradictions) {
+      if (prop.contradictions.some((item) => item.id?.startsWith("state-"))) {
+        activeWarnings.push({
+          targetSlug: prop.targetSlug,
+          severity: "high",
+          summary: isZh ? "来源有变更，需要核实。" : "Evidence changed. Review required.",
+        });
+        break;
+      }
+      activeWarnings.push({
+        targetSlug: prop.targetSlug,
+        severity: c.severity,
+        summary: `${c.existingClaim} -> ${c.newClaim}`,
+      });
+    }
+  }
+
+  const includedPages: ContextPackResult["includedPages"] = [];
+  function finish(content: string): ContextPackResult {
+    // Account only for evidence actually rendered within the budget. Keep
+    // source locations first so a wiki citation cannot mask the code anchor.
+    const referenced = new Set(
+      memory
+        .filter((line) => content.includes(line))
+        .flatMap((line) => Array.from(line.matchAll(/\[\[([^\]]+)\]\]/g), (m) => m[1]))
+    );
+    for (const slug of referenced) {
+      if (includedPages.some((p) => p.slug === slug) || state.blocked.has(slug)) continue;
+      const page = vault.getPage(slug);
+      if (page)
+        includedPages.push({
+          slug,
+          title: page.title,
+          category: page.category,
+          reason: "search",
+          tokens: estimateTokens("[[" + slug + "]]"),
+        });
+    }
+    const packTokens = estimateTokens(content);
+    const baselineTokens = Math.max(estimatedRawTokens, compiledWikiTokens, packTokens);
+    const tokensSaved = Math.max(0, baselineTokens - packTokens);
+    const compressionPercent = baselineTokens > 0 ? Number(((tokensSaved / baselineTokens) * 100).toFixed(1)) : 0;
+    appendTelemetryEvent(vault.rootDir, {
+      source: options.source ?? "context-pack", tool: "kolv_get_context_pack", query: options.useHistory ? undefined : task,
+      returnedTokens: packTokens, baselineTokens, tokensSaved, hitSlugs: includedPages.map((p) => p.slug),
+    });
+    return {
+      mode: brief ? "brief" : "full", task, format, language, maxTokens, packTokens, baselineTokens,
+      tokensSaved, compressionPercent, includedPages, activeWarnings, content,
+    };
+  }
+
+  if (brief) {
+    // Keep complete evidence lines. Never pad a low-confidence result with unrelated wiki pages.
+    const history = options.useHistory ? historyHints(vault, locationPages, task) : [];
+    let hits = ranked ?? matchSourceLocations(locationPages, task, true);
+    // A third inferred candidate must not crowd out the best local association.
+    // Leave explicit lexical results and already corroborated files untouched.
+    if (history.length && ranked && ranked.length >= 3) {
+      const files = new Set(ranked.map(page => parseDeclaration(page.body)?.file));
+      if (files.size >= 3 && !files.has(history[0])) hits = ranked.slice(0, 2);
+    }
+    let content = format === "cursor" ? "---\nalwaysApply: true\n---\n" : "";
+    const append = (line: string) => {
+      const next = content + line + "\n";
+      if (estimateTokens(next) > maxTokens) return false;
+      content = next;
+      return true;
+    };
+    for (const w of activeWarnings.slice(0, 3)) {
+      if (!append(`⚠ ${w.severity} [${w.targetSlug.slice(0, 48)}] ${w.summary.replace(/\s+/g, " ").slice(0, 80)}`)) break;
+    }
+    for (const line of memory.slice(0, 4)) {
+      if (hits.length && estimateTokens(content + line) > maxTokens * 0.5) break;
+      if (!append(line)) break;
+    }
+    // A verified live hint takes precedence over a possibly moved snapshot
+    // declaration. Preserve other candidates and explicit call-chain queries.
+    const hint = knowledge.sourceHint;
+    const renderedHint = hint && content.includes(hint.file + ":" + hint.line + " " + hint.symbol);
+    const first = hits[0];
+    const anchor = first && parseDeclaration(first.body.split("\n", 1)[0]);
+    const sameTarget = renderedHint && anchor?.file === hint.file && anchor.symbol === hint.symbol;
+    if (renderedHint) {
+      hits = hits.flatMap(page => {
+        const body = page.body.split("\n").filter(row => {
+          const d = parseDeclaration(row);
+          return d?.file !== hint.file || d.symbol !== hint.symbol;
+        }).join("\n");
+        return body ? [{...page, body}] : [];
+      });
+    }
+    if (hits.length) {
+      append(isZh ? "Kolv 编译快照，按需核对当前源码：" : "Kolv snapshot. Check current source as needed:");
+      for (const page of hits) {
+        const before = content.length;
+        for (const line of page.body.split("\n")) {
+          if (!append(line) && !append(line.split(" · ").slice(0, 2).join(" · "))) break;
+        }
+        if (content.length > before) includedPages.push({
+          slug: page.slug, title: page.title, category: page.category, reason: "search",
+          tokens: estimateTokens(content.slice(before)),
+        });
+      }
+    }
+    // A matching hint can still anchor a trace, but a moved declaration
+    // must not inherit edges from the old line.
+    if (anchor && (sameTarget ? anchor.line === hint.line : includedPages[0]?.slug === first.slug) && (
+      task.match(/[\w$]+/g)?.includes(anchor.symbol.split(".").pop()!) ||
+      /调用链|上下游|谁调用|影响范围|\b(?:callers?|callees?|call chain|upstream|downstream)\b/i.test(task)
+    )) {
+      const page = locationPages.find(p => p.slug === first.slug);
+      const graph = page && tracePageCalls(page, anchor.location, 1, 2);
+      for (const edge of graph?.edges ?? []) {
+        if (!append((isZh ? "静态调用 " : "Static call ") + edge.caller + " " + edge.callerSymbol +
+          " @L" + edge.line + " → " + edge.callee + " " + edge.calleeSymbol)) break;
+      }
+    }
+    if (history.length) {
+      const listed = new Set(hits.flatMap(p => p.body.split("\n").map(row => parseDeclaration(row)?.file).filter(Boolean)));
+      if (renderedHint) listed.add(hint.file);
+      const files = history.filter(file => !listed.has(file)).slice(0, Math.max(0, 3 - listed.size));
+      for (const file of files) {
+        if (!append((isZh ? "历史相关文件（待核实） " : "Past changes (verify) ") + file)) break;
+      }
+    }
+    if (!includedPages.length && !memory.length) append(isZh ? "Kolv 未找到可靠的函数位置，请直接搜索。" : "No confident source location. Search the repository directly.");
+    if (includedPages.length) append(isZh ? "按文件和行号读取源码；需要架构时改用 mode=full。" : "Read by file and line. For architecture use mode=full.");
+    return finish(content);
+  }
+
+  // Full packs also search wiki pages, decisions and graph neighbors.
+  const cited = new Set(knowledge.topics.flatMap(t => t.evidence.map(e => e.slug)));
+  const isOverview = (page: Pick<WikiPage, "tags"|"slug">) => !page.tags.includes(LOCATION_TAG) &&
+    !page.tags.includes("kolv-lesson") && !state.blocked.has(page.slug) && !cited.has(page.slug);
+  const searchHits = vault.search(task, 6 + locationPages.length + cited.size, state).filter(isOverview).slice(0, 6);
   const selected = new Map<string, { page: WikiPage; reason: "search" | "gotcha" | "neighbor" | "contradiction" }>();
 
   for (const hit of searchHits) {
@@ -423,21 +606,9 @@ export function buildContextPack(
   }
 
   // Fallback: if search returned nothing, include architecture & top connected pages
-  if (selected.size === 0) {
+  if (selected.size === 0 && !memory.length) {
     for (const p of allPages.filter(isOverview).slice(0, 5)) {
       selected.set(p.slug, { page: p, reason: isGotchaOrAdr(p) ? "gotcha" : "search" });
-    }
-  }
-
-  // 4. Active contradiction alerts (critical anti-hallucination guardrails)
-  const activeWarnings: ContextPackResult["activeWarnings"] = [];
-  for (const prop of pending) {
-    for (const c of prop.contradictions) {
-      activeWarnings.push({
-        targetSlug: prop.targetSlug,
-        severity: c.severity,
-        summary: `${c.existingClaim} -> ${c.newClaim}`,
-      });
     }
   }
 
@@ -480,10 +651,9 @@ export function buildContextPack(
     headerLines.push("");
   }
 
+  if (memory.length) headerLines.push(isZh ? "## 依据与经验" : "## Evidence and lessons", "", ...memory, "");
   const sections: string[] = [trimMarkdownToBudget(headerLines.join("\n"), maxTokens - 120)];
   let usedTokens = estimateTokens(sections[0] + "\n\n");
-  const includedPages: ContextPackResult["includedPages"] = [];
-
   const entries = [
     ...matchSourceLocations(locationPages, task).map((page) => ({ page, reason: "search" as const })),
     ...selected.values(),
@@ -560,36 +730,7 @@ export function buildContextPack(
     sections.push(footer);
   }
 
-  const content = sections.join("\n\n").trim() + "\n";
-  const packTokens = estimateTokens(content);
-  const baselineTokens = Math.max(estimatedRawTokens, compiledWikiTokens, packTokens);
-  const tokensSaved = Math.max(0, baselineTokens - packTokens);
-  const compressionPercent =
-    baselineTokens > 0 ? Number(((tokensSaved / baselineTokens) * 100).toFixed(1)) : 0;
-
-  appendTelemetryEvent(vault.rootDir, {
-    source: options.source ?? "context-pack",
-    tool: "kolv_get_context_pack",
-    query: task,
-    returnedTokens: packTokens,
-    baselineTokens,
-    tokensSaved,
-    hitSlugs: includedPages.map((p) => p.slug),
-  });
-
-  return {
-    task,
-    format,
-    language,
-    maxTokens,
-    packTokens,
-    baselineTokens,
-    tokensSaved,
-    compressionPercent,
-    includedPages,
-    activeWarnings,
-    content,
-  };
+  return finish(sections.join("\n\n").trim() + "\n");
 }
 
 /**
