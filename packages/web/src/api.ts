@@ -321,6 +321,17 @@ interface Evidence {
   phase: "current" | "retired" | "planned" | "default";
 }
 
+export interface ChangeImpact {
+  entry?: { location: string; symbol: string };
+  checks: {
+    location: string;
+    symbol: string;
+    reason: "caller" | "callee" | "typed-use" | "parallel" | "named" | "task-match";
+    at?: number;
+  }[];
+  withheld?: "stale" | "ambiguous" | "unavailable" | "low-confidence";
+}
+
 export interface KnowledgeRecall {
   observationId?: string;
   conditionMismatch?: boolean;
@@ -594,6 +605,12 @@ export const api = {
   rateMemory: (vaultId: string, id: string, rating: string) =>
     req<{saved:boolean}>("/api/memory/rate?vault="+encodeURIComponent(vaultId), {
       method: "POST", body: JSON.stringify({id,rating}),
+    }),
+  impact: (vaultId: string, task: string, signal: AbortSignal, when?: Record<string, string>) =>
+    req<ChangeImpact>(`/api/memory/impact?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify({ task, when }),
+      signal,
     }),
   recallMemory: (vaultId: string, task: string, signal: AbortSignal, details: boolean, when?: Record<string, string>) =>
     req<KnowledgeRecall>(`/api/memory/recall?vault=${encodeURIComponent(vaultId)}`, {

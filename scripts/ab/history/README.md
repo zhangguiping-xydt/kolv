@@ -68,3 +68,21 @@ The `call-clis` and `reverse.py --call-clis` commands above automatically use th
 A duplicate is the same recognized read or search invocation before an edit or unclassified command. A revisit is a second read of one identified Python file within that window, potentially at a different offset. Events measure requests, including unsuccessful ones. They cannot establish that the assistant read identical lines or wasted time.
 
 Use `conditions.mjs --discover` on a separate disposable copy of the offline function fixtures to assign unrelated lesson titles. The resulting measurements separate literal questions, withheld advice, live navigation and two different verified calls. Private fixtures stay local. These probes do not measure end-to-end private tasks.
+
+## Change impact
+
+Use a fresh `KOLV_BENCH` with the same built checkout, activated Python environment and client tools. Impact mode uses the three-lesson pools above. The Kolv prompt includes the entry and up to three related declarations when the raw task yields a hint. History is disabled. The baseline receives no hint. This design measures a supplied hint. It cannot isolate the extra declarations from the entry or measure spontaneous tool use.
+
+~~~bash
+python3 scripts/ab/history.py prepare
+python3 scripts/ab/history/native.py prepare --impact
+python3 scripts/ab/history/impact_score.py > "$KOLV_BENCH/coverage.json"
+~~~
+
+`impact_score.py` recomputes each frozen response, checks declaration lines and counts overlap with the upstream patch by issue. A file counts once per issue. The function denominator covers existing, uniquely identifiable top-level functions and direct methods whose AST changed under the same qualified name. New or renamed functions and overload declarations are outside that measure. An alternative correct fix can touch different files.
+
+For live trials use the two quota-consuming `call-clis` and `reverse.py --call-clis` commands above, then `native_score.py`. Each `outcomes/` row counts edited files shared with the reference. The Click task also has an independent diagnostic in `diagnostic.py`. Preparation checks the original and upstream controls in a separate tree with only two warning-text matches removed. After the primary clock stops, each eligible Click patch runs there unchanged. Warning types and all other checks remain in place. This second result never affects the score.
+
+For an offline rolling replay, store a JSON array of absolute local repository roots in a private file outside the project. Run `node scripts/ab/history/impact-history.mjs /path/to/roots.json > private.json`. An optional second input is the earlier anonymous labels file, an array of `{changes, rows}` by repository. With that input the replay stops if any reference labels changed. Keep both inputs local. See [snapshot limits](../chain/README.md#reproduction).
+
+This replay reads committed Git objects locally. It checks the cleaned title alone, then evaluates multi-file changes where one known modified implementation can be identified from syntax fingerprints. The latter supplies the first such declaration in Git order and scores up to three other files against the rest of the change. History includes only earlier changes. Results contain ordinal IDs and counts. Use these as file overlaps only. No assistant is called and no private task completion, time or billing is measured.

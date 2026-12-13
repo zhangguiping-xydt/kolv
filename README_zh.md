@@ -204,6 +204,12 @@ node "$cli" pack "项目架构" --mode full --budget 3000 --vault "$vault" --lan
 
 只描述行为时，Kolv 还会匹配函数说明里的中英文概念。源码定位页每条声明最多保留 12 个固定词表中的主题词，不写入说明原文。对于文件密集的项目，定位器会优先从根目录额外扫描最多 512 个 JS/TS 文件，每个最多读前 16 KiB，用于补充声明和静态调用索引。
 
+### 检查修改范围
+
+找到入口后运行 `node "$cli" impact "src/ledger.py#Ledger.post" --vault "$vault"`，也可以传需求或索引中的 `路径:行号`。在网页的**使用与连接 AI** 中展开**检查修改范围**，点击声明才加载源码。MCP 调用 `kolv_get_context_pack` 时传 `mode=impact`，HTTP 可向 `POST /api/memory/impact` 发送 `{"task":"src/ledger.py#Ledger.post"}`。
+
+Kolv 用当前源码核对入口，并列出最多三处建议检查的位置和理由。类型推断和同类接口可能误判，请核实实际影响后再改。只有主动查询才会返回这些结果，默认短提示保持不变。运行 `learn-history` 后可加 `--history`，参考过去一起改过的文件。详见[排序规则与限制](scripts/ab/chain/README.md#check-change-impact)。
+
 ### 跟踪跨文件调用和业务变更
 
 用已审核快照返回的函数声明位置替换示例位置。Python、JS、TS 支持部分静态导入。结果包含调用方、调用行号和被调用方。MCP 使用 `kolv_get_context_pack`，传入 `mode=trace`、`task=路径:行号` 和 `depth=2`。

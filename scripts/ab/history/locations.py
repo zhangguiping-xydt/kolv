@@ -33,7 +33,7 @@ def audit():
     rows = []
     for pr, key in native.IDS.items():
         stage = next(t for t in plan["setup"] if t["task"] == key)
-        brief = native.lesson(pr, "read", True)
+        brief = native.lesson(pr, "read", native.policy(plan))
         if native.sha(brief.encode()) != stage["briefHash"]:
             raise ValueError("The delivered result differs from the trial")
         hint = json.loads(brief).get("sourceHint")

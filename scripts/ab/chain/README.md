@@ -19,6 +19,23 @@ Replace the location with a returned declaration. A brief pack can include two i
 * Edges are heuristic. The compiler looks for calls to imports such as Python module-level imports and relative JS/TS imports including some CommonJS patterns. It records the first call per imported target per caller, at most 16 per function and 4,096 per snapshot. Dynamic dispatch, aliases, re-exports, nested scopes, generated code and strings with interpolations can be incomplete or wrong. Go and Rust still support declarations only. The Python AST benchmark covers only Python.
 * Compilation still scans the tree and recomputes architecture. SQLite reuses per-file declaration and call facts when the analyzed prefix has the same SHA-256. Compilation relinks all edges. A forced compile refreshes the cache. For crowded projects the declaration budget is shared across files in rounds.
 
+## Check change impact
+
+Use this after finding a likely entry point. Replace the example with a declaration from one accepted project. A task, a unique symbol or a reviewed experience can also supply the entry.
+
+```bash
+node "$cli" impact 'src/ledger.py#Ledger.post' --vault "$vault"
+node "$cli" impact 'Invoice redelivery' --when '{"region":"EU"}' --vault "$vault"
+node "$cli" impact src/orders.ts:42 --history --vault "$vault"
+```
+
+Send `{"task":"src/orders.ts:42","useHistory":true}` to `POST /api/memory/impact` or add `"mode":"impact"` to the same arguments for MCP `kolv_get_context_pack`. Both support optional `when`. The core API is `predictImpact(vault, task, { when, useHistory })`. The task must contain 1 to 1,000 characters. This query returns no source text or lesson conclusion. Preview a location separately.
+
+* `entry` is a declaration checked against the live file. A current navigation hint can supply the entry even if the lesson's conditions are unconfirmed. A stale binding, ambiguous match, missing project or weak signal can yield `withheld` and no entry. Refresh the index and review changes after moving declarations.
+* `checks` includes at most three candidates. `caller` and `callee` use direct imports rechecked against both files or simple calls in the same file, including `self` and `this`. `at` identifies the line in the caller or usage file. `typed-use` infers a possible Python method from a simple imported constructor, parameter annotation or comparison. `named` comes from a distinctive identifier in the request, `task-match` from lexical retrieval and `parallel` from names in sibling modules. The last four are hypotheses. Verify each candidate.
+* `--history` uses the optional cache described below. Explicitly named cross-file targets and direct cross-file calls get priority. Previously co-edited files can take remaining slots before same-file helpers. A file supported only by history is listed in `coChanges` without a guessed function. The two lists share the three-item limit.
+* Validation considers up to nine candidate files and only analyzes eligible files up to 256 KiB. It checks indexed locations, so a new caller cannot always be discovered. Nested declarations, runtime dispatch, aliases, type-only changes and large refactors can be missed.
+
 ## Local history
 
 ```bash

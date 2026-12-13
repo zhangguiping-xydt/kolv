@@ -204,6 +204,12 @@ In the UI select **Locate**, then **Preview**. With MCP, call `kolv_get_context_
 
 For behavior-only queries, Kolv can match terms from adjacent documentation in English or Chinese. Source location pages store up to 12 terms per declaration from a fixed vocabulary. Raw documentation stays out of these fields. In crowded flat packages an additional bounded pass reads up to 512 JS/TS scripts, prioritizing root files (16 KiB each) for source indexing.
 
+### Check the scope of a change
+
+After locating an entry point, run `node "$cli" impact "src/ledger.py#Ledger.post" --vault "$vault"`. A task or an indexed `path:line` also works. In **Use & Connect AI**, expand **Check change impact** and select a declaration to load its source. The same query is available through `kolv_get_context_pack` with `mode=impact` or `POST /api/memory/impact` with `{"task":"src/ledger.py#Ledger.post"}`.
+
+Kolv checks the entry against current source and suggests up to three places to inspect. Each suggestion has a reason. A similar API or inferred type can be wrong. Confirm the affected behavior before editing. This check is on demand and leaves the default brief unchanged. Add `--history` after `learn-history` to consider files previously edited together. See [ranking and limits](scripts/ab/chain/README.md#check-change-impact).
+
 ### Trace calls and learn local business terminology
 
 Replace the example with an accepted declaration. Python, JS and TS support a subset of static imports. Each edge identifies the caller, call line and callee. With MCP use `kolv_get_context_pack` with `mode=trace`, a returned `path:line` as `task` and `depth=2`.

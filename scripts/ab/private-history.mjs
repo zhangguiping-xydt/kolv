@@ -1,6 +1,7 @@
 // Anonymous, read-only walk-forward evaluation. Do not print errors containing
 // input, labels, paths, Git metadata or application identifiers.
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { randomBytes, randomInt } from "node:crypto";
 import {
   localGit,
@@ -19,7 +20,7 @@ import {
 import { isLocationSource, matchSourceLocations } from "../../packages/core/dist/source-locations.js";
 import { stripCommentsPreserveLines } from "../../packages/core/dist/codebase-analyzer.js";
 
-function parentSnapshot(root, revision, cache) {
+export function parentSnapshot(root, revision, cache) {
   const entries = localGit(root, ["ls-tree", "-rlz", revision])
     .toString()
     .split("\0")
@@ -57,9 +58,14 @@ function parentSnapshot(root, revision, cache) {
   const eligible = new Set(declarations.map((d) => d.file));
   const calls = linkCalls(files, rows);
   const page = { slug: "snapshot", body: [...rows, ...calls].join("\n") };
-  return { page, declarations, eligible };
+  const blobsByFile = new Map(entries.map(({file, hash}) => [file, hash]));
+  function read(file) {
+    const hash = blobsByFile.get(file);
+    if (hash) return localGit(root, ["cat-file","blob",hash]).toString("utf8");
+  }
+  return { page, declarations, eligible, read };
 }
-function clean(s) {
+export function clean(s) {
   return s
     .replace(/[\w./-]+\.(?:[jt]sx?|[mc]js|py|go|rs)\b/gi, " ")
     .replace(/(?:https?:\/\/\S+|[a-f0-9]{8,}|\b[A-Z]+-\d+\b|#\d+)/g, " ")
@@ -205,16 +211,18 @@ function fresh() {
   }
   return out;
 }
-try {
-  const roots = process.argv.slice(2);
-  if (!roots.length) throw new Error();
-  const repos = roots.map((root) => replay(path.resolve(root)));
-  console.log(JSON.stringify({ repos, randomMapping: fresh() }, null, 2));
-} catch (error) {
-  const lines = String(error.stack).match(
-    /(?:private-history\.mjs|project-history\.js|source-calls\.js|source-locations\.js|codebase-analyzer\.js):\d+:\d+/g,
-  );
-  if (lines) console.error(lines.join(" "));
-  console.error("Evaluation failed. Supply readable local Git roots with full history.");
-  process.exitCode = 1;
+if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  try {
+    const roots = process.argv.slice(2);
+    if (!roots.length) throw new Error();
+    const repos = roots.map((root) => replay(path.resolve(root)));
+    console.log(JSON.stringify({ repos, randomMapping: fresh() }, null, 2));
+  } catch (error) {
+    const lines = String(error.stack).match(
+      /(?:private-history\.mjs|project-history\.js|source-calls\.js|source-locations\.js|codebase-analyzer\.js):\d+:\d+/g,
+    );
+    if (lines) console.error(lines.join(" "));
+    console.error("Evaluation failed. Supply readable local Git roots with full history.");
+    process.exitCode = 1;
+  }
 }

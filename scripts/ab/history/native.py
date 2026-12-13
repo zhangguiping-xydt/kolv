@@ -42,6 +42,12 @@ def plan():
     return order
 
 
+def policy(plan_data):
+    if "diagnostic.py" in plan_data["inputs"]:
+        return "impact"
+    return "discover.mjs" in plan_data["inputs"]
+
+
 def lesson(pr, mode, discover=False):
     root = LAB / "seed" / pr
     env = dict(PATH=os.environ["PATH"], KOLV_BENCH=str(LAB), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
@@ -55,6 +61,8 @@ def lesson(pr, mode, discover=False):
             args.append(str(root))
         else:
             task = ISSUES[pr]["task"]
+            if discover=="impact":
+                args.append("impact")
     result = subprocess.run(args, env=env, input=task, text=True, capture_output=True, timeout=120)
     if result.returncode:
         raise RuntimeError(f"Lesson {mode} failed at {IDS[pr]}")
@@ -113,9 +121,13 @@ def prepare(discover=False):
                           briefHash=sha(brief.encode()), briefBytes=len(brief.encode()),
                           detailBytes=len(detail.encode())))
         print(IDS[pr], "prepared", flush=True)
+    if discover=="impact":
+        from diagnostic import prepare_control
+        prepare_control(LAB, verify)
     save(REPORT / "plan.json", dict(seed=SEED, limit=LIMIT, setup=setup, order=plan(),
         versions={c:subprocess.check_output([c,"--version"], text=True).strip().split()[0 if c=="claude" else 1] for c in CLIENTS},
         inputs={f.name:sha(f.read_bytes()) for f in [HERE / "issues.json", HERE / "seeds.mjs", HERE / "reverse.py",
+              *([HERE/"diagnostic.py"] if discover=="impact" else []),
               *([HERE/"discover.mjs", HERE/"exploration.py"] if discover else [HERE/"lessons.mjs"]),
               Path(__file__), HERE.parent / "paired.py", HERE.parent / "history.py"]}))
 
@@ -162,6 +174,8 @@ def run(task,pr,client,arm,position,control,discover=False):
             raise ValueError("Recall changed after setup")
         if not discover:
             prompt+="\n\nKolv 已审核的旧版行为，仅供参考，当前需求优先。\n"+brief
+        elif discover=="impact" and json.loads(brief).get("sourceHint"):
+            prompt+="\n\nKolv 定位提示。sourceHint 是入口，checks 是待核对的关联位置，按需修改。at 是调用方行号。\n"+brief
         elif json.loads(brief)["lessons"] or json.loads(brief).get("sourceHint"):
             prompt+="\n\nKolv 检索结果。sourceHint 仅供定位，请核对当前源码。\n"+brief
     excluded=("ANTHROPIC_","CLAUDE_") if client=="codex" else ("OPENAI_","CODEX_")
@@ -191,6 +205,7 @@ def run(task,pr,client,arm,position,control,discover=False):
         verdict=dict(exit=None,passed=0,failed=0)
         allowed=False
         changed=[]
+        patch=None
         test_time=0
         try:
             if any(p.is_symlink() for p in repo.rglob("*")):
@@ -217,6 +232,9 @@ def run(task,pr,client,arm,position,control,discover=False):
     if discover:
         from exploration import measure
         save(REPORT/"actions"/name, measure(client,out))
+    if discover=="impact":
+        from diagnostic import assess
+        save(REPORT/"outcomes"/name,assess(pr,patch,verify,allowed,changed,LAB))
     save(REPORT/"runs"/name,row)
     print(client,task,arm,round(elapsed,1),counts and counts["total"],ok,flush=True)
 
@@ -228,17 +246,19 @@ def pair(item):
     control=next(t for t in plan_data["setup"] if t["task"]==task)
     for i,arm in enumerate(sorted(["base","kolv"],key=lambda k:k!=item["first"])):
         if not (REPORT/"runs"/(client+"-"+task+"-"+arm+".json")).exists():
-            run(task,pr,client,arm,i+1,control,"discover.mjs" in plan_data["inputs"])
+            run(task,pr,client,arm,i+1,control,policy(plan_data))
 
 
 if __name__=="__main__":
     ap=argparse.ArgumentParser()
     ap.add_argument("action",choices=["prepare","call-clis"])
     ap.add_argument("--workers",type=int,default=2)
-    ap.add_argument("--discover", action="store_true", help="Prepare a raw-task replay with distractors")
+    modes=ap.add_mutually_exclusive_group()
+    modes.add_argument("--discover",action="store_true",help="Prepare a raw-task replay with distractors")
+    modes.add_argument("--impact",action="store_true",help="Also predict related declarations and grade file coverage")
     args=ap.parse_args()
     if args.action=="prepare":
-        prepare(args.discover)
+        prepare("impact" if args.impact else args.discover)
     else:
         manifest=read(REPORT/"plan.json")
         if manifest["order"]!=plan() or len(manifest["setup"])!=len(ISSUES):

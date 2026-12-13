@@ -25,6 +25,7 @@ import {
   loadSavedCredentials,
   readIndexedSource,
   traceSourceCalls,
+  predictImpact,
   resolveEffectiveRepoRoot,
   syncHarnessRules,
   type CompileInput,
@@ -164,6 +165,7 @@ function agentGuide(filePath: string, projectName: string, vaultDir: string, lea
     `This repository has a locally compiled living architecture wiki at \`${relVault}/wiki/\` exposed via the \`kolv\` MCP server.`,
     "",
     "- **Before scanning large directories**: call \`kolv_get_context_pack\`, \`kolv_search\`, or \`kolv_mine_hotspots\` to read the architecture map, high-churn hotspots, and co-change contracts.",
+    "- To check the scope of a change, use mode=impact with the task or path:line. Verify callers and related declarations before editing. Treat these as candidates only.",
     "- For reviewed lessons, use mode=memory with confirmed when fields. Add details=true only when you need verification. If conditions differ or are unknown, check current source.",
     "- **Drill into a subsystem on demand**: call \`kolv_inspect_subsystem\` for file:line invariants and local test entrypoints.",
     "- **Trace dependencies**: call \`kolv_graph_neighbors\` to inspect cross-module links.",
@@ -191,8 +193,8 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (parsed.values.has("--when") && !["learn", "remember", "recall", "pack"].includes(command))
-    throw new Error("Use --when with learn, remember, recall or pack");
+  if (parsed.values.has("--when") && !["learn", "remember", "recall", "pack", "impact"].includes(command))
+    throw new Error("Use --when with learn, remember, recall, pack or impact");
   if (parsed.booleans.has("--details") && !["recall", "pack"].includes(command))
     throw new Error("Use --details with recall or pack");
 
@@ -714,6 +716,7 @@ async function main(): Promise<void> {
       "index-semantic",
       "excerpt",
       "trace",
+      "impact",
       "learn-history",
       "forget-history",
       "related",
@@ -788,6 +791,13 @@ async function main(): Promise<void> {
       }
       if (command === "related") {
         console.log(JSON.stringify(relatedProjectFiles(vault, parsed.positionals.join(" "))));
+        return;
+      }
+      if (command === "impact") {
+        const result = predictImpact(vault, parsed.positionals.join(" "), {
+          when: conditions(parsed), useHistory: parsed.booleans.has("--history"),
+        });
+        console.log(JSON.stringify(result));
         return;
       }
       if (command === "trace") {
@@ -992,6 +1002,8 @@ Usage:
                  [--evidence slug[,slug]] [--code file[#function][,file]] [--aliases phrase[,phrase]]
                  [--agent <name>] [--slug <slug>] [--vault <dir>]   Stage a verified lesson for review
   kolv excerpt <relative-path:line> [--vault <dir>]   Read up to 16 current lines from an accepted declaration
+  kolv impact "<task or path:line>" [--history] [--when <JSON>] [--vault <dir>]
+                                    Find an entry and up to three related places to check
   kolv trace <relative-path:line> [--depth 1..3] [--history] [--vault <dir>]  Show upstream and downstream static calls
   kolv watch [dir] [--vault <dir>]                    Silently watch files & auto-merge clean updates (halt only on conflicts)
   kolv init [dir] [--schema personal|codebase] [--no-git] Initialize a new local Markdown vault

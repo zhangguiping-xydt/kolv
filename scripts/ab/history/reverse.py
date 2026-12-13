@@ -20,7 +20,7 @@ def main():
         item["first"] = "kolv" if item["first"] == "base" else "base"
     plan["seed"] += 1
     random.Random(plan["seed"]).shuffle(plan["order"])
-    discover = "discover.mjs" in plan["inputs"]
+    discover = native.policy(plan)
     for pr, key in native.IDS.items():
         control = next(t for t in plan["setup"] if t["task"] == key)
         assert native.sha(native.lesson(pr, "read", discover).encode()) == control["briefHash"]

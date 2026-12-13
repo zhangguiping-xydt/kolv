@@ -83,7 +83,7 @@ def verify(pr, stage, patch=None):
     c = ISSUES[pr]
     with tempfile.TemporaryDirectory(dir=LAB) as td:
         dest = Path(td) / "project"
-        shutil.copytree(LAB / ("after" if stage == "after" else "before") / pr, dest)
+        shutil.copytree(LAB / (stage if stage in {"after","diagnostic"} else "before") / pr, dest)
         if patch:
             subprocess.run(
                 ["git", "apply", "-"], input=patch, text=True, cwd=dest, check=True

@@ -9,6 +9,7 @@ import {
   type RuntimeConfig,
 } from "../api";
 import { useI18n } from "../i18n";
+import { ImpactPanel } from "./ImpactPanel";
 import { EvidencePanel } from "./EvidencePanel";
 
 const DEFAULT_LLM_MODEL_BY_PROVIDER: Record<string, string> = {
@@ -314,6 +315,10 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
                   setPackWhen(when);
                   void generatePack(packTask, packBudget, when);
                 }} />
+            )}
+            {packTask.trim() && (
+              <ImpactPanel key={JSON.stringify([vaultId, packTask, packWhen, locale])} vaultId={vaultId}
+                task={packTask.trim()} when={packWhen} />
             )}
             {packError && (
               <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">

@@ -40,7 +40,7 @@ const MAX_CALLS = 4096;
 
 // Resolve only statically imported bindings. Unqualified name similarity is
 // never sufficient to claim a cross-file edge.
-function bindings(clean: string[], raw: string[], py: boolean) {
+export function bindings(clean: string[], raw: string[], py: boolean) {
   const result = new Map<string, Import | null>();
   function add(local: string, module: string, name: string) {
     if (!identifier.test(local) || module.length > 180 || !/^[\w./@-]+$/.test(module)) return;
@@ -97,7 +97,7 @@ function bindings(clean: string[], raw: string[], py: boolean) {
   return result;
 }
 
-function functionBody(lines: string[], start: number, py: boolean) {
+export function functionBody(lines: string[], start: number, py: boolean) {
   const indent = lines[start].search(/\S/);
   const stop = Math.min(lines.length, start + (py ? 1200 : 160));
   let signature = "",
@@ -232,7 +232,7 @@ export function parseDeclaration(row: string) {
   return { location: m[1], file: m[2], line: Number(m[3]), symbol: m[4] };
 }
 
-function targets(file: string, module: string) {
+export function targets(file: string, module: string) {
   const dir = path.posix.dirname(file);
   if (file.endsWith(".py")) {
     const dots = /^\.+/.exec(module)?.[0].length ?? 0;

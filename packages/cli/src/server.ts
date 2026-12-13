@@ -24,6 +24,7 @@ import {
   loadSavedCredentials,
   readIndexedSource,
   traceSourceCalls,
+  predictImpact,
   redactSecrets,
   resolveEffectiveRepoRoot,
   saveUserCredentials,
@@ -1158,6 +1159,15 @@ async function handleApi(
       throw new HttpError(400, "Expected a topic or question of up to 1000 characters");
     }
     sendJson(res, 200, recallKnowledge(vault, task, "web", recallOptions(body)));
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/memory/impact") {
+    const body = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    const { task, useHistory = false } = body;
+    if (typeof task !== "string" || !task.trim() || task.length > 1000 || typeof useHistory !== "boolean")
+      throw new HttpError(400, "Expected a task or declaration and optional Boolean useHistory");
+    sendJson(res, 200, predictImpact(vault, task, { when: recallOptions(body).when, useHistory }));
     return;
   }
 

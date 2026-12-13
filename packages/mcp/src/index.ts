@@ -18,6 +18,7 @@ import {
   mineGitHotspots,
   readIndexedSource,
   traceSourceCalls,
+  predictImpact,
 } from "@kolv/core";
 
 const conditions = z.record(z.string(), z.string()).optional()
@@ -324,17 +325,17 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     "kolv_get_context_pack",
     {
       description:
-        "Get source hints. Use mode=memory with the original task. A sourceHint is for navigation only. Provide known when fields for scoped lessons. Add details=true for verification and prior claims. Pass a returned path:line with mode=trace for static calls or mode=source for current lines. Use mode=full for architecture.",
+        "Get source hints. Use mode=memory with the original task. A sourceHint is for navigation only. Provide known when fields for scoped lessons. Add details=true for verification and prior claims. Pass a returned path:line with mode=trace for static calls or mode=source for current lines. Use mode=impact with a task or path:line to check up to three related locations before editing. Use mode=full for architecture.",
       inputSchema: {
         task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
         intent: z.object({
           description: z.string().trim().min(1).max(512),
           symbols: z.array(z.string().regex(/^[\w$#.]{1,160}$/)).max(3).optional(),
         }).optional().describe("For non-English brief tasks, supply an English behavioral paraphrase and up to three likely identifiers in order of confidence. Omit uncertain names. No paths or code."),
-        mode: z.enum(["brief", "full", "source", "trace", "memory"]).optional(),
+        mode: z.enum(["brief", "full", "source", "trace", "memory", "impact"]).optional(),
         when: conditions,
         details: z.boolean().optional(),
-        useHistory: z.boolean().optional().describe("Include learned file hints in brief mode or coChanges in trace mode."),
+        useHistory: z.boolean().optional().describe("Include learned file hints in brief mode or coChanges in trace and impact modes."),
         depth: z.number().int().min(1).max(3).optional(),
         retrieval: z.enum(["auto", "semantic", "lexical"]).optional().describe("Auto preserves existing source hits. Semantic prioritizes local vectors when indexed."),
         maxTokens: z.number().int().min(300).max(16000).optional().describe("Estimated tokens. Brief defaults to 400, full to 3000."),
@@ -347,6 +348,9 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
       try {
         if (mode === "memory") {
           return { content: [{ type: "text", text: JSON.stringify(recallKnowledge(vault, task, "mcp", { when, details })) }] };
+        }
+        if (mode === "impact") {
+          return { content: [{ type: "text", text: JSON.stringify(predictImpact(vault, task, { when, useHistory })) }] };
         }
         if (mode === "trace") {
           return { content: [{ type: "text", text: JSON.stringify(traceSourceCalls(vault, task, depth, useHistory)) }] };

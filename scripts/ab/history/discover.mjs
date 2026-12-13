@@ -3,7 +3,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { KolvVault, learnFromTest, recallKnowledge } from "../../../packages/core/dist/index.js";
+import {
+  KolvVault,
+  learnFromTest,
+  recallKnowledge,
+  predictImpact,
+} from "../../../packages/core/dist/index.js";
 
 async function prepare(vault, root) {
   const { seeds } = await import("./seeds.mjs");
@@ -98,7 +103,17 @@ try {
     assert.ok(mode === "read" || mode === "check");
     vault.init();
     const task = fs.readFileSync(0, "utf8");
-    console.log(JSON.stringify(recallKnowledge(vault, task, "api", { details: mode === "check" })));
+    const result = recallKnowledge(vault, task, "api", { details: mode === "check" });
+    if (root === "impact") {
+      const scope = predictImpact(vault, task);
+      if (result.sourceHint) {
+        const h = result.sourceHint;
+        assert.equal(scope.entry?.location, h.file + ":" + h.line);
+        assert.equal(scope.entry.symbol, h.symbol);
+      }
+      result.checks = scope.checks;
+    }
+    console.log(JSON.stringify(result));
   }
 } finally {
   vault.close();

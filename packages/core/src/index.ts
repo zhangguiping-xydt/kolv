@@ -15,6 +15,7 @@ export { usageStudy } from "./usage-study.js";
 export { learnFromTest, type LearnTestOptions } from "./learn-from-test.js";
 export { parseConditions, type LessonConditions } from "./lesson-conditions.js";
 export { type RecallOptions, proposeLesson, recallKnowledge, knowledgeLines, type LessonInput, type KnowledgeState } from "./living-knowledge.js";
+export { predictImpact, type ChangeImpact, type ImpactCheck } from "./change-impact.js";
 export { readIndexedSource } from "./source-excerpt.js";
 export { type CallEdge } from "./source-calls.js";
 export { traceSourceCalls, learnProjectHistory, forgetProjectHistory, relatedProjectFiles } from "./project-history.js";

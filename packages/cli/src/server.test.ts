@@ -125,6 +125,10 @@ test("CLI and HTTP can expand short hints on demand without adding source to the
   assert.match(cli("excerpt", "work.py:1"), /987654/);
   assert.equal(JSON.parse(cli("trace", "work.py:1", "--depth", "1")).edges[0].caller, "entry.py:2");
   assert.throws(() => cli("trace","work.py:1","--depth","0"));
+  const impact = JSON.parse(cli("impact", "fetch_invoice"));
+  assert.deepEqual(impact.checks, [{location:"entry.py:2",symbol:"bill",reason:"caller",at:2}]);
+  assert.doesNotMatch(JSON.stringify(impact),/987654/);
+  assert.throws(() => cli("impact"));
   const lines = execFileSync(process.execPath, [cliEntry, "pack-stream", "--vault", root], {
     encoding: "utf8", stdio: "pipe", input: "oops\n" + "x".repeat(10000) + '\n{"task":"fetch_invoice"}\n',
   }).trim().split("\n").map(line => JSON.parse(line));
@@ -146,6 +150,13 @@ test("CLI and HTTP can expand short hints on demand without adding source to the
     });
     assert.match(await (await trace(2)).text(), /entry\.py:2/);
     assert.equal((await trace(5)).status, 400);
+    const scope = (body: object) => fetch(new URL("/api/memory/impact?vault=workspace", url), {
+      method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
+    });
+    assert.deepEqual(await (await scope({task:"work.py:1",useHistory:true})).json(),impact);
+    assert.equal((await scope({task:" "})).status,400);
+    assert.equal((await scope({task:"work.py:1",useHistory:1})).status,400);
+    assert.equal((await scope({task:"work.py:1",when:{region:0}})).status,400);
     const result = await fetch(new URL("/api/citation-preview?vault=workspace", url), {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ indexed: true, location: "work.py:1" }),

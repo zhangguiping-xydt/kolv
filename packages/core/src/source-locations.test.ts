@@ -18,6 +18,7 @@ import {
   indexSourceSemantics,
   KolvIndexDB,
   KolvVault,
+  predictImpact,
   proposeLesson,
   readIndexedSource,
   sha256,
@@ -86,7 +87,10 @@ test("opt-in Git learning isolates history, filters removed files and keeps quer
   const traced = traceSourceCalls(vault, "src/one.py:1", 1, true);
   assert.deepEqual(traced.edges, []);
   assert.deepEqual("coChanges" in traced && traced.coChanges, ["src/two.py"]);
+  assert.equal(predictImpact(vault, "alpha").coChanges, undefined);
+  assert.deepEqual(predictImpact(vault, "alpha", { useHistory:true }).coChanges, ["src/two.py"]);
   fs.unlinkSync(path.join(project, "src/two.py"));
+  assert.equal(predictImpact(vault, "alpha", { useHistory:true }).coChanges, undefined);
   assert.deepEqual(relatedProjectFiles(vault, task), ["src/one.py"]);
   fs.writeFileSync(cache, "corrupt");
   assert.deepEqual(relatedProjectFiles(vault, task), []);

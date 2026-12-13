@@ -283,3 +283,32 @@ test("MCP stdio server: tools/list, search, read, graph, contradictions, propose
     fs.rmSync(tmpVault, { recursive: true, force: true });
   }
 });
+
+test("impact mode shows only live related declarations through MCP",async(t)=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"kolv-impact-mcp-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const project=path.join(dir,"source");
+  const root=path.join(dir,"vault");
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project,"api.py"),"from ledger import post_entry\ndef invoice():\n    return post_entry()\n");
+  fs.writeFileSync(path.join(project,"ledger.py"),"def post_entry():\n    return 736298\n");
+  const vault=new KolvVault(root);
+  vault.init({schema:"codebase",autoGitCommit:false});
+  try {
+    await vault.compile([{kind:"codebase",value:project}],{
+      autoMergeClean:true,runtime:{provider:"local-heuristic"},
+    });
+  } finally { vault.close(); }
+  const client = new Client({name:"scope",version:"1.0.0"});
+  await client.connect(new StdioClientTransport({command:process.execPath,args:[mcpEntry,"--vault",root],stderr:"pipe"}));
+  try{
+    const query=async (task:string)=>getFirstText(await client.callTool({
+      name:"kolv_get_context_pack",arguments:{task,mode:"impact"},
+    }));
+    const result=await query("post_entry");
+    assert.doesNotMatch(result,/736298/);
+    assert.deepEqual(JSON.parse(result).checks,[{location:"api.py:2",symbol:"invoice",reason:"caller",at:3}]);
+    fs.unlinkSync(path.join(project,"api.py"));
+    assert.deepEqual(JSON.parse(await query("ledger.py:1")).checks,[]);
+  } finally { await client.close(); }
+});
