@@ -7,6 +7,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import {
   KolvVault,
+  proposeLesson,
+  recallKnowledge,
   appendTelemetryEvent,
   buildContextPackAsync,
   detectLinkedGitRepos,
@@ -132,6 +134,9 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
         const payloadText = JSON.stringify(
           {
             slug: page.slug,
+            ...(vault.knowledge().blocked.has(page.slug)
+              ? { warning: "Evidence changed or disputed. Do not rely on this page as current." }
+              : {}),
             title: page.title,
             category: page.category,
             tags: page.tags,
@@ -182,6 +187,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
           };
         }
         const { pages, edges } = vault.getNeighbors(center.slug, depth ?? 1);
+        const { blocked } = vault.knowledge();
         const truncated = pages.length > MAX_NEIGHBORS || edges.length > MAX_EDGES;
         return {
           content: [
@@ -195,7 +201,9 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
                     slug: p.slug,
                     title: p.title,
                     category: p.category,
-                    summary: p.summary,
+                    summary: blocked.has(p.slug)
+                      ? "Evidence changed or disputed. Recheck before use."
+                      : p.summary,
                   })),
                   edges: edges.slice(0, MAX_EDGES),
                 },
@@ -241,7 +249,8 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
   server.registerTool(
     "kolv_propose_knowledge",
     {
-      description: "Stage a new or updated Markdown wiki page into Kolv's Git-style Review Inbox for human approval (never silently overwrites notes).",
+      description:
+        "Stage a page or reusable lesson for human review. For a lesson use the symptom as title, supply lesson with verification and accepted evidence page slugs, and omit body.",
       inputSchema: {
         slug: z.string().trim().min(1).max(200).describe("Target page slug (e.g. 'auth-token-gotchas')"),
         title: z.string().trim().min(1).max(200).describe("Human-readable page title"),
@@ -254,7 +263,15 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
           .max(200_000)
           .describe(
             "Markdown content starting with '# Title', using [[wikilinks]] and inline [^1] footnotes backed by '## Sources & Citations' lines in format: - [^1] path/to/file | L12 | \"Exact quote\""
-          ),
+          )
+          .optional(),
+        lesson: z
+          .object({
+            solution: z.string().trim().min(1).max(400),
+            verification: z.string().trim().min(1).max(240),
+            evidence: z.array(z.string().trim().min(1).max(180)).min(1).max(8),
+          })
+          .optional(),
         reason: z.string().trim().min(1).max(1000).describe("Why this knowledge update is proposed"),
         agentName: z.string().trim().min(1).max(80).optional().describe("Calling agent identifier (e.g. Claude Code, Cursor, Codex)"),
       },
@@ -262,7 +279,16 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     },
     async (args) => {
       try {
-        const proposal = vault.proposeFromAgent(args);
+        if (!!args.lesson === !!args.body) throw new Error("Supply exactly one of body or lesson");
+        const proposal = args.lesson
+          ? proposeLesson(vault, {
+              ...args.lesson,
+              slug: args.slug,
+              topic: args.title,
+              agentName: args.agentName,
+              reason: args.reason,
+            })
+          : vault.proposeFromAgent({ ...args, body: args.body! });
         return {
           content: [
             {
@@ -292,14 +318,15 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
   server.registerTool(
     "kolv_get_context_pack",
     {
-      description: "Get short source hints. Pass a returned path:line as task with mode=trace for static callers and callees or mode=source for 16 current lines. Use mode=full for architecture and ADRs.",
+      description:
+        "Get source hints. Use mode=memory with a topic to compare evidence, plans, conflicts, past claims and reviewed lessons across sessions. Pass a returned path:line with mode=trace for static calls or mode=source for current lines. Use mode=full for architecture.",
       inputSchema: {
         task: z.string().trim().min(1).max(1000).describe("Current engineering or research task description"),
         intent: z.object({
           description: z.string().trim().min(1).max(512),
           symbols: z.array(z.string().regex(/^[\w$#.]{1,160}$/)).max(3).optional(),
         }).optional().describe("For non-English brief tasks, supply an English behavioral paraphrase and up to three likely identifiers in order of confidence. Omit uncertain names. No paths or code."),
-        mode: z.enum(["brief", "full", "source", "trace"]).optional(),
+        mode: z.enum(["brief", "full", "source", "trace", "memory"]).optional(),
         useHistory: z.boolean().optional().describe("Include learned file hints in brief mode or coChanges in trace mode."),
         depth: z.number().int().min(1).max(3).optional(),
         retrieval: z.enum(["auto", "semantic", "lexical"]).optional().describe("Auto preserves existing source hits. Semantic prioritizes local vectors when indexed."),
@@ -311,6 +338,9 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     },
     async ({ task, maxTokens, language, format, mode, intent, retrieval, depth, useHistory }) => {
       try {
+        if (mode === "memory") {
+          return { content: [{ type: "text", text: JSON.stringify(recallKnowledge(vault, task)) }] };
+        }
         if (mode === "trace") {
           return { content: [{ type: "text", text: JSON.stringify(traceSourceCalls(vault, task, depth, useHistory)) }] };
         }

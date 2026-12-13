@@ -29,6 +29,7 @@ import {
   slugify,
 } from "./markdown.js";
 import { computeLineDiff } from "./diff.js";
+import { knowledgeLines, knowledgeState, recall, checkLesson, statusConflicts } from "./living-knowledge.js";
 import { appendTelemetryEvent, estimateTokens, estimateVaultRawTokens } from "./memory-compiler.js";
 import { ingestInput } from "./ingestors.js";
 import {
@@ -166,6 +167,7 @@ export class KolvVault {
 
       parsedPages.push({
         slug,
+        sourceRevision: meta.sourceRevision,
         title,
         category: meta.category || "General",
         tags: meta.tags ?? [],
@@ -211,7 +213,7 @@ export class KolvVault {
   }
 
   /**
-   * Lightweight staleness check: compares sorted wiki/ file paths + mtimeMs + size
+   * Compares sorted wiki/ paths, file identity, timestamps and size
    * without reading file contents or acquiring a SQLite write lock when unchanged.
    * Returns true if a reindex was performed.
    */
@@ -237,7 +239,7 @@ export class KolvVault {
     for (const f of files) {
       try {
         const st = fs.statSync(f);
-        parts.push(`${path.relative(this.wikiDir, f)}:${st.size}:${Math.trunc(st.mtimeMs)}`);
+        parts.push([path.relative(this.wikiDir, f), st.size, st.mtimeMs, st.ctimeMs, st.ino].join(":"));
       } catch {
         // file removed concurrently
       }
@@ -287,9 +289,34 @@ export class KolvVault {
     return page;
   }
 
-  search(query: string, limit = 10): SearchHit[] {
-    this.ensureIndexed();
-    return this.getDB().search(query, limit);
+  search(query: string, limit = 10, state = this.knowledge()): SearchHit[] {
+    if (!Number.isFinite(limit) || limit <= 0) return [];
+    const { blocked } = state;
+    return this.getDB()
+      .search(query, limit + blocked.size)
+      .filter((h) => !blocked.has(h.slug))
+      .slice(0, limit);
+  }
+
+  knowledge(pending?: ReviewProposal[]) {
+    this.refreshIfStale();
+    const pages = this.listPages();
+    const origins = new Set(this.getDB().listSourceOrigins());
+    const missing = new Set<string>();
+    // Only probe paths previously ingested locally, never arbitrary wiki links.
+    for (const page of pages) {
+      const snapshot =
+        !page.sourceRevision && (page.tags.includes("codebase") || page.tags.includes("module"));
+      if (
+        !snapshot &&
+        page.sources.some(
+          (origin) => path.isAbsolute(origin) && origins.has(origin) && !fs.existsSync(origin)
+        )
+      ) {
+        missing.add(page.slug);
+      }
+    }
+    return knowledgeState(pages, pending ?? this.listProposals("pending"), missing);
   }
 
   getNeighbors(slug: string, depth = 1): { pages: WikiPage[]; edges: Array<{ source: string; target: string }> } {
@@ -391,7 +418,8 @@ export class KolvVault {
     const autoMerged: CompileResult["autoMerged"] = [];
     const heldForReview: ReviewProposal[] = [];
     const reservedTargets = new Map(existingPages.map((page) => [page.slug, page.sources]));
-    for (const pending of this.listProposals("pending")) {
+    const earlier = this.listProposals("pending");
+    for (const pending of earlier) {
       if (!reservedTargets.has(pending.targetSlug)) reservedTargets.set(pending.targetSlug, pending.sources);
     }
 
@@ -407,7 +435,11 @@ export class KolvVault {
         progress: baseProgress,
       });
 
-      const effectiveHash = isZh ? `${source.contentHash}:zh` : source.contentHash;
+      // Upgrade local document summaries once to include source lines and
+      // content hashes. Do not retrigger remote compilation or code analysis.
+      const localDocument =
+        source.kind !== "codebase" && (options?.runtime?.provider ?? config.provider) === "local-heuristic";
+      const effectiveHash = source.contentHash + (isZh ? ":zh" : "") + (localDocument ? ":evidence-v1" : "");
       const prevHash = this.getDB().getSourceHash(source.origin);
       if (!options?.force && prevHash === effectiveHash) {
         skippedSources++;
@@ -446,6 +478,7 @@ export class KolvVault {
           action: c.action,
           reason: c.reason,
           proposedBy: options?.runtime?.provider ?? config.provider,
+          compilerRevision: effectiveHash,
           newContent: c.newContent,
           contradictions: c.contradictions,
           citations: c.citations,
@@ -453,6 +486,20 @@ export class KolvVault {
         });
 
         reservedTargets.set(proposal.targetSlug, proposal.sources);
+        for (const prior of earlier) {
+          if (
+            !prior.compilerRevision ||
+            prior.targetSlug !== proposal.targetSlug ||
+            prior.sources.length !== 1 ||
+            prior.sources[0] !== source.origin
+          )
+            continue;
+          const old = this.getProposal(prior.id);
+          if (old?.status === "pending" && !old.supersededBy) {
+            old.supersededBy = proposal.id;
+            writeFileAtomic(this.resolveProposalPath(old.id), JSON.stringify(old, null, 2) + "\n");
+          }
+        }
 
         // Smart Auto-Merge: clean updates merge straight into wiki/ with Git snapshot; contradictions always stop for human review
         if (autoMergeClean && proposal.contradictions.length === 0) {
@@ -512,6 +559,7 @@ export class KolvVault {
   }
 
   stageProposal(params: {
+    compilerRevision?: string;
     targetSlug: string;
     title: string;
     action?: "create" | "update" | "deprecate";
@@ -528,7 +576,10 @@ export class KolvVault {
     const existing = this.getPage(slug);
     const oldContent = existing?.rawMarkdown ?? "";
     const diff = computeLineDiff(oldContent, params.newContent);
-    const contradictions = [...(params.contradictions ?? [])];
+    const contradictions = [
+      ...(params.contradictions ?? []),
+      ...statusConflicts(slug, params.newContent, this.listPages()),
+    ];
     if (existing && matchesCompiledMarkdown(params.newContent) && !matchesCompiledMarkdown(oldContent)) {
       contradictions.push({
         id: `local-edits-${slug}`,
@@ -541,6 +592,7 @@ export class KolvVault {
     }
 
     const proposal: ReviewProposal = {
+      compilerRevision: params.compilerRevision,
       id: `prop-${randomUUID().slice(0, 8)}`,
       title: params.title,
       targetSlug: slug,
@@ -603,7 +655,10 @@ export class KolvVault {
     const incomingTags = (params.tags ?? ["mcp", "agent"])
       .map((t) => (typeof t === "string" ? t.trim() : ""))
       .filter(Boolean);
-    const mergedTags = Array.from(new Set([...(existing?.tags ?? []), ...incomingTags])).slice(0, 32);
+    // Agent-authored bodies no longer carry the compiler's source-line section.
+    const mergedTags = Array.from(new Set([...(existing?.tags ?? []), ...incomingTags]))
+      .filter((t) => t !== "kolv-evidence")
+      .slice(0, 32);
     const mergedSources = Array.from(new Set([...(existing?.sources ?? []), resolvedSource]));
 
     const newContent = serializeMarkdown(
@@ -672,6 +727,19 @@ export class KolvVault {
               ? parsed.stats
               : { additions: 0, deletions: 0 },
         };
+        if (normalized.supersededBy) continue;
+        if (
+          normalized.status === "pending" &&
+          (!status || status === "pending") &&
+          typeof normalized.newContent === "string"
+        ) {
+          // A different source may have been approved since this draft was
+          // staged. Recheck before displaying it or trusting it in a pack.
+          normalized.contradictions = [
+            ...normalized.contradictions.filter((c) => !c.id?.startsWith("state-")),
+            ...statusConflicts(normalized.targetSlug, normalized.newContent, this.listPages()),
+          ];
+        }
         if (!status || normalized.status === status) items.push(normalized);
       } catch {
         // skip corrupted proposal
@@ -694,13 +762,14 @@ export class KolvVault {
   acceptProposal(
     id: string,
     editedContent?: string,
-    options?: { force?: boolean }
+    options?: { force?: boolean; onlySafe?: boolean }
   ): { proposal: ReviewProposal; page: WikiPage } {
     this.refreshIfStale();
     const file = this.resolveProposalPath(id);
     if (!fs.existsSync(file)) throw new Error(`Proposal not found: ${id}`);
     const proposal = JSON.parse(fs.readFileSync(file, "utf8")) as ReviewProposal;
 
+    if (proposal.supersededBy) throw new Error("Stale proposal replaced by " + proposal.supersededBy);
     if (proposal.status !== "pending") {
       throw new Error(`Proposal ${id} is already ${proposal.status}`);
     }
@@ -717,6 +786,16 @@ export class KolvVault {
     }
 
     const finalContent = editedContent ?? proposal.newContent;
+    if (options?.onlySafe && statusConflicts(proposal.targetSlug, finalContent, this.listPages()).length) {
+      throw new Error("A newly accepted source disagrees. Review this proposal separately.");
+    }
+    if (
+      [proposal.newContent, finalContent].some((raw) =>
+        parseFrontmatter(raw).meta.tags?.includes("kolv-lesson")
+      )
+    ) {
+      checkLesson(finalContent, proposal.targetSlug, this.listPages(), this.knowledge().blocked);
+    }
     if (editedContent !== undefined) {
       const recomputed = computeLineDiff(proposal.oldContent ?? "", finalContent);
       proposal.diffLines = recomputed.lines;
@@ -750,7 +829,34 @@ export class KolvVault {
 
   async ask(question: string, runtime?: LLMRuntimeOptions): Promise<AskResult> {
     this.refreshIfStale();
-    const allVaultPages = this.listPages();
+    const state = this.knowledge();
+    const report = recall(state, question);
+    const lines = knowledgeLines(
+      report,
+      runtime?.language === "zh" || (!runtime?.language && /\p{Script=Han}/u.test(question))
+    );
+    if (lines.length) {
+      const sources = new Set([
+        ...report.topics.flatMap((t) => t.evidence.map((e) => e.slug)),
+        ...report.lessons.map((l) => l.slug),
+      ]);
+      const referenced = this.listPages().filter((p) => sources.has(p.slug));
+      return {
+        answer: lines.join("\n\n"),
+        providerUsed: "local-heuristic",
+        referencedPages: referenced.map(({ slug, title, category }) => ({ slug, title, category })),
+        citations: referenced
+          .filter((p) => !state.blocked.has(p.slug))
+          .map((p, i) => ({
+            id: String(i + 1),
+            source: p.title,
+            location: "wiki/" + p.slug + ".md",
+            excerpt: lines.filter((line) => line.includes("[[" + p.slug + "]]")).join("\n"),
+          }))
+          .filter((c) => c.excerpt),
+      };
+    }
+    const allVaultPages = this.listPages().filter((p) => !state.blocked.has(p.slug));
     const { hits, embeddingModel } = await this.getDB().searchHybrid(
       question,
       5,
@@ -775,7 +881,7 @@ export class KolvVault {
 
     const pages = Array.from(expanded)
       .map((s) => this.getPage(s))
-      .filter((p): p is WikiPage => Boolean(p))
+      .filter((p): p is WikiPage => !!p && !state.blocked.has(p.slug))
       .slice(0, 6);
 
     const result = await answerQuestionFromPages(question, pages, this.getConfig(), runtime, {

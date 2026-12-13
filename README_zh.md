@@ -58,6 +58,33 @@ pnpm serve
 # ➜ 浏览器打开 http://127.0.0.1:4789（内置 2 套中英双语交互演示库，无需任何 API Key）
 ```
 
+### 核对知识变化并把经验交给下一个助手
+
+在构建好的项目根目录运行。以下例子使用临时目录、本地编译器和两份独立的 Markdown 文件。
+
+```bash
+lab=$(mktemp -d)
+mkdir "$lab/notes"
+printf '当前 订单存储：MySQL\n' > "$lab/notes/runbook.md"
+printf '订单存储计划迁移至PostgreSQL。\n' > "$lab/notes/plan.md"
+kolv_demo() { node packages/cli/dist/index.js "$@" --vault "$lab/wiki"; }
+kolv_demo init "$lab/wiki" --no-git
+kolv_demo compile "$lab/notes" --provider local-heuristic --auto-accept
+kolv_demo recall 订单存储
+kolv_demo remember 订单存储 --solution '切换前核对复制延迟' --verification '预演的八次查询结果一致' --evidence runbook --agent assistant-A
+kolv_demo review
+# 核对经验后，用上一步显示的提案编号替换 ID
+kolv_demo review --accept ID
+kolv_demo pack 订单存储 --mode brief --lang zh
+```
+
+- **变化与冲突**。在另一终端运行 `node packages/cli/dist/index.js watch <笔记目录> --vault <知识库>`，或修改文件后再次编译。计划不改变当前值。改变或移除当前值会触发审核。同一来源的新编译提案取代旧编译提案，独立助手提案保留。若已接受的材料仍互相矛盾，提示里暂不采用任何一个值。
+- **跨会话交接**。助手连接同一个知识库。MCP 的 `kolv_propose_knowledge` 可提交 `slug`、`title`、`reason`、`agentName` 和 `lesson: { solution, verification, evidence }`，此时省略 `body`。附上 1 至 8 个已入库的依据页标识。验证记录由提交者提供，Kolv 不执行验证命令。审核通过后可用 `kolv_get_context_pack` 的 `mode=memory` 加 `task` 核对。依据变化、被质疑或已知本地文件丢失时暂停推荐。重新核实后用原经验页标识再次提交。
+- **证据**。在「使用与连接 AI」输入主题，展开「核对依据、历史与已审核经验」。也可用 `POST /api/memory/recall` 传入 `{"task":"订单存储"}`。状态记录指向编译输入行或手写页面正文行。历史来自已接受提案，直接在磁盘编辑不生成历史。手动读取旧页仍可查阅档案。
+- **边界**。离线规则仅处理明确的中英文短句，例如 `已停用 订单存储：MySQL`、`Current Orders database: MySQL`。不同环境请写不同主题名。同义词、模糊时间和任意长文不保证识别。代码仓库按代码快照编译，需要逐行核对的业务说明可单独编译文件。每次编译或监听同步后更新，远程材料需要重新导入。
+
+构建后运行 `pnpm bench:memory --check` 回放 30 个模拟检查点。另见[评测说明](scripts/ab/memory.md)及基于 Kolv 自身提交的历史回放。
+
 ### 接入本地代码库
 
 在完成构建的 Kolv 目录中执行以下命令。MCP 直接使用本地 CLI，不需要从 npm 下载，请保留该目录。

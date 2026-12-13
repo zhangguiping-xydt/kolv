@@ -12,6 +12,50 @@ import { startKolvServer } from "./server.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliEntry = path.resolve(__dirname, "index.js");
 
+test("CLI and HTTP recall explain evidence, reviews and history", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-recall-"));
+  const root = path.join(dir, "vault");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const run = (...args: string[]) =>
+    execFileSync(process.execPath, [cliEntry, ...args, "--vault", root], { encoding: "utf8", stdio: "pipe" });
+  run("init", root, "--no-git");
+  const file = path.join(dir, "policy.md");
+  fs.writeFileSync(file, "Current cache: Redis");
+  run("compile", file, "--auto-accept", "--provider", "local-heuristic");
+  const { id } = JSON.parse(
+    run(
+      "remember",
+      "cache",
+      "--solution",
+      "clear queue",
+      "--verification",
+      "test passed",
+      "--evidence",
+      "policy"
+    )
+  );
+  assert.equal(JSON.parse(run("recall", "cache")).lessons.length, 0);
+  run("review", "--accept", id);
+  assert.match(run("pack", "cache", "--mode", "brief"), /clear queue/);
+  const { server, url } = await startKolvServer({ port: 0, host: "127.0.0.1", vaultDir: root });
+  t.after(() => {
+    server.close();
+  });
+  const ask = (task: string) =>
+    fetch(new URL("/api/memory/recall?vault=workspace", url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ task }),
+    });
+  assert.match(await (await ask("cache")).text(), /clear queue/);
+  assert.equal((await ask(" ")).status, 400);
+  fs.writeFileSync(file, "Current cache: Memory");
+  run("compile", file, "--auto-accept", "--provider", "local-heuristic");
+  const response = await (await ask("cache")).text();
+  assert.doesNotMatch(response, /clear queue/);
+  assert.equal(JSON.parse(response).topics[0].status, "review");
+});
+
 test("CLI and HTTP can expand short hints on demand without adding source to the initial response", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-brief-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

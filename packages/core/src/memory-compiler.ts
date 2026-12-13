@@ -6,6 +6,7 @@ import { analyzeGitDiffDrift, type GitDiffDriftReport } from "./codebase-analyze
 import { isOverviewTask, LOCATION_TAG, matchSourceLocations } from "./source-locations.js";
 import { parseDeclaration, tracePageCalls } from "./source-calls.js";
 import { historyHints } from "./project-history.js";
+import { knowledgeLines, recall } from "./living-knowledge.js";
 import { parseSourceIntent, semanticLocations, snapshot, type SourceIntent } from "./semantic-source.js";
 
 export type TelemetrySource = "mcp" | "context-pack" | "web-ask" | "cli";
@@ -421,6 +422,9 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
 
   const allPages = vault.listPages();
   const pending = vault.listProposals("pending");
+  const state = vault.knowledge(pending);
+  const knowledge = recall(state, task);
+  const memory = knowledgeLines(knowledge, isZh);
   const { compiledWikiTokens, estimatedRawTokens } = estimateVaultRawTokens(vault, allPages);
 
   const locationPages = allPages.filter((page) => page.tags.includes(LOCATION_TAG));
@@ -437,6 +441,14 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
   const activeWarnings: ContextPackResult["activeWarnings"] = [];
   for (const prop of pending) {
     for (const c of prop.contradictions) {
+      if (prop.contradictions.some((item) => item.id?.startsWith("state-"))) {
+        activeWarnings.push({
+          targetSlug: prop.targetSlug,
+          severity: "high",
+          summary: isZh ? "来源有变更，需要核实。" : "Evidence changed. Review required.",
+        });
+        break;
+      }
       activeWarnings.push({
         targetSlug: prop.targetSlug,
         severity: c.severity,
@@ -447,6 +459,25 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
 
   const includedPages: ContextPackResult["includedPages"] = [];
   function finish(content: string): ContextPackResult {
+    // Account only for evidence actually rendered within the budget. Keep
+    // source locations first so a wiki citation cannot mask the code anchor.
+    const referenced = new Set(
+      memory
+        .filter((line) => content.includes(line))
+        .flatMap((line) => Array.from(line.matchAll(/\[\[([^\]]+)\]\]/g), (m) => m[1]))
+    );
+    for (const slug of referenced) {
+      if (includedPages.some((p) => p.slug === slug) || state.blocked.has(slug)) continue;
+      const page = vault.getPage(slug);
+      if (page)
+        includedPages.push({
+          slug,
+          title: page.title,
+          category: page.category,
+          reason: "search",
+          tokens: estimateTokens("[[" + slug + "]]"),
+        });
+    }
     const packTokens = estimateTokens(content);
     const baselineTokens = Math.max(estimatedRawTokens, compiledWikiTokens, packTokens);
     const tokensSaved = Math.max(0, baselineTokens - packTokens);
@@ -481,6 +512,10 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
     for (const w of activeWarnings.slice(0, 3)) {
       if (!append(`⚠ ${w.severity} [${w.targetSlug.slice(0, 48)}] ${w.summary.replace(/\s+/g, " ").slice(0, 80)}`)) break;
     }
+    for (const line of memory.slice(0, 4)) {
+      if (hits.length && estimateTokens(content + line) > maxTokens * 0.5) break;
+      if (!append(line)) break;
+    }
     if (hits.length) {
       append(isZh ? "Kolv 编译快照，按需核对当前源码：" : "Kolv snapshot. Check current source as needed:");
       for (const page of hits) {
@@ -514,14 +549,16 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
         if (!append((isZh ? "历史相关文件（待核实） " : "Past changes (verify) ") + file)) break;
       }
     }
-    if (!includedPages.length) append(isZh ? "Kolv 未找到可靠的函数位置，请直接搜索。" : "No confident source location. Search the repository directly.");
+    if (!includedPages.length && !memory.length) append(isZh ? "Kolv 未找到可靠的函数位置，请直接搜索。" : "No confident source location. Search the repository directly.");
     if (includedPages.length) append(isZh ? "按文件和行号读取源码；需要架构时改用 mode=full。" : "Read by file and line. For architecture use mode=full.");
     return finish(content);
   }
 
   // Full packs also search wiki pages, decisions and graph neighbors.
-  const isOverview = (page: Pick<WikiPage, "tags">) => !page.tags.includes(LOCATION_TAG);
-  const searchHits = vault.search(task, 6 + locationPages.length).filter(isOverview).slice(0, 6);
+  const cited = new Set(knowledge.topics.flatMap(t => t.evidence.map(e => e.slug)));
+  const isOverview = (page: Pick<WikiPage, "tags"|"slug">) => !page.tags.includes(LOCATION_TAG) &&
+    !page.tags.includes("kolv-lesson") && !state.blocked.has(page.slug) && !cited.has(page.slug);
+  const searchHits = vault.search(task, 6 + locationPages.length + cited.size, state).filter(isOverview).slice(0, 6);
   const selected = new Map<string, { page: WikiPage; reason: "search" | "gotcha" | "neighbor" | "contradiction" }>();
 
   for (const hit of searchHits) {
@@ -549,7 +586,7 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
   }
 
   // Fallback: if search returned nothing, include architecture & top connected pages
-  if (selected.size === 0) {
+  if (selected.size === 0 && !memory.length) {
     for (const p of allPages.filter(isOverview).slice(0, 5)) {
       selected.set(p.slug, { page: p, reason: isGotchaOrAdr(p) ? "gotcha" : "search" });
     }
@@ -594,6 +631,7 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
     headerLines.push("");
   }
 
+  if (memory.length) headerLines.push(isZh ? "## 依据与经验" : "## Evidence and lessons", "", ...memory, "");
   const sections: string[] = [trimMarkdownToBudget(headerLines.join("\n"), maxTokens - 120)];
   let usedTokens = estimateTokens(sections[0] + "\n\n");
   const entries = [

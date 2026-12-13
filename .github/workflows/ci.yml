@@ -42,6 +42,9 @@ jobs:
       - name: Run automated test suites (core, mcp, cli)
         run: pnpm test
 
+      - name: Replay personal and engineering evidence timelines offline
+        run: pnpm bench:memory --check > memory-checks.json
+
       - uses: actions/setup-python@v5
         if: matrix.node-version == 24
         with:

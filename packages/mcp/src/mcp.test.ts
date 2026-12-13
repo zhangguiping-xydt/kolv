@@ -18,6 +18,66 @@ function getFirstText(result: unknown): string {
   return first?.text ?? "";
 }
 
+test("two independent MCP processes share only approved, still-supported lessons", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-handoff-"));
+  const vault = new KolvVault(dir);
+  vault.init({ autoGitCommit: false });
+  t.after(() => {
+    vault.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  vault.savePage("handbook", "# Recovery\n\nCurrent Invoice store: Ledger");
+  const connect = async (name: string) => {
+    const client = new Client({ name, version: "1.0.0" });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [mcpEntry, "--vault", dir],
+        stderr: "pipe",
+      })
+    );
+    return client;
+  };
+  const author = await connect("writer");
+  const request = {
+    name: "kolv_propose_knowledge",
+    arguments: {
+      slug: "invoice-timeout",
+      title: "Invoice timeout",
+      agentName: "writer",
+      reason: "reproduced and fixed",
+      lesson: {
+        solution: "rollback then retry",
+        verification: "recovery test passed",
+        evidence: ["handbook"],
+      },
+    },
+  };
+  const proposed = await author.callTool(request);
+  await author.close();
+  assert.notEqual(proposed.isError, true);
+  const { proposalId } = JSON.parse(getFirstText(proposed));
+  const reader = await connect("reader");
+  try {
+    const query = async (mode: string) =>
+      getFirstText(
+        await reader.callTool({
+          name: "kolv_get_context_pack",
+          arguments: { task: "Invoice timeout", mode },
+        })
+      );
+    assert.doesNotMatch(await query("memory"), /rollback then retry/);
+    vault.acceptProposal(proposalId);
+    assert.equal(JSON.parse(await query("memory")).lessons[0].agent, "writer");
+    assert.match(await query("brief"), /rollback then retry/);
+    vault.savePage("handbook", "# Recovery\n\nCurrent Invoice store: Archive");
+    assert.equal(JSON.parse(await query("memory")).stale.length, 1);
+    assert.doesNotMatch(await query("brief"), /rollback then retry/);
+  } finally {
+    await reader.close();
+  }
+});
+
 test("MCP stdio server: tools/list, search, read, graph, contradictions, propose & cross-process refresh", async () => {
   const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-mcp-test-"));
   const seedVault = new KolvVault(tmpVault);

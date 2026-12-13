@@ -9,6 +9,7 @@ import {
   type RuntimeConfig,
 } from "../api";
 import { useI18n } from "../i18n";
+import { EvidencePanel } from "./EvidencePanel";
 
 const DEFAULT_LLM_MODEL_BY_PROVIDER: Record<string, string> = {
   "local-heuristic": "",
@@ -240,7 +241,13 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
               <input
                 type="text"
                 value={packTask}
-                onChange={(e) => setPackTask(e.target.value)}
+                onChange={(e) => {
+                  requestId.current++;
+                  setPackTask(e.target.value);
+                  setPackData(null);
+                  setPackError(null);
+                  setPacking(false);
+                }}
                 placeholder={
                   isZh
                     ? "输入你准备做的事（如：写一份架构评审、梳理论文分歧、排查报错...）"
@@ -295,6 +302,9 @@ export function McpModal({ vaultId, onClose }: { vaultId: string; onClose: () =>
               </div>
             </div>
 
+            {packTask.trim() && (
+              <EvidencePanel key={JSON.stringify([vaultId, packTask, locale])} vaultId={vaultId} task={packTask.trim()} />
+            )}
             {packError && (
               <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 {packError}

@@ -313,6 +313,36 @@ export interface MemoryHealthReport {
 
 export type HarnessFormat = "markdown" | "claude" | "cursor" | "agents";
 
+interface Evidence {
+  topic: string;
+  slug: string;
+  value: string;
+  line: number;
+  phase: "current" | "retired" | "planned";
+}
+
+export interface KnowledgeRecall {
+  topics: {
+    topic: string;
+    status: Evidence["phase"] | "conflict" | "review";
+    current?: string;
+    sources: number;
+    planned: string[];
+    fulfilled: string[];
+    evidence: Evidence[];
+  }[];
+  lessons: {
+    slug: string;
+    topic: string;
+    agent: string;
+    solution: string;
+    verification: string;
+    evidence: string[];
+  }[];
+  stale: { slug: string; topic: string }[];
+  past: (Evidence & { changedBy: string; proposedAt: string })[];
+}
+
 export interface ContextPackResult {
   mode: "brief" | "full";
   retrieval?: "lexical" | "intent" | "semantic";
@@ -551,6 +581,12 @@ export const api = {
     if (options?.repoDir) params.set("repo", options.repoDir);
     return req<MemoryHealthReport>(`/api/memory/health?${params.toString()}`, { signal: options?.signal });
   },
+  recallMemory: (vaultId: string, task: string, signal: AbortSignal) =>
+    req<KnowledgeRecall>(`/api/memory/recall?vault=${encodeURIComponent(vaultId)}`, {
+      method: "POST",
+      body: JSON.stringify({ task }),
+      signal,
+    }),
   buildContextPack: (
     vaultId: string,
     payload: { task: string; maxTokens: number; language: "zh" | "en"; format: HarnessFormat; mode?: "brief" | "full"; retrieval?: "auto" | "semantic" | "lexical"; intent?: { description: string; symbols?: string[] } }

@@ -47,6 +47,9 @@ export class KolvIndexDB {
   constructor(dbPath: string) {
     this.db = new DatabaseSync(dbPath);
     try {
+      // Even the first module probe can contend with WAL recovery when
+      // watch, CLI and MCP processes open the same vault simultaneously.
+      this.db.exec("PRAGMA busy_timeout = 5000");
       this.hasFts5 = Boolean(this.db.prepare("SELECT 1 FROM pragma_module_list WHERE name = 'fts5'").get());
       this.initSchema();
     } catch (err) {
@@ -61,7 +64,6 @@ export class KolvIndexDB {
 
   private initSchema(): void {
     this.db.exec(`
-      PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS pages (
         slug TEXT PRIMARY KEY,

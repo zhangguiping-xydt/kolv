@@ -29,6 +29,8 @@ export interface Citation {
 
 export interface WikiPageMeta {
   slug: string;
+  /** Content digest of the ingested source, independent of the page timestamp. */
+  sourceRevision?: string;
   title: string;
   category: string;
   tags: string[];
@@ -85,6 +87,8 @@ export interface DiffLine {
 }
 
 export interface Contradiction {
+  /** Explicit topic under review, when this is a change to an effective setting. */
+  topic?: string;
   id: string;
   severity: "high" | "medium";
   existingClaim: string;
@@ -94,6 +98,8 @@ export interface Contradiction {
 }
 
 export interface ReviewProposal {
+  supersededBy?: string;
+  compilerRevision?: string;
   id: string;
   title: string;
   targetSlug: string;

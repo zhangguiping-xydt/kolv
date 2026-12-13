@@ -175,7 +175,8 @@ export async function ingestInput(
 ): Promise<IngestedSource[]> {
   const lang = options?.language ?? "en";
   if (input.kind === "text") {
-    const text = input.value.trim();
+    // Leading whitespace is semantic in Markdown (indented code, source lines).
+    const text = input.value.trimEnd();
     const name = input.title?.trim() || "Quick Note";
     return [
       {

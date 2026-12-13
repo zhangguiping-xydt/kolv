@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   KolvVault,
+  proposeLesson,
+  recallKnowledge,
   analyzeCodebaseDeep,
   analyzeGitDiffDrift,
   buildContextPackAsync,
@@ -38,6 +40,11 @@ const VALUE_FLAGS = new Set([
   "--vault",
   "--port",
   "--depth",
+  "--solution",
+  "--verification",
+  "--evidence",
+  "--agent",
+  "--slug",
   "--schema",
   "--ci-report",
   "--accept",
@@ -661,7 +668,16 @@ async function main(): Promise<void> {
   }
 
   if (
-    ["index-semantic", "excerpt", "trace", "learn-history", "forget-history", "related"].includes(command)
+    [
+      "index-semantic",
+      "excerpt",
+      "trace",
+      "learn-history",
+      "forget-history",
+      "related",
+      "recall",
+      "remember",
+    ].includes(command)
   ) {
     const dir = path.resolve(parsed.values.get("--vault") ?? process.cwd());
     assertExistingVault(dir);
@@ -670,6 +686,28 @@ async function main(): Promise<void> {
       vault.init();
       if (command === "index-semantic") {
         console.log(JSON.stringify(await indexSourceSemantics(vault)));
+        return;
+      }
+      if (command === "recall" || command === "remember") {
+        const topic = parsed.positionals.join(" ").trim();
+        if (!topic || topic.length > 1000) throw new Error("Provide a topic or question");
+        if (command === "recall") {
+          console.log(JSON.stringify(recallKnowledge(vault, topic), null, 2));
+        } else {
+          const { id, targetSlug, status } = proposeLesson(vault, {
+            topic,
+            solution: parsed.values.get("--solution") ?? "",
+            verification: parsed.values.get("--verification") ?? "",
+            evidence:
+              parsed.values
+                .get("--evidence")
+                ?.split(",")
+                .map((s) => s.trim()) ?? [],
+            agentName: parsed.values.get("--agent"),
+            slug: parsed.values.get("--slug"),
+          });
+          console.log(JSON.stringify({ id, targetSlug, status }));
+        }
         return;
       }
       if (command === "learn-history" || command === "forget-history") {
@@ -872,6 +910,9 @@ Usage:
   kolv learn-history <repo> [--vault <dir>] [--commits 500]   Learn local associations for pack or pack-stream --history
   kolv forget-history <repo> [--vault <dir>]          Delete this vault's project history index
   kolv related "<task>" [--vault <dir>]              List up to three files from local history
+  kolv recall "<topic>" [--vault <dir>]              Compare current, planned, disputed and former claims
+  kolv remember "<topic>" --solution "<fix>" --verification "<test>" --evidence slug[,slug]
+                 [--agent <name>] [--slug <slug>] [--vault <dir>]   Stage a verified lesson for review
   kolv excerpt <relative-path:line> [--vault <dir>]   Read up to 16 current lines from an accepted declaration
   kolv trace <relative-path:line> [--depth 1..3] [--history] [--vault <dir>]  Show upstream and downstream static calls
   kolv watch [dir] [--vault <dir>]                    Silently watch files & auto-merge clean updates (halt only on conflicts)

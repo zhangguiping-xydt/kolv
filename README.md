@@ -58,6 +58,33 @@ pnpm serve
 # ➜ Open http://127.0.0.1:4789 (2 interactive EN/ZH demo vaults included, zero API key required)
 ```
 
+### Compare evidence and hand a lesson to the next assistant
+
+From a built checkout, use a temporary local vault and two independent Markdown notes.
+
+```bash
+lab=$(mktemp -d)
+mkdir "$lab/notes"
+printf 'Current Orders database: MySQL\n' > "$lab/notes/runbook.md"
+printf 'Planned Orders database: PostgreSQL\n' > "$lab/notes/plan.md"
+kolv_demo() { node packages/cli/dist/index.js "$@" --vault "$lab/wiki"; }
+kolv_demo init "$lab/wiki" --no-git
+kolv_demo compile "$lab/notes" --provider local-heuristic --auto-accept
+kolv_demo recall "Orders database"
+kolv_demo remember "Orders database" --solution "Check replication lag before switching" --verification "Eight matching queries in rehearsal" --evidence runbook --agent assistant-A
+kolv_demo review
+# Inspect the proposal and replace ID with its identifier
+kolv_demo review --accept ID
+kolv_demo pack "Orders database" --mode brief
+```
+
+- **Changes and conflicts**. Recompile after editing, or run `node packages/cli/dist/index.js watch <notes-directory> --vault <vault>`. Plans leave current values in place. Replacing or removing a current assertion prompts review. New compiler drafts supersede earlier ones for the same source and page. Independent agent drafts remain separate. If accepted sources still disagree, packs withhold the disputed values.
+- **Handoff**. Connect clients to the same vault. Call MCP `kolv_propose_knowledge` with `slug`, `title`, `reason`, `agentName` and `lesson: { solution, verification, evidence }`, omitting `body`. Cite one to eight accepted page slugs. Verification is a submitted record. Kolv never runs the command. After approval, call `kolv_get_context_pack` with `mode=memory` and a `task`. Changed or disputed evidence and missing indexed documents suspend reuse. Reconfirm the evidence and resubmit under the same lesson slug.
+- **Evidence**. In **Use & Connect AI**, enter a topic and expand **Compare evidence, history and reviewed lessons**. Or send `{"task":"Orders database"}` to `POST /api/memory/recall`. References use lines in the ingested text or authored wiki body. History covers accepted proposals. Direct disk edits do not create history. Explicit page reads still allow archival access.
+- **Scope**. Offline matching recognizes short explicit English and Chinese statements, including `Retired Orders database: MySQL` and `Orders database has migrated to PostgreSQL.` Use different topic names for different environments. Synonyms, time qualifiers and arbitrary prose may be missed. Compile individual policy files separately from repository snapshots. Changes take effect on compilation or watch sync. Reimport remote sources to refresh them.
+
+After building, run `pnpm bench:memory --check` for 30 simulated checkpoints. See the [evaluation protocol](scripts/ab/memory.md) for the separate Git history replay.
+
 ### Attach a local codebase
 
 Run these commands from the built checkout. Keep it in place: MCP launches this local CLI directly, without downloading an npm package.

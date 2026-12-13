@@ -12,6 +12,7 @@ import { tokenizeMixed } from "./embeddings.js";
 import { parseFrontmatter, serializeCompiledMarkdown, slugify } from "./markdown.js";
 import { redactSecrets } from "./memory-distiller.js";
 import { LOCATION_TAG } from "./source-locations.js";
+import { FACTS, statementSection } from "./living-knowledge.js";
 import {
   callLLM,
   formatFriendlyLlmError,
@@ -233,6 +234,7 @@ export async function compileSourceToCandidates(
 
             const meta = {
               slug,
+              sourceRevision: source.contentHash,
               title: rawTitle ?? existing?.title ?? slug,
               category: asNonEmptyString(p.category) ?? (config.schema === "codebase" ? "Architecture" : "Concepts"),
               tags: normalizeStringArray(p.tags).slice(0, 10),
@@ -923,6 +925,7 @@ function compileLocallyHeuristic(
   const now = new Date().toISOString();
 
   const rawCleanTitle = source.name.replace(/\.(md|txt|json|yaml|pdf)$/i, "").trim();
+  const statements = statementSection(source.text, isZh);
   const baseSlug = slugify(rawCleanTitle || source.name);
   const targets = reservedTargets ?? new Map(existingPages.map((page) => [page.slug, page.sources]));
   const previous = Array.from(targets).find(([, origins]) => origins.includes(source.origin));
@@ -950,7 +953,7 @@ function compileLocallyHeuristic(
   const lowerText = source.text.toLowerCase();
   const matchedPages = existingPages
     .filter((p) => {
-      if (p.slug === slug) return false;
+      if (p.slug === slug || p.tags.includes(FACTS) || p.tags.includes("kolv-lesson")) return false;
       const keywords = [p.title.toLowerCase(), p.slug.replace(/-/g, " ")];
       return keywords.some((kw) => kw.length >= 4 && lowerText.includes(kw));
     })
@@ -1006,6 +1009,7 @@ function compileLocallyHeuristic(
             ? `- 已通过 Kolv 本地编译器从 \`${source.origin}\` 抽取整理。[^1]`
             : `- Ingested from \`${source.origin}\` using Kolv local compiler. [^1]`,
         ]),
+    statements,
     relatedSection,
     isZh ? "## 原文溯源引用" : "## Sources & Citations",
     "",
@@ -1017,9 +1021,13 @@ function compileLocallyHeuristic(
   const tags = extractKeywords(source.text, config.schema === "codebase" ? ["codebase"] : ["compiled"]);
   const meta = {
     slug: existing?.slug ?? slug,
+    sourceRevision: source.contentHash,
     title: existing?.title ?? cleanTitle,
     category: existing?.category ?? (config.schema === "codebase" ? (isZh ? "架构总览" : "Architecture") : (isZh ? "知识词条" : "Concepts")),
-    tags: Array.from(new Set([...(existing?.tags ?? []), ...tags])).slice(0, 6),
+    tags: Array.from(new Set([
+      ...(statements ? [FACTS] : []),
+      ...[...(existing?.tags ?? []), ...tags].filter(t => t !== FACTS && t !== "kolv-lesson"),
+    ])).slice(0, 6),
     summary: excerpt.slice(0, 140),
     updatedAt: now,
     sources: Array.from(new Set([...(existing?.sources ?? []), source.origin])),

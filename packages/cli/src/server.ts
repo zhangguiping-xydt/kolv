@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   KolvVault,
+  recallKnowledge,
   buildContextPack,
   buildContextPackAsync,
   parseSourceIntent,
@@ -380,7 +381,8 @@ function mapProposalError(err: unknown): HttpError {
   const msg = err instanceof Error ? err.message : String(err);
   if (/Invalid proposal (id|path)/i.test(msg)) return new HttpError(400, msg);
   if (/Proposal not found/i.test(msg)) return new HttpError(404, msg);
-  if (/already (accepted|rejected)|Stale proposal/i.test(msg)) return new HttpError(409, msg);
+  if (/already (accepted|rejected)|Stale proposal|Stale or malformed lesson/i.test(msg))
+    return new HttpError(409, msg);
   return new HttpError(500, msg);
 }
 
@@ -1032,7 +1034,7 @@ async function handleApi(
 
       for (const prop of targets) {
         try {
-          const { page } = vault.acceptProposal(prop.id);
+          const { page } = vault.acceptProposal(prop.id, undefined, { onlySafe });
           acceptedSlugs.push(page.slug);
         } catch (err) {
           failed.push({
@@ -1121,6 +1123,15 @@ async function handleApi(
   }
 
   // Task-Scoped Token-Budgeted Context Pack Compiler
+  if (req.method === "POST" && pathname === "/api/memory/recall") {
+    const { task } = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
+    if (typeof task !== "string" || !task.trim() || task.length > 1000) {
+      throw new HttpError(400, "Expected a topic or question of up to 1000 characters");
+    }
+    sendJson(res, 200, recallKnowledge(vault, task));
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/api/memory/call-chain") {
     const { location, depth = 2, useHistory = false } = await readJsonObject(req, DEFAULT_MAX_BODY_BYTES);
     if (typeof location !== "string" || location.length > 190 || typeof useHistory !== "boolean" || typeof depth !== "number") {

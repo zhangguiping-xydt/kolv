@@ -11,6 +11,7 @@ export * from "./vault.js";
 export * from "./demo.js";
 export * from "./language-profiles.js";
 export * from "./memory-compiler.js";
+export { proposeLesson, recallKnowledge, knowledgeLines, type LessonInput, type KnowledgeState } from "./living-knowledge.js";
 export { readIndexedSource } from "./source-excerpt.js";
 export { type CallEdge } from "./source-calls.js";
 export { traceSourceCalls, learnProjectHistory, forgetProjectHistory, relatedProjectFiles } from "./project-history.js";
