@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -311,4 +312,79 @@ test("impact mode shows only live related declarations through MCP",async(t)=>{
     fs.unlinkSync(path.join(project,"api.py"));
     assert.deepEqual(JSON.parse(await query("ledger.py:1")).checks,[]);
   } finally { await client.close(); }
+});
+
+test("MCP mining tools reach only the repositories this vault was compiled from", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-mcp-repo-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const make = (name: string, subject: string, files: string[]) => {
+    const repo = path.join(dir, name);
+    for (const file of files) {
+      fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      fs.writeFileSync(path.join(repo, file), "export function a() { return 736298; }\n");
+    }
+    for (const args of [["init", "-q"], ["add", "."], ["commit", "-q", "-m", subject]]) {
+      execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=test", ...args], { cwd: repo, stdio: "pipe" });
+    }
+    return repo;
+  };
+  const held = make("held", "fix: guard the entry", ["src/a.js"]);
+  const outer = make("outer", "fix: outer change", ["packages/core/src/a.js", "packages/other/b.js"]);
+  const unrelated = make("unrelated", "fix: private-project-token", ["src/a.js"]);
+
+  // A vault compiled from `source`, served by an MCP process of its own.
+  const serve = async (name: string, source: string) => {
+    const root = path.join(dir, `${name}-vault`);
+    const vault = new KolvVault(root);
+    vault.init({ schema: "codebase", autoGitCommit: false });
+    try {
+      await vault.compile([{ kind: "codebase", value: source }], { autoMergeClean: true, runtime: { provider: "local-heuristic" } });
+    } finally {
+      vault.close();
+    }
+    const client = new Client({ name: "scope", version: "1.0.0" });
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [mcpEntry, "--vault", root], stderr: "pipe" }));
+    return client;
+  };
+  const tools = (client: Client, subsystem: string) => [
+    ["kolv_mine_hotspots", (repoDir?: string) => ({ maxCommits: 20, ...(repoDir ? { repoDir } : {}) })],
+    ["kolv_inspect_subsystem", (repoDir?: string) => ({ subsystem, maxCommits: 20, ...(repoDir ? { repoDir } : {}) })],
+  ] as const;
+  const accepted = async (client: Client, subsystem: string, repoDir: string | undefined, repoName: string) => {
+    for (const [name, argumentsFor] of tools(client, subsystem)) {
+      const result = await client.callTool({ name, arguments: argumentsFor(repoDir) });
+      assert.notEqual(result.isError, true, `${name} with ${repoDir}: ${getFirstText(result)}`);
+      assert.equal(JSON.parse(getFirstText(result)).repoName, repoName);
+    }
+  };
+  const refused = async (client: Client, subsystem: string, repoDir: string, reason: RegExp) => {
+    for (const [name, argumentsFor] of tools(client, subsystem)) {
+      const result = await client.callTool({ name, arguments: argumentsFor(repoDir) });
+      assert.equal(result.isError, true, `${name} accepted ${repoDir}`);
+      assert.match(getFirstText(result), reason);
+      assert.doesNotMatch(getFirstText(result), /private-project-token/);
+    }
+  };
+
+  const whole = await serve("whole", held);
+  const folder = await serve("folder", path.join(outer, "packages", "core"));
+  try {
+    // A repository compiled from its root: itself, and nothing beside it.
+    await accepted(whole, "src", undefined, "held");
+    await accepted(whole, "src", held, "held");
+    await refused(whole, "src", unrelated, /Not known to this vault/);
+    await refused(whole, "src", outer, /Not known to this vault/);
+    await refused(whole, "src", dir, /Not known to this vault/);
+    await refused(whole, "src", path.join(dir, "nowhere"), /repoDir does not exist/);
+
+    // A folder compiled out of a larger repository: the Git tools read that repository and no other.
+    await accepted(folder, "packages/core/src", undefined, "outer");
+    await accepted(folder, "packages/core/src", outer, "outer");
+    await refused(folder, "packages/core/src", path.join(outer, "packages", "other"), /Not known to this vault/);
+    await refused(folder, "packages/core/src", held, /Not known to this vault/);
+    await refused(folder, "packages/core/src", dir, /Not known to this vault/);
+  } finally {
+    await whole.close();
+    await folder.close();
+  }
 });

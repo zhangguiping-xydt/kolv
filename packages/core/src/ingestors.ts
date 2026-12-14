@@ -9,6 +9,7 @@ import { analyzeCodebaseDeep, resolveEffectiveRepoRoot, type DeepCodebaseAnalysi
 import type { SourceCache } from "./source-calls.js";
 import { isGlossaryFile } from "./business-terms.js";
 import { redactSecrets } from "./secrets.js";
+import { pinnedFetch, type PinnedResponse } from "./pinned-http.js";
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -119,6 +120,14 @@ export async function assertSafeHttpUrl(rawUrl: string): Promise<URL> {
   } catch {
     throw new Error(`Invalid URL: ${rawUrl}`);
   }
+  await safeAddresses(parsed);
+  return parsed;
+}
+
+// The addresses a URL may be reached on, or an error when it must not be
+// fetched at all. The fetcher connects to exactly these, so a later DNS
+// answer cannot send the request somewhere else.
+async function safeAddresses(parsed: URL): Promise<string[]> {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`Blocked non-HTTP(S) URL protocol: ${parsed.protocol}`);
   }
@@ -138,7 +147,7 @@ export async function assertSafeHttpUrl(rawUrl: string): Promise<URL> {
     if (isBlockedIp(host)) {
       throw new Error(`Blocked private/loopback IP address: ${host}`);
     }
-    return parsed;
+    return [host];
   }
 
   let addresses: Array<{ address: string }>;
@@ -155,7 +164,7 @@ export async function assertSafeHttpUrl(rawUrl: string): Promise<URL> {
       throw new Error(`Blocked URL resolving to private/internal IP (${host} -> ${addr.address})`);
     }
   }
-  return parsed;
+  return addresses.map((addr) => addr.address);
 }
 
 function readFilePrefixUtf8(filePath: string, maxBytes: number): string {
@@ -412,103 +421,24 @@ async function ingestSmartUrl(url: string, explicitTitle?: string): Promise<Inge
   return ingestGenericUrl(url, explicitTitle);
 }
 
-interface SafeFetchResponse {
-  status: number;
-  ok: boolean;
-  contentType: string;
-  bytes: Uint8Array;
-  finalUrl: string;
-}
+type SafeFetchResponse = PinnedResponse;
 
 /**
  * SSRF-safe, redirect-validated, byte-bounded HTTP fetcher whose timeout covers
- * BOTH connection headers AND full response body streaming.
+ * BOTH connection headers AND full response body streaming. Each hop is
+ * validated once and reached on the addresses that validation returned.
  */
 async function safeFetchBytes(
   rawUrl: string,
   options: { headers?: Record<string, string>; timeoutMs?: number; maxBytes?: number; maxRedirects?: number } = {}
 ): Promise<SafeFetchResponse> {
-  const timeoutMs = options.timeoutMs ?? 12_000;
-  const maxBytes = options.maxBytes ?? MAX_HTML_BYTES;
-  const maxRedirects = options.maxRedirects ?? 5;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
+  let start: URL;
   try {
-    let currentUrl = rawUrl;
-    for (let hop = 0; hop <= maxRedirects; hop++) {
-      const validated = await assertSafeHttpUrl(currentUrl);
-      const res = await fetch(validated.toString(), {
-        signal: controller.signal,
-        redirect: "manual",
-        headers: {
-          "User-Agent": "Kolv-Knowledge-Compiler/0.1",
-          ...(options.headers ?? {}),
-        },
-      });
-
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get("location");
-        await res.body?.cancel().catch(() => {});
-        if (!location) {
-          throw new Error(`HTTP ${res.status} redirect without Location header`);
-        }
-        if (hop === maxRedirects) {
-          throw new Error(`Too many redirects (>${maxRedirects}) fetching ${rawUrl}`);
-        }
-        currentUrl = new URL(location, validated).toString();
-        continue;
-      }
-
-      const contentType = (res.headers.get("content-type") || "").toLowerCase();
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => {});
-        return { status: res.status, ok: false, contentType, bytes: new Uint8Array(0), finalUrl: validated.toString() };
-      }
-
-      const contentLength = Number(res.headers.get("content-length"));
-      if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-        await res.body?.cancel().catch(() => {});
-        throw new Error(`Response from ${validated.hostname} exceeds max size limit (${Math.round(maxBytes / (1024 * 1024))} MB)`);
-      }
-
-      if (!res.body) {
-        return { status: res.status, ok: true, contentType, bytes: new Uint8Array(0), finalUrl: validated.toString() };
-      }
-
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) {
-            total += value.byteLength;
-            if (total > maxBytes) {
-              await reader.cancel().catch(() => {});
-              throw new Error(`Response stream from ${validated.hostname} exceeded ${Math.round(maxBytes / (1024 * 1024))} MB limit`);
-            }
-            chunks.push(value);
-          }
-        }
-      } finally {
-        reader.releaseLock();
-      }
-
-      const combined = new Uint8Array(total);
-      let offset = 0;
-      for (const c of chunks) {
-        combined.set(c, offset);
-        offset += c.byteLength;
-      }
-      return { status: res.status, ok: true, contentType, bytes: combined, finalUrl: validated.toString() };
-    }
-    throw new Error(`Too many redirects fetching ${rawUrl}`);
-  } finally {
-    clearTimeout(timer);
+    start = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL: ${rawUrl}`);
   }
+  return pinnedFetch(start, { resolve: safeAddresses, ...options });
 }
 
 async function safeFetchJson<T>(url: string, headers: Record<string, string> = {}): Promise<{ ok: boolean; status: number; data?: T }> {

@@ -16,11 +16,14 @@ All notable changes to Kolv are documented in this file.
 - A key saved in Settings belongs to the origin it was saved for. Moving the provider to another origin drops the key, and environment keys are attached only to the provider's official host.
 - Secrets are removed when sources are ingested, before prompts are sent to a model, before embedding input leaves the machine, and before a query is written to the local usage log. Patterns now cover quoted keys, environment-style names, credentials inside URLs and more vendor token prefixes.
 - `attach`, `sync-harness` and vault creation refuse the filesystem root and the home directory. The server's working directory is no longer a root for source previews.
+- A URL fetch connects only to the addresses that passed the SSRF check, so a later DNS answer cannot send the request elsewhere. A TLS certificate is checked against the URL's host name, never against that address.
+- The `Authorization` header used for the GitHub API is dropped for good once a redirect leaves the origin it was written for. Every redirect hop used to carry it.
+- `kolv_mine_hotspots` and `kolv_inspect_subsystem` read only a repository the vault was compiled from, a directory inside it, or the Git repository around such a folder. Any other `repoDir` is refused.
 
 ### Changed
 - READMEs lead with lessons that expire with the code. The full memory and code-context protocol moved from the READMEs into `docs/memory-and-code-context.md`.
 - `@kolv/core` parses imports with `@lezer/*` grammars and `typescript`, which raises its runtime dependencies from 1 to 7. CI now verifies workspace imports across 15 pinned revisions.
-- Automated tests grew from 19 to 120 across `@kolv/core` (105), `@kolv/mcp` (3) and the CLI/HTTP server (12), plus the 32 new web tests.
+- Automated tests grew from 19 to 132 across `@kolv/core` (116), `@kolv/mcp` (4) and the CLI/HTTP server (12), plus the 32 new web tests.
 - README numbers were brought back in line with the code: the complete CLI list, the runtime dependencies and the benchmark table.
 - `kolv compile` without `--vault` uses `.wiki` next to the repository root, and asks for `--vault` outside a repository. A vault kept inside a project no longer becomes a nested Git repository.
 - A failed model call is reported in `failedSources` and retried on the next run. It no longer replaces a page, merges on its own or record the source as compiled.
@@ -35,6 +38,8 @@ All notable changes to Kolv are documented in this file.
 - Model-written updates no longer rest on the model's word alone. A first rewrite of a page that came from other sources, and a conflict the source states up front, hold the update for review.
 - MCP tools declare `ToolAnnotations`, so Codex can auto-approve the 7 read-only tools.
 - `kolv` handles repositories without commits, discovers sibling `src` and `test` modules, and returns HTTP 400 for bad subsystem or repository paths.
+- When the vault was compiled from a folder of a larger repository, the two MCP mining tools resolve that repository when `repoDir` is omitted, instead of failing on the folder.
+- A URL request that is lost because the server closed an idle connection is sent once more on a new connection.
 
 ## [0.1.0] - 2026-12-11
 
