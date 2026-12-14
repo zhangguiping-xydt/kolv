@@ -1,5 +1,6 @@
 import type { KolvConfig, LLMProvider } from "./types.js";
 import type { EmbeddingRuntime } from "./embeddings.js";
+import { redactSecrets } from "./secrets.js";
 
 export interface LLMRuntimeOptions {
   apiKey?: string;
@@ -103,6 +104,8 @@ export interface ResolvedProviderSettings {
   model: string;
   apiKey?: string;
   baseUrl?: URL;
+  /** An environment key exists but stays unused because the request would leave the provider's official host. */
+  withheldEnvKey?: boolean;
 }
 
 export function resolveProviderSettings(
@@ -120,28 +123,33 @@ export function resolveProviderSettings(
   const runtimeUrl = parseOptionalHttpUrl(runtime?.baseUrl);
   const baseUrl = runtimeUrl ?? configUrl;
 
-  // Guard against server env API key exfiltration when an untrusted runtime.baseUrl
-  // redirects traffic to an origin other than config.baseUrl or the provider's official host.
+  // A key belongs to the host it was issued for. A runtime baseUrl may only
+  // redirect a request to an origin the vault already trusts, and an
+  // environment key is only attached to the provider's official host.
   const defaultOrigin = DEFAULT_PROVIDER_ORIGINS[provider];
   const runtimeOverridesToUnknownOrigin =
     Boolean(runtimeUrl) &&
     runtimeUrl!.origin !== configUrl?.origin &&
     runtimeUrl!.origin !== defaultOrigin;
+  const leavesOfficialHost = Boolean(baseUrl) && baseUrl!.origin !== defaultOrigin;
 
   let apiKey = runtime?.apiKey?.trim() || undefined;
+  let withheldEnvKey = false;
   if (!apiKey && !runtimeOverridesToUnknownOrigin) {
-    if (sameAsConfigProvider && config.apiKeyEnv && process.env[config.apiKeyEnv]) {
-      apiKey = process.env[config.apiKeyEnv];
-    } else if (provider === "openai") {
-      apiKey = process.env.OPENAI_API_KEY;
-    } else if (provider === "anthropic") {
-      apiKey = process.env.ANTHROPIC_API_KEY;
-    } else if (provider === "gemini") {
-      apiKey = process.env.GEMINI_API_KEY;
+    const envName =
+      sameAsConfigProvider && config.apiKeyEnv
+        ? config.apiKeyEnv
+        : ({ openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY" } as Partial<
+            Record<LLMProvider, string>
+          >)[provider];
+    const envKey = envName ? process.env[envName] : undefined;
+    if (envKey) {
+      if (leavesOfficialHost) withheldEnvKey = true;
+      else apiKey = envKey;
     }
   }
 
-  return { provider, model, apiKey, baseUrl };
+  return { provider, model, apiKey, baseUrl, withheldEnvKey };
 }
 
 async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
@@ -336,6 +344,8 @@ export async function callLLM(
   const resolved = resolveProviderSettings(config, runtime);
   const { provider, model: targetModel, apiKey, baseUrl } = resolved;
   if (provider === "local-heuristic") return null;
+  // Prompts carry text from local sources. No secret leaves the machine with them.
+  userPrompt = redactSecrets(userPrompt);
 
   if (provider === "ollama") {
     const endpointBase = (baseUrl?.toString() ?? "http://localhost:11434").replace(/\/$/, "");
@@ -361,7 +371,11 @@ export async function callLLM(
   }
 
   if (!apiKey) {
-    throw new Error(`No API key configured for ${provider}`);
+    throw new Error(
+      resolved.withheldEnvKey
+        ? `The environment API key for ${provider} is not sent to ${baseUrl?.host ?? "a custom base URL"}. Save a key for this endpoint in Settings, or use the provider's official base URL.`
+        : `No API key configured for ${provider}`,
+    );
   }
 
   if (provider === "openai") {

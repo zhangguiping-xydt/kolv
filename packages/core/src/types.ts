@@ -174,6 +174,8 @@ export interface CompileResult {
   proposals: ReviewProposal[];
   autoMerged: Array<{ proposalId: string; slug: string; title: string; action: "create" | "update" | "deprecate" }>;
   heldForReview: ReviewProposal[];
+  /** Sources the configured model could not compile. Nothing was recorded for them, so a later run tries again. */
+  failedSources: Array<{ source: string; reason: string }>;
 }
 
 export interface AskResult {

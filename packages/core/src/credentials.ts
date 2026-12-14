@@ -58,6 +58,16 @@ export function getDefaultCredentialsPath(): string {
   return path.join(os.homedir(), ".kolv", "credentials.json");
 }
 
+// An absent base URL means the provider's own host.
+function credentialOrigin(baseUrl?: string): string | undefined {
+  if (!baseUrl?.trim()) return undefined;
+  try {
+    return new URL(baseUrl.trim()).origin;
+  } catch {
+    return baseUrl.trim();
+  }
+}
+
 export function maskApiKey(key?: string): string | undefined {
   const trimmed = key?.trim();
   if (!trimmed) return undefined;
@@ -136,23 +146,31 @@ export function saveUserCredentials(
 
   const existing = loadSavedCredentials(filePath);
   const sameProvider = existing?.provider === input.provider;
+  // An omitted baseUrl keeps the saved one; an empty string returns to the
+  // provider's own host.
+  const nextBaseUrl =
+    input.baseUrl === undefined
+      ? sameProvider
+        ? existing?.baseUrl
+        : undefined
+      : input.baseUrl.trim() || undefined;
+  // A key belongs to the origin it was saved for. Moving the provider to
+  // another origin must not carry the old key there.
+  const sameOrigin = credentialOrigin(nextBaseUrl) === credentialOrigin(existing?.baseUrl);
 
   let nextApiKey: string | undefined;
   if (input.clearApiKey || input.apiKey === "") {
     nextApiKey = undefined;
   } else if (typeof input.apiKey === "string" && input.apiKey.trim()) {
     nextApiKey = input.apiKey.trim();
-  } else if (sameProvider) {
-    // Keep existing key when updating model/baseUrl for the same provider
+  } else if (sameProvider && sameOrigin) {
     nextApiKey = existing?.apiKey;
-  } else {
-    nextApiKey = undefined;
   }
 
   const next: SavedUserCredentials = {
     provider: input.provider,
     model: input.model?.trim() || undefined,
-    baseUrl: input.baseUrl?.trim() || undefined,
+    baseUrl: nextBaseUrl,
     apiKey: nextApiKey,
     embeddingProvider:
       input.embeddingProvider && VALID_EMBEDDING_PROVIDERS.has(input.embeddingProvider)

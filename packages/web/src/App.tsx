@@ -402,8 +402,10 @@ export function App() {
         await refreshState(targetVault, { refreshActivePage: true });
         const merged = res.result.autoMerged ?? [];
         const held = res.result.heldForReview?.length ?? 0;
+        const failed = res.result.failedSources?.length ?? 0;
         if (merged.length > 0) highlightGrownNodes(merged.map((m) => m.slug));
-        notify(t("toastAutoMerged", { merged: merged.length, held }), "success");
+        notify(t("toastAutoMerged", { merged: merged.length, held }), failed > 0 ? "info" : "success");
+        if (failed > 0) notify(t("toastModelUnavailable", { failed }), "error");
         if (held > 0) setActiveTab("inbox");
         else if (activeTab !== "graph" && merged[0]) void openPage(merged[0].slug, targetVault);
       } catch (err) {
@@ -442,8 +444,10 @@ export function App() {
       await refreshState(targetVault, { refreshActivePage: true });
       const merged = res.result.autoMerged ?? [];
       const held = res.result.heldForReview?.length ?? 0;
+      const failed = res.result.failedSources?.length ?? 0;
       if (merged.length > 0) highlightGrownNodes(merged.map((m) => m.slug));
-      notify(t("toastAutoMerged", { merged: merged.length, held }), "success");
+      notify(t("toastAutoMerged", { merged: merged.length, held }), failed > 0 ? "info" : "success");
+      if (failed > 0) notify(t("toastModelUnavailable", { failed }), "error");
       if (held > 0) setActiveTab("inbox");
       else if (activeTab !== "graph" && merged[0]) void openPage(merged[0].slug, targetVault);
     } catch (err) {

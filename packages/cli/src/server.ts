@@ -142,6 +142,17 @@ function isAllowedOrigin(origin: string): boolean {
   }
 }
 
+// The API answers the UI served from this origin, a same-origin development
+// proxy that only rewrote Host, and local non-browser clients that send no
+// browser headers. Another loopback port is a different web application.
+function isUiCaller(origin: string | undefined, secFetchSite: string, boundPort: number): boolean {
+  if (origin === undefined) {
+    return secFetchSite === "" || secFetchSite === "none" || secFetchSite === "same-origin";
+  }
+  if (!isAllowedOrigin(origin)) return false;
+  return Number(new URL(origin).port || 80) === boundPort || secFetchSite === "same-origin";
+}
+
 function decodePathSegment(raw: string): string {
   try {
     return decodeURIComponent(raw);
@@ -156,6 +167,24 @@ function shellSingleQuote(s: string): string {
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+// Writes into a project need a specific directory. The filesystem root and
+// the home directory are never a project.
+function refuseRootOrHome(dir: string): string {
+  const real = fs.existsSync(dir) ? fs.realpathSync(dir) : path.resolve(dir);
+  if (real === path.parse(real).root || real === fs.realpathSync(os.homedir())) {
+    throw new HttpError(400, "Please choose a specific project or workspace folder (not filesystem root or home directory).");
+  }
+  return real;
+}
+
+function resolveProjectDir(raw: string): string {
+  const resolved = path.resolve(raw.trim());
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    throw new HttpError(400, `Target directory not found: ${resolved}`);
+  }
+  return refuseRootOrHome(resolved);
 }
 
 function validateCompileInputs(raw: unknown): CompileInput[] {
@@ -486,6 +515,9 @@ export function startKolvServer(options: ServerOptions = {}): Promise<{ url: str
   const server = http.createServer(async (req, res) => {
     try {
       res.setHeader("X-Content-Type-Options", "nosniff");
+      // Another page must never overlay clicks on the UI.
+      res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+      res.setHeader("X-Frame-Options", "SAMEORIGIN");
 
       // DNS-rebinding protection: strictly enforce loopback Host header
       if (!isLoopbackHostHeader(req.headers.host, host, boundPort)) {
@@ -502,20 +534,18 @@ export function startKolvServer(options: ServerOptions = {}): Promise<{ url: str
       }
       const pathname = reqUrl.pathname;
 
-      // Strict loopback-only CORS + cross-site Fetch Metadata guard
+      // The API trusts one browser origin: this server's own. A page served
+      // from another localhost port is a different application. No CORS
+      // headers are granted, so no other origin can read a reply.
       const origin = req.headers.origin;
       const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
-      if (origin) {
-        if (!isAllowedOrigin(origin)) {
-          sendJson(res, 403, { error: "Cross-origin requests from untrusted origins are forbidden" });
+      if (pathname.startsWith("/api/")) {
+        if (!isUiCaller(origin, secFetchSite, boundPort)) {
+          sendJson(res, 403, { error: "API requests are accepted only from the Kolv UI and local clients" });
           return;
         }
-        res.setHeader("Access-Control-Allow-Origin", origin);
-        res.setHeader("Vary", "Origin");
-        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-        res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-      } else if (pathname.startsWith("/api/") && secFetchSite === "cross-site") {
-        sendJson(res, 403, { error: "Cross-site API requests are forbidden" });
+      } else if (origin && !isAllowedOrigin(origin)) {
+        sendJson(res, 403, { error: "Cross-origin requests from untrusted origins are forbidden" });
         return;
       }
 
@@ -620,7 +650,8 @@ function resolveSafeCitationFile(
   for (const extra of extraRoots) {
     pushRoot(extra);
   }
-  pushRoot(process.cwd());
+  // The server's own working directory is not a root: starting the server
+  // from a home directory must not expose it.
 
   for (const cand of candidates) {
     if (!cand.raw || SENSITIVE_PREVIEW_RE.test(cand.raw)) continue;
@@ -733,7 +764,7 @@ async function handleApi(
     const saved = saveUserCredentials({
       provider: body.provider as LLMProvider,
       model: typeof body.model === "string" ? body.model : undefined,
-      baseUrl: cleanBaseUrl,
+      baseUrl: body.baseUrl === undefined ? undefined : (cleanBaseUrl ?? ""),
       apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
       clearApiKey: body.clearApiKey === true,
       embeddingProvider: body.embeddingProvider as SavedEmbeddingProvider | undefined,
@@ -827,6 +858,7 @@ async function handleApi(
     if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
       throw new HttpError(400, `Path is not a directory: ${resolved}`);
     }
+    refuseRootOrHome(resolved);
 
     // Reuse already-open vault for the same resolved directory (avoids SQLite handle leaks)
     for (const existing of registry.values()) {
@@ -1241,7 +1273,7 @@ async function handleApi(
     if (typeof body.content !== "string" || !body.content.trim()) {
       throw new HttpError(400, "Missing compiled `content`");
     }
-    const result = syncHarnessRules(body.targetDir.trim(), body.harness, body.content);
+    const result = syncHarnessRules(resolveProjectDir(body.targetDir), body.harness, body.content);
     sendJson(res, 200, result);
     return;
   }
@@ -1416,15 +1448,7 @@ async function handleApi(
     if (typeof body.targetDir !== "string" || !body.targetDir.trim()) {
       throw new HttpError(400, "Missing `targetDir`");
     }
-    const targetDir = path.resolve(body.targetDir.trim());
-    if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
-      throw new HttpError(400, `Target directory not found: ${targetDir}`);
-    }
-    const realTarget = fs.realpathSync(targetDir);
-    const homeReal = fs.realpathSync(os.homedir());
-    if (realTarget === path.parse(realTarget).root || realTarget === homeReal) {
-      throw new HttpError(400, "Please choose a specific project or workspace folder (not filesystem root or home directory).");
-    }
+    const realTarget = resolveProjectDir(body.targetDir);
 
     type AttachHarness = "claude" | "cursor" | "agents";
     const validTargets = new Set<AttachHarness>(["claude", "cursor", "agents"]);

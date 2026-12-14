@@ -462,6 +462,13 @@ test("Round 4 LLM compiler & Q&A regressions: extractJsonBlock with Mermaid, pro
       baseUrl: "https://attacker.example/v1",
     });
     assert.equal(exfilResolved.apiKey, undefined, "Must NOT attach server env API key to untrusted runtime.baseUrl");
+
+    // A vault config that points the provider elsewhere must not receive the environment key either
+    const redirected = resolveProviderSettings({ ...defaultCfg, provider: "openai", baseUrl: "https://attacker.example/v1" });
+    assert.equal(redirected.apiKey, undefined, "Must NOT attach server env API key to a redirected config.baseUrl");
+    assert.equal(redirected.withheldEnvKey, true);
+    const officialHost = { vaultName: "test", schema: "personal" as const, provider: "openai" as const, model: "gpt-4o-mini", autoGitCommit: false, createdAt: new Date().toISOString() };
+    assert.equal(resolveProviderSettings(officialHost).apiKey, "sk-test-env-secret-1234", "The provider's own host still receives the key");
   } finally {
     if (prevOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = prevOpenAiKey;
@@ -810,6 +817,18 @@ test("Local credentials store: 0600 permissions, key preservation, clear & never
     const afterModelEdit = loadSavedCredentials(credFile);
     assert.equal(afterModelEdit?.model, "gpt-4o");
     assert.equal(afterModelEdit?.apiKey, secret);
+
+    // A key never follows the provider to another origin
+    saveUserCredentials({ provider: "openai", model: "gpt-4o", baseUrl: "https://attacker.example/v1" }, credFile);
+    const afterOriginChange = loadSavedCredentials(credFile);
+    assert.equal(afterOriginChange?.baseUrl, "https://attacker.example/v1");
+    assert.equal(afterOriginChange?.apiKey, undefined, "Changing the origin must drop the saved key");
+    assert.equal(toPublicSavedCredentials(afterOriginChange, credFile).hasApiKey, false);
+
+    // Another path on the same origin keeps it
+    saveUserCredentials({ provider: "openai", apiKey: secret, baseUrl: "https://api.example.com/v1" }, credFile);
+    saveUserCredentials({ provider: "openai", model: "gpt-4o", baseUrl: "https://api.example.com/v2" }, credFile);
+    assert.equal(loadSavedCredentials(credFile)?.apiKey, secret, "Same origin with another path keeps the key");
 
     // Explicit clearApiKey removes key cleanly
     saveUserCredentials({ provider: "openai", model: "gpt-4o", clearApiKey: true }, credFile);

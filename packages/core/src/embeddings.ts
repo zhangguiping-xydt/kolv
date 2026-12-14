@@ -1,4 +1,5 @@
 import type { KolvConfig } from "./types.js";
+import { redactSecrets } from "./secrets.js";
 
 export type EmbeddingProvider = "local-hybrid" | "openai" | "gemini" | "ollama";
 
@@ -215,6 +216,11 @@ export function resolveEmbeddingConfig(
           !officialOrigins.includes(runtimeUrl.origin.toLowerCase())))
   );
 
+  // A key belongs to the host it was issued for: an environment key is only
+  // attached when the effective endpoint is one of the provider's official hosts.
+  const effectiveUrl = runtimeUrl ?? configUrl;
+  const leavesOfficialHost = Boolean(effectiveUrl) && !officialOrigins.includes(effectiveUrl!.origin.toLowerCase());
+
   const envFallback =
     provider === "openai"
       ? process.env.OPENAI_API_KEY
@@ -224,7 +230,7 @@ export function resolveEmbeddingConfig(
 
   const explicitKey = runtime?.apiKey?.trim() || undefined;
   const apiKey =
-    explicitKey ?? (runtimeOverridesToUnknownOrigin ? undefined : envFromConfig || envFallback);
+    explicitKey ?? (runtimeOverridesToUnknownOrigin || leavesOfficialHost ? undefined : envFromConfig || envFallback);
 
   const defaultModel =
     provider === "openai"
@@ -261,7 +267,8 @@ export async function embedText(
   runtime?: EmbeddingRuntime
 ): Promise<EmbeddingResult> {
   const resolved = resolveEmbeddingConfig(config, runtime);
-  const clipped = safeTruncate(text, resolved.provider === "gemini" ? 5000 : 8000);
+  const leavesMachine = resolved.provider === "openai" || resolved.provider === "gemini";
+  const clipped = safeTruncate(leavesMachine ? redactSecrets(text) : text, resolved.provider === "gemini" ? 5000 : 8000);
 
   if (resolved.provider === "openai" && resolved.apiKey) {
     try {

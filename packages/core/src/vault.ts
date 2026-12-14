@@ -1,6 +1,7 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import type {
   AskResult,
@@ -37,8 +38,10 @@ import {
   answerQuestionFromPages,
   compileSourceToCandidates,
   detectLocalContradictions,
+  COMPILER_REVISION,
   type LLMRuntimeOptions,
 } from "./llm.js";
+import { resolveProviderSettings } from "./llm-client.js";
 
 function writeFileAtomic(filePath: string, content: string, exclusive = false): void {
   const dir = path.dirname(filePath);
@@ -51,6 +54,17 @@ function writeFileAtomic(filePath: string, content: string, exclusive = false): 
     else fs.renameSync(tmpPath, filePath);
   } finally {
     fs.rmSync(tmpPath, { force: true });
+  }
+}
+
+// The root of the Git work tree that contains `dir`, when there is one. A
+// repository kept in the home directory itself manages dotfiles; it is not a
+// project, so every folder under it still counts as standing alone.
+export function workTreeRoot(dir: string): string | undefined {
+  const home = os.homedir();
+  for (let current = path.resolve(dir); ; current = path.dirname(current)) {
+    if (current !== home && fs.existsSync(path.join(current, ".git"))) return current;
+    if (current === home || path.dirname(current) === current) return undefined;
   }
 }
 
@@ -100,10 +114,16 @@ export class KolvVault {
 
     const gitignorePath = path.join(this.rootDir, ".gitignore");
     if (!fs.existsSync(gitignorePath)) {
-      fs.writeFileSync(gitignorePath, ".kolv/index.sqlite*\n.DS_Store\n", "utf8");
+      fs.writeFileSync(gitignorePath, ".kolv/index.sqlite*\n.kolv/telemetry.jsonl\n.DS_Store\n.*.tmp-*\n", "utf8");
     }
 
-    if (config.autoGitCommit && !fs.existsSync(path.join(this.rootDir, ".git"))) {
+    // A vault kept inside a project stays part of that project. Creating a
+    // repository here would nest one Git repository inside another.
+    if (
+      config.autoGitCommit &&
+      !fs.existsSync(path.join(this.rootDir, ".git")) &&
+      !workTreeRoot(path.dirname(this.rootDir))
+    ) {
       try {
         execFileSync("git", ["init"], { cwd: this.rootDir, stdio: "ignore" });
       } catch {
@@ -424,6 +444,9 @@ export class KolvVault {
     const proposals: ReviewProposal[] = [];
     const autoMerged: CompileResult["autoMerged"] = [];
     const heldForReview: ReviewProposal[] = [];
+    // Sources the configured model could not compile. They are reported, not
+    // recorded, so nothing stands in for them and the next run tries again.
+    const failedSources: CompileResult["failedSources"] = [];
     const reservedTargets = new Map(existingPages.map((page) => [page.slug, page.sources]));
     const earlier = this.listProposals("pending");
     for (const pending of earlier) {
@@ -442,11 +465,18 @@ export class KolvVault {
         progress: baseProgress,
       });
 
-      // Upgrade local document summaries once to include source lines and
-      // content hashes. Do not retrigger remote compilation or code analysis.
-      const localDocument =
-        source.kind !== "codebase" && (options?.runtime?.provider ?? config.provider) === "local-heuristic";
-      const effectiveHash = source.contentHash + (isZh ? ":zh" : "") + (localDocument ? ":evidence-v5" : "");
+      // A source counts as unchanged only for the same compiler. The provider,
+      // the model and the compiler revision each change what a page would say.
+      const provider = options?.runtime?.provider ?? config.provider;
+      let model: string;
+      try {
+        model = resolveProviderSettings(config, options?.runtime).model;
+      } catch {
+        model = options?.runtime?.model ?? config.model ?? "";
+      }
+      const effectiveHash = createHash("sha256")
+        .update(JSON.stringify([source.contentHash, isZh ? "zh" : "en", provider, model, COMPILER_REVISION]))
+        .digest("hex");
       const prevHash = this.getDB().getSourceHash(source.origin);
       if (!options?.force && prevHash === effectiveHash) {
         skippedSources++;
@@ -461,13 +491,19 @@ export class KolvVault {
         progress: Math.min(92, baseProgress + 10),
       });
 
+      let degradedReason: string | undefined;
       const candidates = await compileSourceToCandidates(
         source,
         existingPages,
         config,
         options?.runtime,
         emit,
-        reservedTargets
+        reservedTargets,
+        {
+          degraded: (reason) => {
+            degradedReason = reason;
+          },
+        }
       );
 
       emit({
@@ -479,12 +515,19 @@ export class KolvVault {
       });
 
       for (const c of candidates) {
+        // A local stand-in never replaces a page. It is offered for review
+        // only when it creates a page that does not exist yet.
+        if (degradedReason && c.action !== "create") continue;
         const proposal = this.stageProposal({
           targetSlug: c.targetSlug,
           title: c.title,
           action: c.action,
-          reason: c.reason,
-          proposedBy: options?.runtime?.provider ?? config.provider,
+          reason: degradedReason
+            ? isZh
+              ? `⚠ 模型调用失败，这是本地编译器的待审结果（${degradedReason}）`
+              : `⚠ The model call failed; this is a local result awaiting review (${degradedReason})`
+            : c.reason,
+          proposedBy: degradedReason ? "local-heuristic" : provider,
           compilerRevision: effectiveHash,
           newContent: c.newContent,
           contradictions: c.contradictions,
@@ -509,7 +552,7 @@ export class KolvVault {
         }
 
         // Smart Auto-Merge: clean updates merge straight into wiki/ with Git snapshot; contradictions always stop for human review
-        if (autoMergeClean && proposal.contradictions.length === 0) {
+        if (autoMergeClean && !degradedReason && proposal.contradictions.length === 0) {
           const accepted = this.acceptProposal(proposal.id);
           proposals.push(accepted.proposal);
           autoMerged.push({
@@ -525,17 +568,29 @@ export class KolvVault {
         }
       }
 
+      if (degradedReason) {
+        // Nothing is recorded for this source, so the next run asks the model again.
+        failedSources.push({ source: source.name, reason: degradedReason });
+        continue;
+      }
       this.getDB().setSourceHash(source.origin, effectiveHash);
       processedSources++;
     }
 
-    const doneMsg = autoMergeClean
+    const failedNote = failedSources.length
       ? isZh
-        ? `编译完成：自动合入 ${autoMerged.length} 篇无冲突百科，拦截 ${heldForReview.length} 处矛盾待审（跳过 ${skippedSources} 个未变更源）。`
-        : `Compilation complete: ${autoMerged.length} clean page(s) auto-merged, ${heldForReview.length} contradiction(s) held for review (${skippedSources} unchanged skipped).`
-      : isZh
-        ? `编译完成：已暂存 ${proposals.length} 条提案至 Diff 审核箱（跳过 ${skippedSources} 个未变更源）。`
-        : `Compilation complete: ${proposals.length} proposal(s) staged in Review Inbox (${skippedSources} unchanged skipped).`;
+        ? ` ${failedSources.length} 个源因模型调用失败未编译，下次运行重试。`
+        : ` ${failedSources.length} source(s) were not compiled because the model call failed; they are retried next run.`
+      : "";
+    const doneMsg = (
+      autoMergeClean
+        ? isZh
+          ? `编译完成：自动合入 ${autoMerged.length} 篇无冲突百科，拦截 ${heldForReview.length} 处矛盾待审（跳过 ${skippedSources} 个未变更源）。`
+          : `Compilation complete: ${autoMerged.length} clean page(s) auto-merged, ${heldForReview.length} contradiction(s) held for review (${skippedSources} unchanged skipped).`
+        : isZh
+          ? `编译完成：已暂存 ${proposals.length} 条提案至 Diff 审核箱（跳过 ${skippedSources} 个未变更源）。`
+          : `Compilation complete: ${proposals.length} proposal(s) staged in Review Inbox (${skippedSources} unchanged skipped).`
+    ) + failedNote;
 
     emit({
       stage: "done",
@@ -547,10 +602,11 @@ export class KolvVault {
         proposalCount: proposals.length,
         autoMergedCount: autoMerged.length,
         heldForReviewCount: heldForReview.length,
+        failedSources: failedSources.length,
       },
     });
 
-    return { processedSources, skippedSources, proposals, autoMerged, heldForReview };
+    return { processedSources, skippedSources, proposals, autoMerged, heldForReview, failedSources };
   }
 
   private resolveProposalPath(id: string): string {

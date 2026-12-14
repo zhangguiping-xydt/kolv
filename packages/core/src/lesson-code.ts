@@ -130,6 +130,24 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
     if (!spec || !code.length || !revision(code[0])) return;
     const root = seen.get(code[0].split("#")[0])!.realRoot;
     const index = indexed!;
+    // Index roots are stored as they were compiled. Compare through the real
+    // path: a system temp directory is often reached through a symlink.
+    const realRoots = new Map<string, string>();
+    const isUnderRoot = (file: string) => {
+      for (const dir of index.get(file)?.roots ?? []) {
+        let real = realRoots.get(dir);
+        if (real === undefined) {
+          try {
+            real = fs.realpathSync(dir);
+          } catch {
+            real = "";
+          }
+          realRoots.set(dir, real);
+        }
+        if (real === root) return true;
+      }
+      return false;
+    };
     const visited = new Set<string>();
     const read = (file: string) => {
       visited.add(file);
@@ -162,7 +180,7 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
           const target = callTarget(
             file,
             call,
-            (p) => index.get(p)?.roots.has(root) ?? false,
+            (p) => isUnderRoot(p),
             (p, name) => index.get(p)?.counts.has(name) ?? false,
             read,
           );
