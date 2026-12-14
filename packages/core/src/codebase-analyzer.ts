@@ -104,6 +104,8 @@ export interface AnalyzedModule {
   allExports: string[];
   routes: string[];
   entrypoints: string[];
+  /** Ranked fallbacks are suggestions when the module has no conventional entry file. */
+  entrypointKind?: "named" | "ranked";
   dependsOn: string[];
   dependedBy: string[];
   topFiles: AnalyzedFile[];
@@ -364,7 +366,7 @@ export function analyzeCodebaseDeep(
     .sort((a, b) => b.weight - a.weight);
 
   const modules: AnalyzedModule[] = Array.from(modMap.entries())
-    .map(([key, modFiles]) => {
+    .map(([key, modFiles]): AnalyzedModule => {
       const sortedFiles = [...modFiles].sort((a, b) => b.pageRank - a.pageRank);
       const allExports = Array.from(new Set(sortedFiles.flatMap((f) => f.exports)));
       const exports = allExports.slice(0, 20);
@@ -388,6 +390,7 @@ export function analyzeCodebaseDeep(
         allExports,
         routes,
         entrypoints: entrypoints.length ? entrypoints : sortedFiles.slice(0, 2).map((f) => f.relPath),
+        entrypointKind: entrypoints.length ? "named" : "ranked",
         dependsOn,
         dependedBy,
         topFiles: sortedFiles.slice(0, 5),
