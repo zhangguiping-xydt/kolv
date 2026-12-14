@@ -15,14 +15,18 @@ const areas = new Map([
   ["scripts", "Run repository maintenance scripts"],
 ]);
 
-export function trackedSources(root) {
+function trackedBlobs(root) {
   const index = execFileSync("git", ["ls-files", "--stage", "-z"], { cwd: root, encoding: "utf8" });
-  return new Set(
+  return new Map(
     index.split("\0").flatMap((row) => {
-      const entry = /^100(?:644|755) [a-f0-9]+ 0\t(.+)$/.exec(row);
-      return entry ? [entry[1]] : [];
+      const entry = /^100(?:644|755) ([a-f0-9]+) 0\t(.+)$/.exec(row);
+      return entry ? [[entry[2], entry[1]]] : [];
     }),
   );
+}
+
+export function trackedSources(root) {
+  return new Set(trackedBlobs(root).keys());
 }
 
 export function renderMap({ modules, readingPath, moduleEdges = [] }, tracked) {
@@ -107,10 +111,16 @@ export function renderMap({ modules, readingPath, moduleEdges = [] }, tracked) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = process.cwd();
   const { referenceGraph, verifyGraph } = await import("./wiki-check.mjs");
-  const tracked = trackedSources(root);
+  const blobs = trackedBlobs(root);
+  const tracked = new Set(blobs.keys());
   const analysis = analyzeCodebaseDeep(root, "Kolv");
   const page = renderMap(analysis, tracked);
   const checks = verifyGraph(await referenceGraph(root, tracked), analysis, page);
   console.error("Tree-sitter verified workspace imports", checks);
-  process.stdout.write(page);
+  if (process.argv[2] === "--sync") {
+    const { planSync } = await import("./wiki-policy.mjs");
+    console.log(planSync(page, analysis, blobs).message);
+  } else {
+    process.stdout.write(page);
+  }
 }

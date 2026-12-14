@@ -10,9 +10,24 @@ A push to `main` or `master` starts the workflow unless every change is Markdown
 
 - The preview job has read access. It builds the core package without install scripts and runs locally on the runner. It uses no model keys.
 - The generator constructs one Markdown page from a list of public modules and tracked source paths. Unknown modules are excluded. Invalid links stop generation. Timestamps, checkout paths, raw source text, test results, README excerpts, commit messages and local vault contents stay out of the export.
-- If the page matches the checked-in copy, there is no artifact, branch update or PR. Otherwise the run summary links to a seven-day Markdown artifact. Treat artifacts and job summaries as public. Inspect the filenames as well as the prose.
+- Each verified run compares the generated page with the reviewed copy using the [review policy](../scripts/wiki-policy.mjs). When a change qualifies for review, the summary links to a seven-day Markdown artifact. Treat artifacts and job summaries as public. Inspect the filenames as well as the prose.
 
 Static analysis can miss runtime imports. The reading order is a suggestion. To change the task descriptions or the set of modules, edit `scripts/wiki.mjs` and regenerate the map.
+
+## When a change needs review
+
+| Observed difference | Automatic action |
+|---|---|
+| Same page or only the order of reading suggestions, entry files or citations changed | Skip the preview. |
+| A module, conventional entry point, dependency, source citation or task description changed, or an old link went stale | Request review immediately. These changes take priority over ranking changes. |
+| Membership of the reading list or a module's PageRank fallback changed | Wait for the same set on two consecutive, distinct source snapshots. A different set or a return to the reviewed page resets the count. |
+| The same outstanding change already has a preview | Suppress another upload and PR. |
+
+Only the indexed source files and manifests contribute to the snapshot hash. Repeating a workflow or editing documentation cannot provide a second observation. The run summary explains the decision. Checks for missing or unverifiable evidence still run before any suppression.
+
+The per-branch Actions cache holds two hashes and a notification flag. A required upload must succeed before its notification is recorded. Cache eviction or corruption starts a fresh observation window, so a prior alert can recur. Use **refresh** on a manual run to obtain a new copy of a pending or previously reported change, even if its download expired. **publish** also requests a fresh copy and still requires the separate write opt-in. Neither option bypasses verification or turns order-only changes into proposals.
+
+The two original [PR #6](https://github.com/zhangguiping-xydt/kolv/actions/runs/49304284646) and [PR #7](https://github.com/zhangguiping-xydt/kolv/actions/runs/49327511747) previews had identical content. Replaying them with this policy records the first change to the suggested script entry and requests one review on the second snapshot. Further repeats stay quiet.
 
 ## What an arrow means
 
@@ -49,7 +64,7 @@ Use Node 24 and pnpm 9 in a clean checkout. History replay also needs Git histor
 ~~~bash
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm --filter @kolv/core build
-node --test scripts/wiki.test.mjs
+node --test scripts/wiki*.test.mjs
 node scripts/wiki-history.mjs
 preview=$(mktemp)
 node scripts/wiki.mjs > "$preview"
@@ -66,7 +81,15 @@ Kolv 用自己的静态分析器生成[源码地图](code-map.md)，列出公开
 
 执行 `node scripts/wiki-history.mjs` 可回放 15 个固定版本。旧实现漏掉了其中 11 个版本的 CLI → Core 关系，另外 4 个版本也只找到了两处来源中的一处。每个版本现在都要求 3 条依赖和 4 处文件级证据通过检查。这是同一仓库的回归测试，不能推算跨项目准确率。
 
-默认模式只有读取权限。在 Actions 里运行 **Kolv Living Wiki Auto-Sync**，保持 **publish** 未勾选即可预览。内容相同时不写分支。内容变化时，运行摘要提供有效期七天的 Markdown 下载链接。请按公开资料的标准检查文件名。工作流不上传本地知识库、源码片段、提交信息、绝对路径或模型日志。
+默认模式只有读取权限。在 Actions 里运行 **Kolv Living Wiki Auto-Sync**，保持 **publish** 未勾选即可预览。符合审核条件时，运行摘要提供有效期七天的 Markdown 下载链接。请按公开资料的标准检查文件名。工作流不上传本地知识库、源码片段、提交信息、绝对路径或模型日志。
+
+### 哪些变化会提醒
+
+- 依赖增删、来源文件变化、常规入口变化、旧链接失效等情况立即提醒。仅调整入口、阅读列表或出处的排列顺序时跳过。
+- 阅读列表换了文件，或没有常规入口的模块换了推荐文件时，先观察一次。连续两个不同源码快照推荐同一组文件才提醒。重跑和文档修改不能累加次数，推荐变化或恢复原状会重置计数。
+- 同一项待审变化只提醒一次。分支缓存只保存两个摘要和一个提醒标记，缓存被清理或损坏后会重新观察。缓存记录在预览上传成功后才标记为已提醒。下载过期时可手动勾选 **refresh** 重新生成。所有预览仍需通过交叉验证。
+
+回放 PR #6、#7 的相同预览时，第一次记录脚本入口推荐变化，第二次只产生一份预览。该规则适用于公开源码地图，个人知识库中的经验审批规则保持不变。
 
 如需启用自动提案，先检查默认分支的保护规则和预览结果。GitHub 把允许 Actions 创建和批准 PR 放在同一开关里，影响整个仓库。确认允许后，先启用 GitHub 的权限开关，再把仓库 Actions 变量 `KOLV_WIKI_PR` 设置为 `true`。如果顺序颠倒，可能先写入分支再被拒绝创建 PR。删除变量即可恢复只读预览。
 

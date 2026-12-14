@@ -8,6 +8,10 @@ on:
       - "**.md"
   workflow_dispatch:
     inputs:
+      refresh:
+        description: "Request another copy of a pending or previously reported semantic change"
+        type: boolean
+        default: false
       publish:
         description: "Propose a changed code map if this repository has opted in"
         type: boolean
@@ -26,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      changed: ${{ steps.map.outputs.changed }}
+      changed: ${{ steps.preview.outcome == 'success' }}
       digest: ${{ steps.map.outputs.digest }}
       artifact: ${{ steps.preview.outputs.artifact-id }}
     steps:
@@ -47,26 +51,34 @@ jobs:
           pnpm --filter @kolv/core build
       - name: Require verified imports on 15 historical revisions
         run: node scripts/wiki-history.mjs
+      - name: Run export and stability tests
+        run: node --test scripts/wiki*.test.mjs
+      - name: Restore the last observation for this branch
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kolv-wiki-state.json
+          key: kolv-wiki-v1-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: kolv-wiki-v1-${{ github.ref }}-
       - name: Generate and compare the public page
         id: map
+        env:
+          WIKI_REFRESH: ${{ github.event_name == 'workflow_dispatch' && (inputs.refresh || inputs.publish) }}
+        run: node scripts/wiki.mjs --sync
+      - name: Skip outdated observations
+        if: steps.map.outputs.remember == 'true' || steps.map.outputs.changed == 'true'
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          node --test scripts/wiki.test.mjs
-          node scripts/wiki.mjs > "$RUNNER_TEMP/code-map.md"
-          if [[ -L docs || -L docs/code-map.md || ! -f docs/code-map.md ]]; then
-            echo "::error::Expected the reviewed code map at docs/code-map.md"
-            exit 1
-          fi
-          if cmp -s docs/code-map.md "$RUNNER_TEMP/code-map.md"; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "The reviewed code map is up to date. No branch or PR needed." >> "$GITHUB_STEP_SUMMARY"
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [[ "$latest" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
           else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "digest=$(sha256sum "$RUNNER_TEMP/code-map.md" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-            echo "The code map changed. Review the Markdown artifact against docs/code-map.md." >> "$GITHUB_STEP_SUMMARY"
+            echo "The ref advanced. Skipping this outdated observation." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Save only the changed public page
         id: preview
-        if: steps.map.outputs.changed == 'true'
+        if: steps.latest.outputs.current == 'true' && steps.map.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kolv-code-map-${{ github.run_attempt }}
@@ -74,7 +86,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Link the review copy
-        if: steps.map.outputs.changed == 'true'
+        if: steps.preview.outcome == 'success'
         env:
           PREVIEW_URL: ${{ steps.preview.outputs.artifact-url }}
           OPT_IN: ${{ vars.KOLV_WIKI_PR == 'true' }}
@@ -83,6 +95,13 @@ jobs:
           if [[ "$OPT_IN" != "true" ]]; then
             echo "Preview only. Automatic wiki PRs are disabled." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Save only the observation hashes and notification flag
+        if: steps.latest.outputs.current == 'true' && steps.map.outputs.remember == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kolv-wiki-state.json
+          key: kolv-wiki-v1-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   propose:
     name: Propose the checked page for human review

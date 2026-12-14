@@ -45,7 +45,7 @@ jobs:
         run: pnpm test
 
       - name: Check the public wiki export and its source links
-        run: node --test scripts/wiki.test.mjs
+        run: node --test scripts/wiki*.test.mjs
 
       - name: Recheck workspace imports across 15 pinned revisions
         if: matrix.node-version == 24
