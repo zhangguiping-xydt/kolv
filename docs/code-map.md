@@ -38,9 +38,9 @@ Kolv ranks these files by PageRank on the static import graph. Start here to und
 2. `packages/web` / [`src/api.ts`](../packages/web/src/api.ts)
 3. `packages/core` / [`src/language-profiles.ts`](../packages/core/src/language-profiles.ts)
 4. `packages/core` / [`src/memory-distiller.ts`](../packages/core/src/memory-distiller.ts)
-5. `packages/core` / [`src/source-calls.ts`](../packages/core/src/source-calls.ts)
-6. `packages/core` / [`src/living-knowledge.ts`](../packages/core/src/living-knowledge.ts)
-7. `packages/core` / [`src/source-locations.ts`](../packages/core/src/source-locations.ts)
-8. `packages/core` / [`src/embeddings.ts`](../packages/core/src/embeddings.ts)
+5. `packages/web` / [`src/i18n.tsx`](../packages/web/src/i18n.tsx)
+6. `packages/core` / [`src/source-calls.ts`](../packages/core/src/source-calls.ts)
+7. `packages/core` / [`src/living-knowledge.ts`](../packages/core/src/living-knowledge.ts)
+8. `packages/core` / [`src/source-locations.ts`](../packages/core/src/source-locations.ts)
 
 [How this map is generated and reviewed](wiki-sync.md)

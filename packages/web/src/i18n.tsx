@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 
 export type Locale = "en" | "zh";
 
-const EN = {
+export const EN = {
   brandSubtitle: "AI Knowledge Compiler",
   activeVault: "Active Vault",
   navGraph: "Knowledge Graph",
@@ -283,7 +283,7 @@ const EN = {
 
 export type I18nKey = keyof typeof EN;
 
-const ZH: Record<I18nKey, string> = {
+export const ZH: Record<I18nKey, string> = {
   brandSubtitle: "AI 知识编译器",
   activeVault: "当前知识库",
   navGraph: "知识图谱",

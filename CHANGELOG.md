@@ -2,6 +2,25 @@
 
 All notable changes to Kolv are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Reviewed memory and code-bound lessons**: `kolv remember`, `learn`, `recall`, `recheck` and `study`. A lesson approved from a passing regression test is bound by SHA-256 to the test file, the listed functions and the cross-file calls Kolv resolved. A changed test, tracked call or callee suspends reuse until `kolv recheck` and a new approval. `--when` conditions and `--aliases` scope recall, and `recall --details` shows the verification record.
+- **Code context on demand**: `kolv excerpt`, `impact`, `trace`, `related`, `learn-history`, `forget-history` and the optional `index-semantic`. Offline context packs rank source declarations and answer brief code questions.
+- **Two more MCP tools**, `kolv_mine_hotspots` and `kolv_inspect_subsystem`, backed by `kolv deep` and `kolv distill` (8 tools in total).
+- A Vitest setup and the first 32 tests for `@kolv/web`: translation tables, the API client and the Markdown renderer.
+
+### Changed
+- READMEs lead with lessons that expire with the code. The full memory and code-context protocol moved from the READMEs into `docs/memory-and-code-context.md`.
+- `@kolv/core` parses imports with `@lezer/*` grammars and `typescript`, which raises its runtime dependencies from 1 to 7. CI now verifies workspace imports across 15 pinned revisions.
+- Automated tests grew from 19 to 107 across `@kolv/core` (93), `@kolv/mcp` (3) and the CLI/HTTP server (11), plus the 32 new web tests.
+- README numbers were brought back in line with the code: the complete CLI list, the runtime dependencies and the benchmark table.
+
+### Fixed
+- Reviewed pages are protected from automatic compilation, and `recheck` follows live cross-file imports through aliases and import cycles.
+- MCP tools declare `ToolAnnotations`, so Codex can auto-approve the 7 read-only tools.
+- `kolv` handles repositories without commits, discovers sibling `src` and `test` modules, and returns HTTP 400 for bad subsystem or repository paths.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added
