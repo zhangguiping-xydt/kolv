@@ -19,6 +19,7 @@ import {
   readIndexedSource,
   traceSourceCalls,
   predictImpact,
+  workTreeRoot,
 } from "@kolv/core";
 
 const conditions = z.record(z.string(), z.string()).optional()
@@ -33,6 +34,8 @@ function mcpError(err: unknown) {
     isError: true,
   };
 }
+
+const inside = (dir: string, root: string) => dir === root || dir.startsWith(root + path.sep);
 
 export function createKolvMcpServer(vaultDir: string): McpServer {
   const vault = new KolvVault(vaultDir);
@@ -397,19 +400,68 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
     }
   );
 
-  const resolveVaultRepoDir = (explicitRepoDir?: string): string => {
-    if (explicitRepoDir && explicitRepoDir.trim()) {
-      return path.resolve(explicitRepoDir.trim());
-    }
+  // A repository the caller names has to be one this vault was compiled from,
+  // or a directory inside it. When what was compiled is a folder of a larger
+  // repository, that repository is the one these Git tools can read. Nothing
+  // else on the disk is reachable through them.
+  const repositoriesInVault = (): Array<{ dir: string; real: string }> => {
     vault.refreshIfStale();
-    const linked = detectLinkedGitRepos(vault);
-    if (linked[0]) return linked[0];
-    const roots = vault.getCompiledSourceRoots();
-    if (roots[0]) return roots[0];
-    throw new Error(
-      "No linked repository found in this Kolv vault. Pass `repoDir` explicitly or compile a codebase into this vault first."
-    );
+    const pages = vault.listPages();
+    const candidates = [
+      ...detectLinkedGitRepos(vault, pages),
+      ...pages.flatMap((page) => page.sources),
+      ...vault.getCompiledSourceRoots(),
+    ];
+    const held = new Map<string, string>();
+    for (const candidate of candidates) {
+      // A relative source is a location inside a repository, not a directory of its own.
+      if (!path.isAbsolute(candidate)) continue;
+      try {
+        const dir = fs.statSync(candidate).isDirectory() ? candidate : path.dirname(candidate);
+        const real = fs.realpathSync.native(dir);
+        if (!held.has(real)) held.set(real, dir);
+      } catch {
+        // gone since the vault was compiled
+      }
+    }
+    return [...held].map(([real, dir]) => ({ dir, real }));
   };
+
+  const resolveVaultRepoDir = (explicitRepoDir?: string): string => {
+    const held = repositoriesInVault();
+    const wanted = explicitRepoDir?.trim();
+    if (wanted) {
+      const dir = path.resolve(wanted);
+      let real: string;
+      try {
+        real = fs.realpathSync.native(dir);
+      } catch {
+        throw new Error(`repoDir does not exist: ${dir}`);
+      }
+      // Compared through real paths, so neither a symlink nor a different spelling gets past this.
+      const known = held.some((root) => inside(real, root.real) || workTreeRoot(root.real) === real);
+      if (!known) {
+        throw new Error(
+          `repoDir must be a repository this vault was compiled from, or a directory inside it. Not known to this vault: ${dir}. ` +
+            "Compile that repository into the vault first, or omit repoDir to use the one detected from the vault."
+        );
+      }
+      return dir;
+    }
+    const first = held[0];
+    if (!first) throw new Error("No repository found in this Kolv vault. Compile a codebase into this vault first.");
+    // These tools read Git history, so a folder compiled out of a larger repository resolves to that repository.
+    return workTreeRoot(first.dir) ?? first.dir;
+  };
+
+  const repoDirSchema = () =>
+    z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe("Repository this vault was compiled from, or a directory inside it (auto-detected from vault if omitted)");
 
   server.registerTool(
     "kolv_mine_hotspots",
@@ -417,7 +469,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
       description:
         "Mine large-scale Git fix/security commit history (default 200 commits) to return quantitative fragile module hotspots, repeatedly-patched production files, and recurring root-cause bug-pattern clusters.",
       inputSchema: {
-        repoDir: z.string().trim().min(1).max(500).optional().describe("Optional repository root (auto-detected from vault if omitted)"),
+        repoDir: repoDirSchema(),
         maxCommits: z.number().int().min(10).max(300).optional().describe("How many recent non-merge commits to mine (default 200)"),
         pathPrefix: z.string().trim().min(1).max(200).optional().describe("Optional subsystem path filter (e.g. 'src/cli' or 'src/gateway')"),
       },
@@ -477,7 +529,7 @@ export function createKolvMcpServer(vaultDir: string): McpServer {
         "On-demand engineering deep inspection of a specific subsystem (e.g. 'src/cli', 'src/config', 'src/gateway'). Returns fix-churn ranking, recent subsystem bug commits, line-numbered boundary/error guards, key exports, core excerpts, and local test files.",
       inputSchema: {
         subsystem: z.string().trim().min(1).max(200).describe("Relative subsystem directory or file path inside the repo (e.g. 'src/cli', 'src/config')"),
-        repoDir: z.string().trim().min(1).max(500).optional().describe("Optional repository root (auto-detected from vault if omitted)"),
+        repoDir: repoDirSchema(),
         maxCommits: z.number().int().min(20).max(250).optional().describe("Subsystem Git commits to analyze (default 160)"),
         maxFiles: z.number().int().min(3).max(12).optional().describe("Top high-churn/core production files to inspect (default 8)"),
       },

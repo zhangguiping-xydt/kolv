@@ -222,7 +222,7 @@ codex mcp add kolv -- node "$PWD/packages/cli/dist/index.js" mcp "/path/to/your/
 
 ## 安全与质量保障
 
-- **严格本地优先安全设计**：仅监听 `127.0.0.1`，API 只应答界面自身的源、校验 `Host` 且不授予 CORS，密钥与保存时的源绑定，入库与每次外发前自动脱敏，全跳转链路 DNS 级 SSRF 拦截，`0600` 本机凭证持久化与服务端密钥注入，按库 FIFO 异步写锁，工作区白名单源码预览。详见 [SECURITY.md](./SECURITY.md)。
+- **严格本地优先安全设计**：仅监听 `127.0.0.1`，API 只应答界面自身的源、校验 `Host` 且不授予 CORS，密钥与保存时的源绑定，入库与每次外发前自动脱敏，全跳转链路 DNS 级 SSRF 拦截并只连接校验通过的地址，`0600` 本机凭证持久化与服务端密钥注入，按库 FIFO 异步写锁，工作区白名单源码预览，MCP Git 工具只读取已编译进知识库的仓库。详见 [SECURITY.md](./SECURITY.md)。
 - **持续集成与自动化回归**：构建后运行 `pnpm test`，覆盖 `@kolv/core`、`@kolv/mcp`、`kolv` CLI/HTTP 与 `@kolv/web`（Node 22 和 24）。
 
 ---

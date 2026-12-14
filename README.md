@@ -258,7 +258,7 @@ kolv/
 
 ## Security & Quality
 
-- **Hardened local-first security**: A local API that answers only the UI's own origin, loopback-only `Host` checks with no CORS grants, keys bound to the origin they were saved for, secret redaction at ingest and before every outbound call, DNS-validated SSRF protection across redirect hops, owner-only `0600` credential storage (`~/.kolv/credentials.json`), per-vault FIFO write serialization, and workspace-bounded source preview. See [SECURITY.md](./SECURITY.md).
+- **Hardened local-first security**: A local API that answers only the UI's own origin, loopback-only `Host` checks with no CORS grants, keys bound to the origin they were saved for, secret redaction at ingest and before every outbound call, SSRF protection that validates DNS on every redirect hop and then connects only to the address that passed, owner-only `0600` credential storage (`~/.kolv/credentials.json`), per-vault FIFO write serialization, workspace-bounded source preview, and MCP Git tools that read only repositories compiled into the vault. See [SECURITY.md](./SECURITY.md).
 - **Automated CI & regression suites**: After building, run `pnpm test` for `@kolv/core`, `@kolv/mcp`, `kolv` CLI/HTTP and `@kolv/web`. CI runs on Node 22 & 24.
 
 ---
