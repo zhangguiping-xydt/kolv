@@ -134,6 +134,7 @@ export interface CompileSummaryPayload {
   proposals: ReviewProposal[];
   autoMerged?: Array<{ proposalId: string; slug: string; title: string; action: string }>;
   heldForReview?: ReviewProposal[];
+  failedSources?: Array<{ source: string; reason: string }>;
 }
 
 export interface AskResponse {

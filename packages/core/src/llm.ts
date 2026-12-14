@@ -41,6 +41,15 @@ export interface CompiledCandidate {
   sources: string[];
 }
 
+// Bump when the compiler's prompts or heuristics change, so that unchanged
+// sources are compiled again.
+export const COMPILER_REVISION = "2026-12-14.1";
+
+export interface CompileReport {
+  /** A model was configured but could not produce the page, so the local compiler stood in. */
+  degraded?: (reason: string) => void;
+}
+
 function asNonEmptyString(val: unknown): string | undefined {
   if (typeof val === "string") {
     const t = val.trim();
@@ -87,6 +96,42 @@ function sanitizeContradictions(val: unknown, slug: string): Contradiction[] {
   return out;
 }
 
+// The model picks the page to rewrite and reports its own conflicts. Two
+// checks do not depend on it: a page written from other sources is not
+// replaced on the model's word alone, and the source is compared with the
+// page it rewrites by the same detector the local compiler uses.
+function applyIndependentGates(
+  candidates: CompiledCandidate[],
+  source: IngestedSource,
+  existingPages: WikiPage[],
+  isZh: boolean
+): void {
+  for (const candidate of candidates) {
+    const existing = existingPages.find((page) => page.slug === candidate.targetSlug);
+    if (!existing) continue;
+    const gates: Contradiction[] = [];
+    if (!existing.sources.includes(source.origin)) {
+      gates.push({
+        id: `gate-origin-${candidate.targetSlug}`,
+        severity: "high",
+        existingClaim: existing.sources.join(", "),
+        newClaim: source.origin,
+        sourceRef: source.name,
+        explanation: isZh
+          ? `这一页由其他来源写成，「${source.name}」是第一次改写它，需要人工确认。`
+          : `This page was written from other sources and "${source.name}" rewrites it for the first time. Confirm the replacement.`,
+      });
+    }
+    for (const found of detectLocalContradictions(source, [existing])) {
+      const repeated = candidate.contradictions.some(
+        (reported) => reported.existingClaim === found.existingClaim && reported.newClaim === found.newClaim
+      );
+      if (!repeated) gates.push({ ...found, id: `gate-local-${found.id}` });
+    }
+    candidate.contradictions.push(...gates);
+  }
+}
+
 function sanitizeCitations(val: unknown): Citation[] {
   if (!Array.isArray(val)) return [];
   const out: Citation[] = [];
@@ -122,7 +167,8 @@ export async function compileSourceToCandidates(
   config: KolvConfig,
   runtime?: LLMRuntimeOptions,
   onEvent?: (ev: CompileEvent) => void,
-  reservedTargets?: ReadonlyMap<string, readonly string[]>
+  reservedTargets?: ReadonlyMap<string, readonly string[]>,
+  report?: CompileReport
 ): Promise<CompiledCandidate[]> {
   let lastProgress = 0;
   const emitMonotonic = (ev: CompileEvent) => {
@@ -140,7 +186,8 @@ export async function compileSourceToCandidates(
       config,
       runtime,
       emitMonotonic,
-      reservedTargets
+      reservedTargets,
+      report
     );
   }
 
@@ -205,6 +252,7 @@ export async function compileSourceToCandidates(
   ].join("\n");
 
   let resolvedSettings: ResolvedProviderSettings | undefined;
+  let failure: string | undefined;
   try {
     resolvedSettings = resolveProviderSettings(config, runtime);
     const rawReply = await callLLM(config, systemPrompt, userPrompt, runtime);
@@ -260,6 +308,7 @@ export async function compileSourceToCandidates(
           }
 
           if (candidates.length > 0) {
+            applyIndependentGates(candidates, source, existingPages, isZh);
             emitMonotonic({
               stage: "synthesize",
               message: isZh
@@ -279,6 +328,7 @@ export async function compileSourceToCandidates(
       isZh,
       resolvedSettings?.apiKey
     );
+    failure = friendly;
     emitMonotonic({
       stage: "synthesize",
       message: isZh
@@ -288,6 +338,10 @@ export async function compileSourceToCandidates(
     });
   }
 
+  // The model was asked for this page and did not deliver one.
+  if ((runtime?.provider ?? config.provider) !== "local-heuristic") {
+    report?.degraded?.(failure ?? "The model returned no usable page.");
+  }
   return compileLocallyHeuristic(source, existingPages, config, isZh, reservedTargets);
 }
 
@@ -304,7 +358,8 @@ async function compileCodebaseDeep(
   config: KolvConfig,
   runtime?: LLMRuntimeOptions,
   onEvent?: (ev: CompileEvent) => void,
-  reservedTargets?: ReadonlyMap<string, readonly string[]>
+  reservedTargets?: ReadonlyMap<string, readonly string[]>,
+  report?: CompileReport
 ): Promise<CompiledCandidate[]> {
   const emit = onEvent ?? (() => {});
   const now = new Date().toISOString();
@@ -497,6 +552,7 @@ async function compileCodebaseDeep(
   let moduleRuntime: LLMRuntimeOptions | undefined = llmFailedReason
     ? { ...runtime, provider: "local-heuristic" as const }
     : runtime;
+  let moduleFailure: string | undefined;
   for (let i = 0; i < topModules.length; i++) {
     const mod = topModules[i];
     const mSlug = moduleSlugMap.get(mod.key)!;
@@ -521,6 +577,7 @@ async function compileCodebaseDeep(
       now
     );
     if (llmError) {
+      moduleFailure ??= llmError;
       emit({
         stage: "synthesize",
         message: `⚠ Pass 2 LLM failed on "${mod.key}" (${llmError}) — switching remaining modules to static analysis.`,
@@ -675,6 +732,12 @@ async function compileCodebaseDeep(
     });
   }
 
+  // The pages below this point come from static analysis alone when the model
+  // was unavailable, so they must not stand in for model-written pages.
+  if ((runtime?.provider ?? config.provider) !== "local-heuristic") {
+    const reason = llmFailedReason ?? moduleFailure;
+    if (reason) report?.degraded?.(reason);
+  }
   return candidates;
 }
 

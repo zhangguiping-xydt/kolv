@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 
 export type Locale = "en" | "zh";
 
-const EN = {
+export const EN = {
   brandSubtitle: "AI Knowledge Compiler",
   activeVault: "Active Vault",
   navGraph: "Knowledge Graph",
@@ -169,6 +169,7 @@ const EN = {
   toastCompiled: "Compilation staged in Review Inbox",
   toastCompiling: "Compiling into Kolv...",
   toastAutoMerged: "Auto-merged {merged} page(s) into wiki · {held} conflict(s) held for review",
+  toastModelUnavailable: "{failed} source(s) were not compiled because the model call failed. They are retried on the next run.",
   testConnectionBtn: "Test Model Connection",
   testingConnectionBtn: "Testing...",
   settingsSavedHint: "Saved locally to ~/.kolv/credentials.json (0600, never sent to Git).",
@@ -283,7 +284,7 @@ const EN = {
 
 export type I18nKey = keyof typeof EN;
 
-const ZH: Record<I18nKey, string> = {
+export const ZH: Record<I18nKey, string> = {
   brandSubtitle: "AI 知识编译器",
   activeVault: "当前知识库",
   navGraph: "知识图谱",
@@ -449,6 +450,7 @@ const ZH: Record<I18nKey, string> = {
   toastCompiled: "编译完成，变更已暂存至 Diff 审核箱",
   toastCompiling: "正在编译入库，请稍候...",
   toastAutoMerged: "已自动合入 {merged} 篇无冲突百科 · {held} 处矛盾待审核",
+  toastModelUnavailable: "{failed} 个源因模型调用失败未编译，下次运行时重试。",
   testConnectionBtn: "测试模型连通性",
   testingConnectionBtn: "测试中...",
   settingsSavedHint: "点「保存并关闭」存至本机 ~/.kolv/credentials.json（仅本人可读、不进 Git），重启不丢。",

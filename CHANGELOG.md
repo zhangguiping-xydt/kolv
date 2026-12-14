@@ -2,6 +2,40 @@
 
 All notable changes to Kolv are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Reviewed memory and code-bound lessons**: `kolv remember`, `learn`, `recall`, `recheck` and `study`. A lesson approved from a passing regression test is bound by SHA-256 to the test file, the listed functions and the cross-file calls Kolv resolved. A changed test, tracked call or callee suspends reuse until `kolv recheck` and a new approval. `--when` conditions and `--aliases` scope recall, and `recall --details` shows the verification record.
+- **Code context on demand**: `kolv excerpt`, `impact`, `trace`, `related`, `learn-history`, `forget-history` and the optional `index-semantic`. Offline context packs rank source declarations and answer brief code questions.
+- **Two more MCP tools**, `kolv_mine_hotspots` and `kolv_inspect_subsystem`, backed by `kolv deep` and `kolv distill` (8 tools in total).
+- A Vitest setup and the first 32 tests for `@kolv/web`: translation tables, the API client and the Markdown renderer.
+- An offline evidence harness, `scripts/ab/lesson-evidence.mjs`, with its [recorded result](scripts/ab/lesson-evidence/README.md). Thirteen edits to a synthetic project show two erroneous reuses, both through dependencies that are not static calls, and four unnecessary suspensions.
+
+### Security
+- The local API answers only the UI's own origin, a same-origin development proxy and local non-browser clients. No CORS headers are granted, and every response carries `frame-ancestors 'self'`.
+- A key saved in Settings belongs to the origin it was saved for. Moving the provider to another origin drops the key, and environment keys are attached only to the provider's official host.
+- Secrets are removed when sources are ingested, before prompts are sent to a model, before embedding input leaves the machine, and before a query is written to the local usage log. Patterns now cover quoted keys, environment-style names, credentials inside URLs and more vendor token prefixes.
+- `attach`, `sync-harness` and vault creation refuse the filesystem root and the home directory. The server's working directory is no longer a root for source previews.
+
+### Changed
+- READMEs lead with lessons that expire with the code. The full memory and code-context protocol moved from the READMEs into `docs/memory-and-code-context.md`.
+- `@kolv/core` parses imports with `@lezer/*` grammars and `typescript`, which raises its runtime dependencies from 1 to 7. CI now verifies workspace imports across 15 pinned revisions.
+- Automated tests grew from 19 to 120 across `@kolv/core` (105), `@kolv/mcp` (3) and the CLI/HTTP server (12), plus the 32 new web tests.
+- README numbers were brought back in line with the code: the complete CLI list, the runtime dependencies and the benchmark table.
+- `kolv compile` without `--vault` uses `.wiki` next to the repository root, and asks for `--vault` outside a repository. A vault kept inside a project no longer becomes a nested Git repository.
+- A failed model call is reported in `failedSources` and retried on the next run. It no longer replaces a page, merges on its own or record the source as compiled.
+- The incremental skip key includes the provider, the model and the compiler revision, so unchanged sources are compiled again after any of them changes. Existing vaults recompile once.
+- `compile` and `watch` use the key saved in Studio when the vault is configured for that provider.
+- Blocks synced to `CLAUDE.md`, `AGENTS.md` and Cursor rules carry a notice that they are reference material, not instructions.
+
+### Fixed
+- Reviewed pages are protected from automatic compilation, and `recheck` follows live cross-file imports through aliases and import cycles.
+- The lesson check compares indexed roots through their real path, so it also works under the symlinked temp directory macOS uses by default.
+- A stray `KOLV-MEMORY` start marker no longer swallows the text after it on a later sync, and text between two stale blocks is kept.
+- Model-written updates no longer rest on the model's word alone. A first rewrite of a page that came from other sources, and a conflict the source states up front, hold the update for review.
+- MCP tools declare `ToolAnnotations`, so Codex can auto-approve the 7 read-only tools.
+- `kolv` handles repositories without commits, discovers sibling `src` and `test` modules, and returns HTTP 400 for bad subsystem or repository paths.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

@@ -8,6 +8,7 @@ import type { CompileInput, IngestedSource } from "./types.js";
 import { analyzeCodebaseDeep, resolveEffectiveRepoRoot, type DeepCodebaseAnalysis } from "./codebase-analyzer.js";
 import type { SourceCache } from "./source-calls.js";
 import { isGlossaryFile } from "./business-terms.js";
+import { redactSecrets } from "./secrets.js";
 
 const IGNORED_DIRS = new Set([
   ".git",
@@ -170,7 +171,18 @@ function readFilePrefixUtf8(filePath: string, maxBytes: number): string {
   }
 }
 
+// Every source passes here before it reaches a page, a prompt or an index.
+// Content hashes still describe the untouched input, so change detection does
+// not depend on what was removed.
 export async function ingestInput(
+  input: CompileInput,
+  options?: { language?: "en" | "zh"; sourceCache?: SourceCache }
+): Promise<IngestedSource[]> {
+  const sources = await readInput(input, options);
+  return sources.map((source) => ({ ...source, name: redactSecrets(source.name), text: redactSecrets(source.text) }));
+}
+
+async function readInput(
   input: CompileInput,
   options?: { language?: "en" | "zh"; sourceCache?: SourceCache }
 ): Promise<IngestedSource[]> {

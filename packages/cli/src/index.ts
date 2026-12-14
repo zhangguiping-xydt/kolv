@@ -29,6 +29,7 @@ import {
   predictImpact,
   resolveEffectiveRepoRoot,
   syncHarnessRules,
+  workTreeRoot,
   type CompileInput,
   type HarnessFormat,
   type KolvConfig,
@@ -179,6 +180,22 @@ function agentGuide(filePath: string, projectName: string, vaultDir: string, lea
   ].join("\n");
 }
 
+function defaultVaultDir(cwd: string): string {
+  const root = workTreeRoot(cwd);
+  if (!root) {
+    throw new Error("No Git repository contains this directory. Pass --vault <dir> to choose where the vault is created.");
+  }
+  return path.join(root, ".wiki");
+}
+
+// Keys saved in Studio serve the command line only for the provider the vault
+// already uses. A --provider flag still wins, and this never switches provider.
+function savedRuntime(vault: KolvVault): LLMRuntimeOptions | undefined {
+  const saved = loadSavedCredentials();
+  if (!saved?.apiKey || saved.provider !== vault.getConfig().provider) return undefined;
+  return { provider: saved.provider, model: saved.model, apiKey: saved.apiKey, baseUrl: saved.baseUrl };
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const command = args[0] ?? "serve";
@@ -234,7 +251,10 @@ async function main(): Promise<void> {
       console.error("Usage: kolv compile <path|url|repo> [--vault <dir>] [--force] [--auto-accept] [--ci-report <file>]");
       process.exit(1);
     }
-    const vaultDir = parsed.values.get("--vault") ?? process.cwd();
+    // Without --vault, a project keeps its vault next to its repository root.
+    // The current directory is never made into a vault: that would nest one
+    // Git repository inside another.
+    const vaultDir = parsed.values.get("--vault") ?? defaultVaultDir(process.cwd());
     const autoAccept = parsed.booleans.has("--auto-accept");
     const ciReportPath = parsed.values.get("--ci-report");
     const rawProvider = parsed.values.get("--provider");
@@ -253,7 +273,7 @@ async function main(): Promise<void> {
       const result = await vault.compile([input], {
         force: parsed.booleans.has("--force"),
         autoMergeClean: autoAccept,
-        runtime: rawProvider ? { provider: rawProvider as KolvConfig["provider"] } : undefined,
+        runtime: rawProvider ? { provider: rawProvider as KolvConfig["provider"] } : savedRuntime(vault),
         onEvent: (ev) => {
           console.log(`[${String(ev.progress).padStart(3, " ")}%] (${ev.stage}) ${ev.message}`);
         },
@@ -262,11 +282,15 @@ async function main(): Promise<void> {
       console.log(
         `\n✓ Staged ${result.heldForReview.length} proposal(s) in Review Inbox (${result.skippedSources} unchanged skipped).`
       );
+      for (const failed of result.failedSources) {
+        console.log(`  ⚠ Not compiled: ${failed.source} — ${failed.reason}. It is retried on the next run.`);
+      }
       const reportLines: string[] = [
         "## Kolv Living Wiki Update",
         "",
         `- **Processed sources**: ${result.processedSources} (${result.skippedSources} unchanged skipped)`,
         `- **Proposals generated**: ${result.proposals.length}`,
+        `- **Not compiled (model call failed)**: ${result.failedSources.length}`,
         "",
         "### Changes",
       ];
@@ -286,6 +310,9 @@ async function main(): Promise<void> {
       if (autoAccept) {
         console.log(`✓ Auto-accepted ${result.autoMerged.length} clean proposal(s) into wiki/`);
         reportLines.push("", `Auto-accepted: ${result.autoMerged.length}. Held for review: ${result.heldForReview.length}.`);
+      }
+      for (const failed of result.failedSources) {
+        reportLines.push(`- **NOT COMPILED** \`${failed.source}\` — the model call failed: ${failed.reason}`);
       }
       if (ciReportPath) {
         const resolvedReport = path.resolve(ciReportPath);
@@ -386,10 +413,14 @@ async function main(): Promise<void> {
           const res = await vault.compile([{ kind: "path", value: target }], {
             force: false,
             autoMergeClean: true,
+            runtime: savedRuntime(vault),
           });
-          if (res.autoMerged.length > 0 || res.heldForReview.length > 0) {
+          if (res.autoMerged.length > 0 || res.heldForReview.length > 0 || res.failedSources.length > 0) {
+            const notCompiled = res.failedSources.length
+              ? ` · ✗ ${res.failedSources.length} not compiled (model call failed, retried)`
+              : "";
             console.log(
-              `[${new Date().toLocaleTimeString()}] (${reason}) ✓ ${res.autoMerged.length} auto-merged · ⚠ ${res.heldForReview.length} contradiction(s) held for review`
+              `[${new Date().toLocaleTimeString()}] (${reason}) ✓ ${res.autoMerged.length} auto-merged · ⚠ ${res.heldForReview.length} contradiction(s) held for review${notCompiled}`
             );
           }
         } catch (err) {
@@ -577,7 +608,7 @@ async function main(): Promise<void> {
     }
 
     console.log(`\n✓ Kolv attached to "${path.basename(projectDir)}"`);
-    console.log(`  • Compiled wiki:  ${vaultDir}/wiki (${compiled.autoMerged.length} auto-merged, ${compiled.heldForReview.length} conflicts)`);
+    console.log(`  • Compiled wiki:  ${vaultDir}/wiki (${compiled.autoMerged.length} auto-merged, ${compiled.heldForReview.length} conflicts${compiled.failedSources.length ? `, ${compiled.failedSources.length} not compiled because the model call failed` : ""})`);
     console.log(`  • Claude Code:    wrote ${path.join(projectDir, ".mcp.json")}`);
     console.log(`  • Cursor / IDE:   wrote ${path.join(projectDir, ".cursor/mcp.json")}`);
     if (claudeMdPath) {

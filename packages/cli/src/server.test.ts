@@ -261,6 +261,54 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
     });
     assert.equal(crossSite.status, 403);
 
+    // 2b. Another loopback port is a different application: refused, and no CORS grant
+    const decoyDir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-cli-decoy-"));
+    const otherLocalPort = await rawHttpRequest({
+      port,
+      method: "POST",
+      path: "/api/attach-project",
+      headers: { Host: `127.0.0.1:${port}`, Origin: "http://localhost:3000", "Sec-Fetch-Site": "same-site" },
+      body: JSON.stringify({ targetDir: decoyDir }),
+    });
+    const decoyWritten = fs.existsSync(path.join(decoyDir, ".mcp.json")) || fs.existsSync(path.join(decoyDir, "CLAUDE.md"));
+    fs.rmSync(decoyDir, { recursive: true, force: true });
+    assert.equal(otherLocalPort.status, 403);
+    assert.equal(decoyWritten, false, "A page on another localhost port must never write into a project");
+    assert.equal(otherLocalPort.headers["access-control-allow-origin"], undefined);
+
+    const preflight = await rawHttpRequest({
+      port,
+      method: "OPTIONS",
+      path: "/api/vaults",
+      headers: { Host: `127.0.0.1:${port}`, Origin: "http://localhost:3000", "Access-Control-Request-Method": "POST" },
+    });
+    assert.equal(preflight.status, 403);
+    assert.equal(preflight.headers["access-control-allow-origin"], undefined);
+
+    // An embedded load carries Sec-Fetch-Site but no Origin
+    const embeddedNoOrigin = await rawHttpRequest({
+      port,
+      path: "/api/vaults?lang=zh",
+      headers: { Host: `127.0.0.1:${port}`, "Sec-Fetch-Site": "same-site" },
+    });
+    assert.equal(embeddedNoOrigin.status, 403);
+
+    // 2c. The UI's own origin and a same-origin development proxy still work
+    const ownOrigin = await rawHttpRequest({
+      port,
+      path: "/api/vaults",
+      headers: { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}`, "Sec-Fetch-Site": "same-origin" },
+    });
+    assert.equal(ownOrigin.status, 200);
+    assert.equal(ownOrigin.headers["access-control-allow-origin"], undefined);
+
+    const devProxy = await rawHttpRequest({
+      port,
+      path: "/api/vaults",
+      headers: { Host: `127.0.0.1:${port}`, Origin: "http://localhost:5173", "Sec-Fetch-Site": "same-origin" },
+    });
+    assert.equal(devProxy.status, 200);
+
     // 3. Unknown vault returns 404 (not silent fallback)
     const missingVault = await fetch(`${url}/api/state?vault=does-not-exist`);
     assert.equal(missingVault.status, 404);
@@ -337,6 +385,8 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
       headers: { Host: `127.0.0.1:${port}` },
     });
     assert.equal(traversal.headers["x-content-type-options"], "nosniff");
+    assert.equal(traversal.headers["content-security-policy"], "frame-ancestors 'self'");
+    assert.equal(traversal.headers["x-frame-options"], "SAMEORIGIN");
     assert.ok(!traversal.body.includes('"kolv-monorepo"'), "Path traversal must never expose repository package.json");
 
     // 8. Real-time SSE compile stream -> stages proposal -> stale 409 check -> force overwrite recovery
@@ -427,6 +477,43 @@ test("CLI init --no-git & compile --provider validation", () => {
     );
   } finally {
     fs.rmSync(tmpVault, { recursive: true, force: true });
+  }
+});
+
+test("CLI compile never turns a folder into a vault on its own or nests a repository inside a project", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-cli-nested-"));
+  const run = (cwd: string, ...args: string[]) =>
+    execFileSync(process.execPath, [cliEntry, ...args], { cwd, stdio: "pipe" });
+  try {
+    // Inside a project, with or without --vault, the vault belongs to that project's repository
+    const project = path.join(root, "project");
+    const sub = path.join(project, "sub");
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, "notes.md"), "# Notes\n\nThe scheduler retries failed tasks three times.\n");
+    execFileSync("git", ["init", "-q"], { cwd: project, stdio: "pipe" });
+    run(sub, "compile", "notes.md", "--provider", "local-heuristic");
+    assert.equal(fs.existsSync(path.join(sub, "wiki")), false, "A project subdirectory must not become a vault");
+    assert.equal(fs.existsSync(path.join(sub, ".git")), false, "A nested repository must never be created");
+    assert.equal(fs.existsSync(path.join(project, ".wiki", "wiki")), true, "The default vault sits next to the repository root");
+    assert.equal(fs.existsSync(path.join(project, ".wiki", ".git")), false, "A vault inside a project stays part of that project");
+
+    run(sub, "compile", "notes.md", "--provider", "local-heuristic", "--vault", path.join(project, "vault-beside"));
+    assert.equal(fs.existsSync(path.join(project, "vault-beside", ".git")), false);
+
+    // A standalone folder still gets its own repository when it is named explicitly
+    const standalone = path.join(root, "standalone-vault");
+    run(root, "compile", path.join(sub, "notes.md"), "--provider", "local-heuristic", "--vault", standalone);
+    assert.equal(fs.existsSync(path.join(standalone, ".git")), true);
+
+    // Outside every repository the command asks for --vault instead of initialising the current directory
+    const loose = path.join(root, "loose");
+    fs.mkdirSync(loose);
+    fs.writeFileSync(path.join(loose, "a.md"), "# A\n\nAlpha retries failed tasks three times.\n");
+    assert.throws(() => run(loose, "compile", "a.md", "--provider", "local-heuristic"), /Pass --vault/);
+    assert.equal(fs.existsSync(path.join(loose, "wiki")), false);
+    assert.equal(fs.existsSync(path.join(loose, ".git")), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

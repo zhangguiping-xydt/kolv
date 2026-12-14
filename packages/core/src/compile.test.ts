@@ -61,6 +61,143 @@ test("recompilation preserves external edits even after reindexing, but merges u
   assert.match(vault.getPage("notes")!.body, /Reviewed manual note/);
 });
 
+test("a failed model call is reported, never merged, never recorded, and leaves existing pages alone", async (context) => {
+  const { vault, source } = fixture(context);
+  const file = path.join(source, "notes.md");
+  const write = (version: number) =>
+    fs.writeFileSync(file, `# Notes\n\nOur service retries failed tasks ${version} times before alerting.`);
+  const compile = () => vault.compile([{ kind: "path", value: file }], { autoMergeClean: true });
+  const savedKey = process.env.OPENAI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+  try {
+    // A page written by the local compiler
+    write(1);
+    assert.equal((await compile()).autoMerged.length, 1);
+    const page = vault.getPage("notes")!;
+
+    // The model cannot be reached: nothing replaces the page and nothing is recorded
+    vault.updateConfig({ provider: "openai" });
+    write(2);
+    const failed = await compile();
+    assert.equal(failed.failedSources.length, 1);
+    assert.match(failed.failedSources[0].reason, /No API key configured/);
+    assert.equal(failed.autoMerged.length, 0);
+    assert.equal(failed.heldForReview.length, 0);
+    assert.equal(failed.processedSources, 0);
+    assert.equal(vault.getPage("notes")?.rawMarkdown, page.rawMarkdown);
+    assert.equal(vault.listProposals("pending").length, 0);
+
+    // The next run asks the model again instead of skipping the source
+    const again = await compile();
+    assert.equal(again.skippedSources, 0);
+    assert.equal(again.failedSources.length, 1);
+  } finally {
+    if (savedKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = savedKey;
+  }
+});
+
+test("a failed model call offers a new page for review, labelled as a local result", async (context) => {
+  const { vault, source } = fixture(context);
+  const file = path.join(source, "fresh.md");
+  fs.writeFileSync(file, "# Fresh\n\nAlpha retries failed tasks three times before alerting.");
+  const savedKey = process.env.OPENAI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+  try {
+    vault.updateConfig({ provider: "openai" });
+    const result = await vault.compile([{ kind: "path", value: file }], { autoMergeClean: true });
+    assert.equal(result.autoMerged.length, 0, "A local stand-in is never merged on its own");
+    assert.equal(result.heldForReview.length, 1);
+    assert.equal(result.heldForReview[0].proposedBy, "local-heuristic");
+    assert.match(result.heldForReview[0].reason, /model call failed/i);
+    assert.equal(result.failedSources.length, 1);
+  } finally {
+    if (savedKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = savedKey;
+  }
+});
+
+test("a source is skipped only for the same provider, model and compiler revision", async (context) => {
+  const { vault, source } = fixture(context);
+  const file = path.join(source, "notes.md");
+  fs.writeFileSync(file, "# Notes\n\nOur service retries failed tasks three times before alerting.");
+  const compile = () => vault.compile([{ kind: "path", value: file }], { autoMergeClean: true });
+  assert.equal((await compile()).skippedSources, 0);
+  assert.equal((await compile()).skippedSources, 1);
+  vault.updateConfig({ model: "another-model" });
+  assert.equal((await compile()).skippedSources, 0, "Another model gives another page, so the source is compiled again");
+});
+
+test("model output does not replace a page from other sources, or skip a conflict the source states, on its own word", async (context) => {
+  const { vault, source } = fixture(context);
+  const { serializeCompiledMarkdown } = await import("./markdown.js");
+  const second = path.join(source, "second.md");
+  const keepBehaviour =
+    "## Behaviour\n\nThe scheduler retries failed tasks three times before alerting.\n\nThe scheduler publishes a queue depth metric each minute.";
+  vault.savePage(
+    "scheduler",
+    serializeCompiledMarkdown(
+      {
+        slug: "scheduler",
+        title: "Scheduler",
+        category: "Concepts",
+        tags: [],
+        summary: "Scheduler behaviour",
+        updatedAt: new Date().toISOString(),
+        sources: [path.join(source, "first.md")],
+      },
+      "## Behaviour\n\nThe scheduler retries failed tasks three times before alerting."
+    )
+  );
+  const modelPage = (body: string) => ({
+    pages: [
+      { targetSlug: "scheduler", title: "Scheduler", category: "Concepts", tags: [], summary: "s", reason: "model update", body, contradictions: [] },
+    ],
+  });
+  let reply: ReturnType<typeof modelPage> = modelPage(keepBehaviour);
+  const urls: string[] = [];
+  const realFetch = globalThis.fetch;
+  const savedKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "sk-test-offline-model-000000000000";
+  globalThis.fetch = (async (input: string | URL) => {
+    urls.push(String(input));
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply) } }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    vault.updateConfig({ provider: "openai" });
+    const compile = (text: string) => {
+      fs.writeFileSync(second, `# Second\n\n${text}`);
+      return vault.compile([{ kind: "path", value: second }], { autoMergeClean: true });
+    };
+
+    // The model rewrites a page written from another source and reports no conflict
+    const foreign = await compile("The scheduler publishes a queue depth metric.");
+    assert.equal(foreign.autoMerged.length, 0, "A first rewrite from a new source waits for review");
+    assert.ok(foreign.heldForReview[0]?.contradictions.some((c) => c.id.startsWith("gate-origin-")));
+    vault.acceptProposal(foreign.heldForReview[0].id);
+
+    // Once the page cites this source, an update from it merges when nothing conflicts
+    const clean = await compile("The scheduler publishes a queue depth metric every minute.");
+    assert.equal(clean.autoMerged.length, 1, clean.heldForReview[0]?.contradictions.map((c) => c.id).join(","));
+    assert.equal(clean.autoMerged[0].slug, "scheduler");
+
+    // The model keeps silent about a conflict that the source states up front
+    const silent = await compile("The scheduler no longer retries failed tasks; it alerts at once.");
+    assert.equal(silent.autoMerged.length, 0);
+    assert.ok(silent.heldForReview[0]?.contradictions.some((c) => c.id.startsWith("gate-local-")));
+
+    // Every request went to the stubbed provider endpoint
+    assert.ok(urls.length >= 3 && urls.every((url) => url.startsWith("https://api.openai.com/")));
+  } finally {
+    globalThis.fetch = realFetch;
+    if (savedKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = savedKey;
+  }
+});
+
 test("separate agents can submit competing proposals without deleting each other's work", (context) => {
   const { vault } = fixture(context);
   const common = { slug: "plan", title: "Plan", reason: "Please review" };
