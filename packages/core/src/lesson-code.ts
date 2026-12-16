@@ -4,6 +4,8 @@ import path from "node:path";
 import { stripCommentsPreserveLines } from "./codebase-analyzer.js";
 import { functionRevisions } from "./function-revision.js";
 import { isTestFilePath } from "./language-profiles.js";
+import { scanImports } from "./source-imports.js";
+import { moduleValues, valueFiles } from "./lesson-values.js";
 import { callTarget, extractFileFacts, parseDeclaration, type FileFacts } from "./source-calls.js";
 import { LOCATION_TAG, isLocationSource } from "./source-locations.js";
 import type { WikiPage } from "./types.js";
@@ -26,6 +28,7 @@ export type Regression = {
   test: string;
   digest: string;
   calls: { from: string; to: string; digest: string }[];
+  values?: string;
 };
 
 // A symbol must be unique in both the accepted index and the live source.
@@ -93,6 +96,7 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
   const failed = new Set<string>();
   const seen = new Map<string, ReturnType<typeof snapshot>>();
   const symbols = new Map<string, string | null>();
+  const spans = new Map<string, { from: number; to: number }>();
   const locations = new Map<string, { file: string; symbol: string; line: number }>();
   const revision = (binding: string, expectedRoot?: string): string | undefined => {
     const marker = binding.indexOf("#");
@@ -111,6 +115,7 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
       const functions = functionRevisions(path.extname(file).toLowerCase(), current.data, current.digest);
       const fn = functions.get(symbol);
       if (!fn) return;
+      spans.set(binding, fn);
       locations.set(binding, { file, symbol, line: fn.line });
       return createHash("sha256")
         .update(JSON.stringify(["function-v1", current.realRoot, binding, fn.digest]))
@@ -124,7 +129,9 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
   // Follow outgoing imports in the current sources. A callee supports a
   // claim but must never become another subject that can trigger recall.
   const modules = new Map<string, FileFacts>();
+  const values = new Map<string, ReturnType<typeof moduleValues>>();
   const tests = new Map<string, string>();
+  const data = new Map<string, { digest: string; imports: string[] }>();
   function regression(code: string[], test: string): Regression | undefined {
     const spec = regressionTest(test);
     if (!spec || !code.length || !revision(code[0])) return;
@@ -155,7 +162,9 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
       if (!modules.has(file)) {
         const ext = path.extname(file).toLowerCase();
         const text = new TextDecoder("utf8", { fatal: true }).decode(seen.get(file)!.data);
-        modules.set(file, extractFileFacts(file, ext, stripCommentsPreserveLines(text, ext, true), text));
+        const parsed = scanImports(text, ext);
+        modules.set(file, extractFileFacts(file, ext, stripCommentsPreserveLines(text, ext, true), text, parsed));
+        values.set(file, moduleValues(text, ext, parsed.bindings));
       }
       return modules.get(file)!;
     };
@@ -167,14 +176,17 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
         tests.set(key, current.digest);
       }
       const calls: Regression["calls"] = [];
+      const support = new Map<string, string[]>();
+      const { files: dataFiles, include } = valueFiles(root, visited);
       // Set iteration visits newly added callees once, including in cycles.
       const pending = new Set(code);
       for (const from of pending) {
         if (!revision(from, root)) return;
         const file = from.split("#")[0];
-        if (!/\.(?:py|[jt]sx?|[mc]js)$/i.test(file)) continue;
+        if (!/\.(?:py|[jt]sx?|[mc][jt]s)$/i.test(file)) continue;
         const line = locations.get(from)?.line;
-        const targets = new Set<string>();
+        const callees = new Set<string>();
+        const resolved = new Set<string>();
         for (const call of read(file).calls) {
           if (line !== undefined && call.from !== line) continue;
           const target = callTarget(
@@ -184,16 +196,38 @@ export function codeRevisions(pages: WikiPage[], origins: Set<string>) {
             (p, name) => index.get(p)?.counts.has(name) ?? false,
             read,
           );
-          if (target) targets.add(target.file + "#" + target.name);
+          if (target) {
+            callees.add(target.file + "#" + target.name);
+            resolved.add(call.module + ":" + call.name);
+          }
         }
-        for (const to of [...targets].sort()) {
+        const extra = values.get(file)!(spans.get(from), resolved);
+        if (extra.digests.length) support.set(from, extra.digests);
+        for (const specifier of extra.modules) include(file, specifier);
+        for (const to of [...callees].sort()) {
           const digest = revision(to, root);
           if (!digest || calls.length >= 32) return;
           calls.push({ from, to, digest });
           pending.add(to);
         }
       }
-      return { test, digest: tests.get(key)!, calls };
+      for (const file of dataFiles) {
+        const id = JSON.stringify([root, file]);
+        if (!data.has(id)) {
+          const current = seen.get(file)?.realRoot === root ? seen.get(file) : snapshot(root, file);
+          if (!current) return;
+          const imports = file.endsWith(".json") ? [] : scanImports(
+            new TextDecoder("utf8", { fatal: true }).decode(current.data), path.extname(file),
+          ).modules;
+          data.set(id, { digest: current.digest, imports });
+        }
+        const value = data.get(id)!;
+        support.set(file, [value.digest]);
+        for (const specifier of value.imports) include(file, specifier);
+      }
+      const result: Regression = { test, digest: tests.get(key)!, calls };
+      if (support.size) result.values = createHash("sha256").update(JSON.stringify([...support])).digest("hex");
+      return result;
     } catch {
       // Missing tests, unreadable dependencies and incomplete traversals
       // cannot establish that the original evidence still holds.

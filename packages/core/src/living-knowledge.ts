@@ -266,11 +266,13 @@ export function readLesson(p: Source): Lesson | undefined {
     const page = /^- \[\[([^\]\n]+)\]\] @ ([a-f0-9]{64})$/.exec(row);
     const file = /^- Code: (.+) @ ([a-f0-9]{64})$/.exec(row);
     const test = /^- Test: (.+) @ ([a-f0-9]{64})$/.exec(row);
+    const values = /^- Values: ([a-f0-9]{64})$/.exec(row);
     const call = /^- Call: ([^>]+) -> ([^>]+) @ ([a-f0-9]{64})$/.exec(row);
     const alias = /^- Alias: (.+)$/.exec(row);
     if (page) bindings.push({ slug: page[1], digest: page[2] });
     else if (file) files.push({ file: file[1], digest: file[2] });
     else if (test && !regression) regression = { test: test[1], digest: test[2], calls: [] };
+    else if (values && regression && !regression.values) regression.values = values[1];
     else if (call && regression) regression.calls.push({ from: call[1], to: call[2], digest: call[3] });
     else if (row.startsWith("- When: ") && !when) {
       try {
@@ -371,6 +373,7 @@ export function stageLesson(
       if (!matchesRegression(revisionFor, code, check.regression))
         throw new Error("Regression evidence changed during verification. No lesson staged.");
       bindings.push("- Test: " + test + " @ " + digest);
+      if (check.regression.values) bindings.push("- Values: " + check.regression.values);
       for (const call of calls)
         bindings.push("- Call: " + call.from + " -> " + call.to + " @ " + call.digest);
     }

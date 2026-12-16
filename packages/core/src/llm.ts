@@ -43,7 +43,7 @@ export interface CompiledCandidate {
 
 // Bump when the compiler's prompts or heuristics change, so that unchanged
 // sources are compiled again.
-export const COMPILER_REVISION = "2026-12-14.1";
+export const COMPILER_REVISION = "2026-12-16.1";
 
 export interface CompileReport {
   /** A model was configured but could not produce the page, so the local compiler stood in. */
@@ -1144,44 +1144,91 @@ function extractContentTerms(text: string): Set<string> {
   return out;
 }
 
+const negationPattern =
+  /\b(not|never|deprecated|replaces|instead of|no longer|false|avoid|outdated)\b|(不再|已废弃|弃用|替代|替换为|改为|避免|过时|并非|错误)/i;
+
+// Compare one measured value only when the entire surrounding statement
+// (including qualifiers and units) agrees. A version or a date isn't a count.
+const numberWords = "zero one two three four five six seven eight nine ten".split(" ");
+function quantity(claim: string) {
+  const text = claim.toLowerCase().replace(/\s+/g, " ").replace(/[.!。！]$/, "");
+  const match = /(?<![\w.+-])(\d+(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten)(?= (?:times|seconds|minutes|hours|days|bytes)\b|\s*(?:次|秒|分钟|小时|天|字节))/.exec(text);
+  if (!match) return;
+  const word = numberWords.indexOf(match[1]);
+  const value = word === -1 ? Number(match[1]) : word;
+  const key = text.slice(0, match.index) + "#" + text.slice(match.index + match[0].length);
+  return { key, value };
+}
+
+const actionStem = (term: string) => term.replace(/ies$/, "y").replace(/(?:ing|s)$/, "");
+function negatedAction(claim: string) {
+  // "never drops X while retrying X" negates dropping, not retrying.
+  const verb = /\b(?:never|does not|do not|avoid)\s+([a-z]+)\b/i.exec(claim)?.[1].toLowerCase();
+  if (!verb || /^(?:be|have|use|allow|support|require|need|fail|stop|disable)$/.test(verb)) return;
+  return actionStem(verb);
+}
+
 export function detectLocalContradictions(source: IngestedSource, relatedPages: WikiPage[]): Contradiction[] {
   const results: Contradiction[] = [];
-  const newLines = stripFencedCodeForScan(source.text)
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 10);
-  const negationPattern =
-    /\b(not|never|deprecated|replaces|instead of|no longer|false|avoid|outdated)\b|(不再|已废弃|弃用|替代|替换为|改为|避免|过时|并非|错误)/i;
+  const clauses = (text: string) => stripFencedCodeForScan(text)
+    .split(/(?<=[.!?。！？])\s+|[;；\n]+|,\s+(?=only\b)|\s+while\s+/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 10 && !s.startsWith("#") && !s.startsWith("- [^"));
+  const changes = [...new Set(clauses(source.text))].flatMap((line) => {
+    const amount = quantity(line);
+    const negated = negationPattern.test(line);
+    return amount || negated ? [{ line, amount, negated }] : [];
+  });
+  if (!changes.length) return results;
 
   for (const page of relatedPages.slice(0, 3)) {
-    const existingSentences = stripFencedCodeForScan(page.body)
-      .split(/(?<=[.!?。！？])\s+|\n+/)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 14 && !s.startsWith("#") && !s.startsWith("- [^"));
+    // Index the page once instead of truncating both sides or comparing
+    // every source line to every sentence.
+    const claims = new Map<string, Set<string>>();
+    const byTerm = new Map<string, string[]>();
+    const amounts = new Map<string, { value: number; claim: string }>();
+    for (const old of new Set(clauses(page.body))) {
+      if (negationPattern.test(old)) continue;
+      const amount = quantity(old);
+      if (amount) amounts.set(amount.key, { value: amount.value, claim: old });
+      const terms = extractContentTerms(old);
+      claims.set(old, terms);
+      for (const term of terms) {
+        if (!byTerm.has(term)) byTerm.set(term, []);
+        byTerm.get(term)!.push(old);
+      }
+    }
 
-    for (const newLine of newLines.slice(0, 16)) {
-      if (!negationPattern.test(newLine)) continue;
-      const newTokens = extractContentTerms(newLine);
-      if (newTokens.size < 2) continue;
-
-      for (const oldSentence of existingSentences.slice(0, 12)) {
-        if (negationPattern.test(oldSentence)) continue;
-        const oldTokens = extractContentTerms(oldSentence);
-        const overlap = Array.from(oldTokens).filter((t) => newTokens.has(t));
-        const threshold = overlap.some((t) => /[\u4e00-\u9fff]/.test(t)) ? 2 : 3;
-        if (overlap.length >= threshold) {
-          results.push({
-            id: `contra-${page.slug}-${results.length + 1}`,
-            severity: "high",
-            existingClaim: oldSentence.slice(0, 220),
-            newClaim: newLine.slice(0, 220),
-            sourceRef: source.name,
-            explanation: `New source "${source.name}" introduces a conflicting or deprecating claim regarding ${overlap.slice(0, 3).join(", ")} compared to [[${page.slug}]].`,
-          });
-          if (results.length >= 5) return results;
+    for (const { line, amount, negated } of changes) {
+      let conflict: string | undefined;
+      const prior = amount && amounts.get(amount.key);
+      if (prior && prior.value !== amount.value) conflict = prior.claim;
+      if (!conflict && negated) {
+        const terms = extractContentTerms(line);
+        const action = negatedAction(line);
+        const counts = new Map<string, number>();
+        for (const term of terms) {
+          for (const old of byTerm.get(term) ?? []) counts.set(old, (counts.get(old) ?? 0) + 1);
+        }
+        for (const [old, count] of counts) {
+          if (count < 2) continue;
+          const oldTerms = claims.get(old)!;
+          if (count < 3 && ![...oldTerms].some((term) => /[\u4e00-\u9fff]/.test(term) && terms.has(term))) continue;
+          if (action && ![...oldTerms].some((term) => actionStem(term) === action)) continue;
+          conflict = old;
           break;
         }
       }
+      if (!conflict) continue;
+      results.push({
+        id: `contra-${page.slug}-${results.length + 1}`,
+        severity: "high",
+        existingClaim: conflict.slice(0, 220),
+        newClaim: line.slice(0, 220),
+        sourceRef: source.name,
+        explanation: `New source "${source.name}" may contradict the recorded claim in [[${page.slug}]].`,
+      });
+      if (results.length >= 5) return results;
     }
   }
   return results;

@@ -63,8 +63,16 @@ function writeFileAtomic(filePath: string, content: string, exclusive = false): 
 export function workTreeRoot(dir: string): string | undefined {
   const home = os.homedir();
   for (let current = path.resolve(dir); ; current = path.dirname(current)) {
-    if (current !== home && fs.existsSync(path.join(current, ".git"))) return current;
     if (current === home || path.dirname(current) === current) return undefined;
+    // An empty .git directory in a shared parent must not combine unrelated
+    // vaults. Linked worktrees and submodules use a gitdir file instead.
+    const marker = path.join(current, ".git");
+    const stat = fs.statSync(marker, { throwIfNoEntry: false });
+    if (stat?.isDirectory() && fs.existsSync(path.join(marker, "HEAD"))) return current;
+    if (stat?.isFile() && stat.size <= 4096) {
+      const gitDir = /^gitdir: (.+)$/.exec(fs.readFileSync(marker, "utf8").trimEnd())?.[1];
+      if (gitDir && fs.existsSync(path.resolve(current, gitDir, "HEAD"))) return current;
+    }
   }
 }
 
