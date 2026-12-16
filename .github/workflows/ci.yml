@@ -32,6 +32,15 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: pnpm
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Enable the pytest watch regression
+        run: |
+          python3 -m pip install pytest==8.4.2
+          python3 -m pytest --version
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
