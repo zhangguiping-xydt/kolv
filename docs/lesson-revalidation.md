@@ -14,7 +14,7 @@ The change tells us **which claims need review**. A test supports only the behav
 
 1. From a trusted project root, run [`kolv learn`](memory-and-code-context.md#learn-from-a-passing-regression-test) with one named regression. Kolv checks the test and bound sources before and after the run. An individual reviewer decides whether to publish the proposal.
 2. The Markdown lesson records the test identifier and a SHA-256 digest tied to the local project and path. For a supported static import, it also records the caller, callee and callee revision. The digest covers the entire test file, including changes to other tests. Kolv stores neither a runnable copy of the test nor its output.
-3. Approval and subsequent knowledge lookups compare the live bindings, resolved calls and test digest. A mismatch withholds the answer. The `stale` entry identifies the lesson for review. Exact restoration of the verified evidence can make the lesson eligible again.
+3. Approval and subsequent knowledge lookups compare the live bindings, resolved calls, test digest and supporting values. A mismatch withholds the answer. The `stale` entry identifies the lesson for review. Exact restoration of the verified evidence can make the lesson eligible again.
 4. A caller can request `recall --details` to see the recorded calls on a current lesson. A dependency is evidence. Only explicitly bound code and the existing topic or alias rules can select the lesson. All business conditions still apply.
 5. After an equivalent change, use the lesson slug from `stale` and supply the original test identifier yourself. Review the proposed diff before accepting it.
 
@@ -26,11 +26,17 @@ kolv review --accept "$proposal_id" --vault "$vault"
 
 The local CLI executes the test with the caller's permissions. Run it only on trusted code in an appropriate environment. Lookup, MCP and review never run tests. A successful recheck with new evidence stages a proposal under the same topic, scope and slug. A failed run produces no proposal. An old generated test lesson that lacks a full evidence record stays on disk and needs a fresh `learn` and review. Manually proposed lessons retain their explicit evidence rules.
 
+## Why an unchanged function can lose its evidence
+
+A function can return `config.BASE` or call a handler from `bonuses[name]` without changing its own source. For test-backed lessons, Kolv follows references to supported top-level helpers, variables and local imports in the entry and its resolved callees. It hashes the relevant local declarations and the full files of imported data modules, including local JSON. The optional `Values` line stores one digest. It contains no configuration text. The same check runs before and after a test, during approval and at lookup.
+
+An older lesson that needs this additional evidence stays on disk but is withheld until rechecked. Kolv cannot infer what the configuration contained during an earlier test. Restoring the exact verified evidence restores eligibility without a new command.
+
 ## What this check can miss
 
 The [source resolver](../packages/core/src/source-calls.ts) recognizes a limited set of Python and JavaScript/TypeScript imports in indexed files. It follows outgoing calls transitively, with up to 16 imported call candidates per declaration. The [lesson check](../packages/core/src/lesson-code.ts) visits up to 32 modules and records up to 32 call edges per lesson. If a traversal exceeds either budget, Kolv declines to establish a new baseline. Cycles terminate at previously visited bindings.
 
-A static call is only a possible dependency. Unexecuted branches can cause extra reviews. Dynamic dispatch, same-file helpers, runtime configuration, imported constants, test fixtures, unindexed files and changes to the environment can go undetected. Bind additional indexed code explicitly where needed. A business policy may have changed even if every test passes.
+The [value check](../packages/core/src/lesson-values.ts) shares the 32-file budget. Per binding it follows up to 128 local declarations. It stops after 1,024 candidate paths per lesson. An unrelated edit in an imported data file may suspend a lesson. Computed imports, runtime mutations, environment variables, test fixtures and external services can still change behavior without a visible edit. A business policy may have changed even if every test passes.
 
 ## Research informing the roadmap
 
@@ -52,10 +58,21 @@ These are independent design comparisons. The links point to the authors' work. 
 The [CLI regression](../packages/cli/src/recheck.test.ts) and [source tests](../packages/core/src/lesson-code.test.ts) exercise synthetic changes. Run them from the repository root after `pnpm build`.
 
 ~~~bash
-node --test packages/cli/dist/recheck.test.js packages/core/dist/lesson-code.test.js
+node --test packages/cli/dist/recheck.test.js packages/core/dist/lesson-code.test.js packages/core/dist/compile.test.js
 ~~~
 
 An archived offline harness, [`scripts/ab/lesson-evidence.mjs`](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/lesson-evidence.mjs), applies thirteen edits to a synthetic project and records whether the lesson check agrees with its regression test. Its [recorded result](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/lesson-evidence/README.md) shows two erroneous reuses, both through dependencies that are not static calls, and four unnecessary suspensions after renames, moves and an equivalent rewrite.
+
+Replaying that same fixture on 2026-12-16 gave the following results. The comparison uses the same test assertions on both sides.
+
+| Check | Before | After |
+|---|---:|---:|
+| Incorrect reuse after changing the imported constant or dispatch table | 2 | 0 |
+| Suspension despite a passing test after a refactor | 4 | 4 |
+| Conflicting statement detected at nine different line positions | 5/9 | 9/9 |
+| Correct decisions on one count change and three unrelated negations | 0/4 | 4/4 |
+
+A separate edit changed the test file itself and still suspended reuse as intended. These examples exercise one synthetic project. They cannot estimate the error rate on real repositories.
 
 The earlier [public repair trial](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/history/results/README.md) measured seven distinct problems. Each arm passed 12 of 14 attempts. None of those problems confirmed the conditions for historical advice. That trial leaves the benefit of reusing lessons open.
 

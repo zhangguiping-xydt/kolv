@@ -234,3 +234,32 @@ test("context packs cap long fenced code and retain balanced fences", (context) 
     }
   }
 });
+
+test("local review compares later claims, scopes negation and compares like-for-like quantities", async (t) => {
+  const { detectLocalContradictions } = await import("./llm.js");
+  const { vault } = fixture(t);
+  const filler = "The queue publishes load metrics.\n".repeat(80);
+  const claim = "The scheduler retries failed tasks three times before alerting.";
+  vault.savePage("policy", "# Policy\n\n" + filler + claim + "\n订单服务在超时后默认重试3次再报警。");
+  const page = vault.getPage("policy")!;
+  const check = (text: string) => detectLocalContradictions(
+    { id: "s", kind: "note", name: "policy", origin: "note://policy", contentHash: "fixture", text: filler + text },
+    [page],
+  );
+  for (const text of [
+    "The scheduler no longer retries failed tasks; it alerts at once.",
+    "The scheduler does not retry failed tasks.",
+    "The scheduler never retries failed tasks.",
+    claim.replace("three", "five"),
+    "订单服务在超时后默认重试5次再报警。",
+  ]) assert.equal(check(text).length, 1, text);
+  for (const text of [
+    claim.replace("three", "3"),
+    claim.replace("three times", "five seconds"),
+    claim.replace("failed tasks three", "completed tasks five"),
+    "The scheduler does not retry completed tasks, only failed ones.",
+    "The scheduler never drops failed tasks while it retries them.",
+    "Avoid restarting the scheduler; it retries failed tasks as described.",
+    "~~~text\n" + claim.replace("three", "five") + "\n~~~",
+  ]) assert.deepEqual(check(text), [], text);
+});

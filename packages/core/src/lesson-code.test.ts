@@ -625,3 +625,42 @@ test("regression evidence follows live imports through aliases and cycles withou
   fs.unlinkSync(path.join(path.dirname(file), "test_points.py"));
   assert.equal(check(), undefined);
 });
+
+test("value evidence follows aliases, JSON and same-file helpers without tracking unrelated declarations", async (t) => {
+  const { v, file, index } = await setup(t);
+  const root = path.dirname(file);
+  const write = (name: string, text: string) => fs.writeFileSync(path.join(root, name), text);
+  const source = "from rates import A as rate\ndef post_receipt():\n    return rate\n";
+  write("ledger.py", source);
+  write("rates.py", "A = 10\nB = 20\n");
+  write("test_order.py", "def test_order(): pass\n");
+  const js = 'import { A as rate } from "./rates";\nexport function award() { return rate; }\n';
+  write("ledger.ts", js);
+  write("rates.ts", "export const A = 10, B = 20;\n");
+  write("points.js", 'function total() { return require("./settings.json").rate; }\n');
+  write("settings.json", '{"rate":10}');
+  write("order.test.js", "require('node:test')('order', () => {});");
+  await index();
+  const check = (key: string) => v.lessonCodeRevision().regression(
+    [key], key.startsWith("ledger.py") ? "test_order.py::test_order" : "order.test.js",
+  );
+  for (const [name, body, symbol] of [["ledger.py", source, "post_receipt"], ["ledger.ts", js, "award"]]) {
+    const key = name + "#" + symbol;
+    const original = check(key);
+    assert.ok(original?.values);
+    write(name, body + "\n");
+    assert.deepEqual(check(key), original);
+    write(name, body.replace("A as rate", "B as rate"));
+    assert.notDeepEqual(check(key), original);
+  }
+  const key = "points.js#total";
+  const first = check(key);
+  assert.ok(first?.values);
+  write("settings.json", '{"rate":20}');
+  assert.notDeepEqual(check(key), first);
+  if (process.platform !== "win32") {
+    fs.unlinkSync(path.join(root, "settings.json"));
+    fs.symlinkSync(file, path.join(root, "settings.json"));
+    assert.equal(check(key), undefined);
+  }
+});

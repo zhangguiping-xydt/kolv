@@ -127,3 +127,70 @@ module.exports = awardPoints;
   assert.equal(recall().stale.length, 1);
   assert.throws(recheck, /original test ID/);
 });
+
+test("lookup and approval follow imported values and local dispatch tables without running tests", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-values-"));
+  const project = path.join(home, "shop");
+  fs.mkdirSync(project);
+  const vault = new KolvVault(path.join(home, "vault"));
+  t.after(() => {
+    vault.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const write = (name: string, body: string) => fs.writeFileSync(path.join(project, name), body);
+  const config = 'module.exports = { BASE: 10 };\n';
+  const rules = `const cfg = require("./config");
+const unused = 100;
+const extras = { standard: () => 0 };
+function lookup(key) { return extras[key]; }
+function points() { return cfg.BASE + lookup("standard")(); }
+module.exports = points;
+`;
+  write("config.js", config);
+  write("rules.js", rules);
+  write("credits.js", 'const rule = require("./rules");\nfunction award() { return rule(); }\nmodule.exports = award;\n');
+  write("points.test.cjs", `require("node:test")("ordinary order", () => {
+    require("node:fs").appendFileSync("runs", ".");
+    require("node:assert/strict").equal(require("./credits")(), 10);
+  });`);
+  vault.init({ autoGitCommit: false, schema: "codebase" });
+  await vault.compile([{ kind: "codebase", value: project }], {
+    autoMergeClean: true,
+    runtime: { provider: "local-heuristic" },
+  });
+  const { learnFromTest, recallKnowledge, buildContextPack } = await import("@kolv/core");
+  const topic = "Standard order points";
+  const { proposal } = learnFromTest(vault, {
+    root: project, topic, solution: "Award ten points", code: ["credits.js#award"], test: "points.test.cjs",
+  });
+  const recall = () => recallKnowledge(vault, topic);
+  write("config.js", config.replace("10", "20"));
+  assert.throws(() => vault.acceptProposal(proposal.id, undefined, { force: true }), /Stale/);
+  write("config.js", config);
+  assert.doesNotMatch(proposal.newContent, /BASE|extras|standard:|cfg\./);
+  const legacy = proposal.newContent.replace(/^- Values: .+\n/m, "");
+  assert.throws(() => vault.acceptProposal(proposal.id, legacy, { force: true }), /verification record/);
+  vault.acceptProposal(proposal.id);
+  assert.equal(recall().lessons.length, 1);
+  for (const [file, body, changed] of [
+    ["config.js", config, config.replace("10", "20")],
+    ["rules.js", rules, rules.replace("=> 0", "=> 2")],
+    ["rules.js", rules, rules.replace("extras[key]", "extras.other")],
+  ]) {
+    write(file, changed);
+    assert.deepEqual(recall().lessons, [], file);
+    assert.equal(recall().stale.length, 1);
+    for (const mode of ["brief", "full"] as const)
+      assert.doesNotMatch(buildContextPack(vault, { task: topic, mode }).content, /Award ten points/);
+    write(file, body);
+    assert.equal(recall().lessons.length, 1);
+  }
+  write("rules.js", rules.replace("100", "200").replace("=> 0", "=> /* same */ 0"));
+  assert.equal(recall().lessons.length, 1);
+  fs.unlinkSync(path.join(project, "config.js"));
+  assert.equal(recall().stale.length, 1);
+  write("config.js", config);
+  vault.savePage(proposal.targetSlug, legacy);
+  assert.equal(recall().stale.length, 1);
+  assert.equal(fs.readFileSync(path.join(project, "runs"), "utf8"), ".");
+});

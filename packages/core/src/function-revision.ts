@@ -20,7 +20,7 @@ function enclosing(node: SyntaxNode) {
 // Keep function boundaries, operators, literal text and syntax structure. For
 // example, Python indentation and JS automatic semicolon insertion can change
 // the tree without changing a single non-whitespace token.
-function fingerprint(source: string, node: SyntaxNode, owner: string) {
+export function fingerprint(source: string, node: SyntaxNode, owner: string) {
   const digest = createHash("sha256").update(JSON.stringify(owner));
   let at = node.from;
   function gap(end: number) {

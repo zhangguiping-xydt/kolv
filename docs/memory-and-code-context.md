@@ -108,7 +108,7 @@ kolv review --vault "$vault"
 
 ## Recheck a lesson after a dependency changes
 
-For new test-backed lessons, Kolv checks the original test file and follows supported Python and JS/TS imports between indexed functions. A changed test, tracked call or callee suspends reuse. Use `recall --details` for the calls behind a current lesson. Lookup never executes tests.
+For new test-backed lessons, Kolv checks the original test file and follows supported Python and JS/TS imports between indexed functions. Kolv also checks referenced local helpers, dispatch tables and imported values it can resolve. A change to the test or recorded evidence suspends reuse. Restoring that evidence restores eligibility automatically. Use `recall --details` for the calls behind a current lesson. Lookup never executes tests.
 
 From the trusted project root, supply the slug from `stale` and the original test ID. Inspect the proposed evidence and replace ID with the returned proposal identifier.
 
@@ -293,7 +293,7 @@ kolv review --vault "$vault"
 
 ### 依赖变化后复核经验
 
-对新学到的测试经验，Kolv 会核对原测试文件，并跟踪已索引的 Python、JS 和 TS 函数之间可以静态解析的跨文件调用。测试文件、已记录的调用关系或被调函数发生变化时，先暂停推荐。用 `recall --details` 可以查看当前有效经验的调用依据。查询不会运行测试。
+对新学到的测试经验，Kolv 会核对原测试文件，并跟踪已索引的 Python、JS 和 TS 函数之间可以静态解析的跨文件调用。还会核对能解析的同文件辅助函数、分发表和本地导入值。测试文件或已记录的依据发生变化时暂停推荐，依据恢复原样后自动恢复。旧经验如果缺少新增的取值依据，需复核后才能再次使用。用 `recall --details` 可以查看当前有效经验的调用依据。查询不会运行测试。
 
 如果普通订单的积分规则从 `10` 改为 `5 + 5`，原结论仍可能成立。请在可信项目根目录，用 `stale` 返回的经验标识和原测试名显式复核。通过后查看提案，核实新依据，再将 ID 换成实际提案号单独批准。
 

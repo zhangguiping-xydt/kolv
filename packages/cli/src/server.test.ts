@@ -500,6 +500,8 @@ test("CLI compile never turns a folder into a vault on its own or nests a reposi
     run(sub, "compile", "notes.md", "--provider", "local-heuristic", "--vault", path.join(project, "vault-beside"));
     assert.equal(fs.existsSync(path.join(project, "vault-beside", ".git")), false);
 
+    // A leftover empty .git directory in the temp parent isn't a work tree.
+    fs.mkdirSync(path.join(root, ".git"));
     // A standalone folder still gets its own repository when it is named explicitly
     const standalone = path.join(root, "standalone-vault");
     run(root, "compile", path.join(sub, "notes.md"), "--provider", "local-heuristic", "--vault", standalone);
@@ -512,6 +514,13 @@ test("CLI compile never turns a folder into a vault on its own or nests a reposi
     assert.throws(() => run(loose, "compile", "a.md", "--provider", "local-heuristic"), /Pass --vault/);
     assert.equal(fs.existsSync(path.join(loose, "wiki")), false);
     assert.equal(fs.existsSync(path.join(loose, ".git")), false);
+    assert.equal(fs.existsSync(path.join(root, ".wiki")), false);
+
+    // A gitdir file still identifies a project, even before its first commit.
+    execFileSync("git", ["init", "-q", "--separate-git-dir", path.join(root, "metadata")], { cwd: loose });
+    run(loose, "compile", "a.md", "--provider", "local-heuristic");
+    assert.ok(fs.existsSync(path.join(loose, ".wiki", "wiki")));
+    assert.equal(fs.existsSync(path.join(loose, ".wiki", ".git")), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
