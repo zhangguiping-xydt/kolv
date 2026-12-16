@@ -117,12 +117,29 @@ export class KolvIndexDB {
     this.db.exec("BEGIN IMMEDIATE");
     inTx = true;
     try {
-      this.db.exec("DELETE FROM pages; DELETE FROM edges;");
-      if (this.hasFts5) this.db.exec("DELETE FROM pages_fts;");
+      // Reopening a vault and accepting a single proposal should leave the
+      // other FTS rows untouched. Edges can change on either endpoint.
+      const validSlugs = new Set(pages.map((p) => p.slug));
+      const stored = new Set(this.db.prepare("SELECT slug FROM pages").all().map(r => String(r.slug)));
+      const indexed = this.hasFts5
+        ? new Set(this.db.prepare("SELECT slug FROM pages_fts").all().map(r => String(r.slug)))
+        : undefined;
+      const remove = this.db.prepare("DELETE FROM pages WHERE slug = ?");
+      const removeFts = this.hasFts5 ? this.db.prepare("DELETE FROM pages_fts WHERE slug = ?") : undefined;
+      for (const slug of stored) if (!validSlugs.has(slug)) remove.run(slug);
+      if (indexed) for (const slug of indexed) if (!validSlugs.has(slug)) removeFts!.run(slug);
+      this.db.exec("DELETE FROM edges;");
 
       const insertPage = this.db.prepare(`
         INSERT INTO pages (slug, title, category, tags_json, summary, body, updated_at, citation_count)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(slug) DO UPDATE SET
+          title=excluded.title, category=excluded.category, tags_json=excluded.tags_json,
+          summary=excluded.summary, body=excluded.body, updated_at=excluded.updated_at,
+          citation_count=excluded.citation_count
+        WHERE (title,category,tags_json,summary,body,updated_at,citation_count) IS NOT
+          (excluded.title,excluded.category,excluded.tags_json,excluded.summary,excluded.body,
+           excluded.updated_at,excluded.citation_count)
       `);
       const insertFts = this.hasFts5 ? this.db.prepare(`
         INSERT INTO pages_fts (slug, title, category, tags, summary, body)
@@ -140,10 +157,8 @@ export class KolvIndexDB {
         VALUES (?, ?, ?)
       `);
 
-      const validSlugs = new Set(pages.map((p) => p.slug));
-
       for (const page of pages) {
-        insertPage.run(
+        const { changes } = insertPage.run(
           page.slug,
           page.title,
           page.category,
@@ -153,14 +168,10 @@ export class KolvIndexDB {
           page.updatedAt,
           page.citations.length
         );
-        insertFts?.run(
-          page.slug,
-          page.title,
-          page.category,
-          page.tags.join(" "),
-          page.summary,
-          page.body
-        );
+        if (insertFts && (changes || !indexed?.has(page.slug))) {
+          if (indexed?.has(page.slug)) removeFts!.run(page.slug);
+          insertFts.run(page.slug, page.title, page.category, page.tags.join(" "), page.summary, page.body);
+        }
 
         const textForEmbed = buildPageEmbedText(page);
         const hash = contentHash(textForEmbed);

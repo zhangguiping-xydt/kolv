@@ -1,4 +1,4 @@
-import { aliases, queryTerms, stopWords, terms } from "./source-terms.js";
+import { withoutMediaTypes, aliases, queryTerms, stopWords, terms } from "./source-terms.js";
 import { isNonProductionFile } from "./language-profiles.js";
 import type { WikiPage } from "./types.js";
 
@@ -139,6 +139,7 @@ interface LocationMatch {
   score: number;
   exact: boolean;
   primaryMatches: string[];
+  corroborated: boolean;
   evidence: string[];
 }
 
@@ -162,18 +163,37 @@ export function isOverviewTask(task: string): boolean {
   return /入门|上手|快速开始|启动命令|安装命令|安装和启动|主要入口|项目架构|架构总览|\b(?:architecture|getting started|quick\s*start|onboarding|startup commands?)\b/i.test(task);
 }
 
+const vocabulary = new WeakMap<WikiPage, { body: string; words: Map<string, string[]> }>();
+
 export function matchSourceLocations(pages: WikiPage[], task: string, brief = false): WikiPage[] {
   if (!pages.length || isOverviewTask(task)) return [];
   const query = queryTerms(task.slice(0, 512));
   if (!query.size) return [];
-  const text = task.slice(0, 512).toLowerCase();
+  const text = withoutMediaTypes(task.slice(0, 512)).toLowerCase();
   const identifiers = new Set(text.match(/[\w$]+/g));
+  const spelled = new Set(withoutMediaTypes(task.slice(0, 512)).match(/[\w$]+/g));
+  // A negated operation can describe the bug, not the desired action.
+  // Keep its lexical match, but require independent evidence for a bonus.
+  const negated = /不应|不要|禁止|避免|\b(?:not|never|avoid|without)\b/i.test(text);
   const qualifiedNames = new Set(text.match(/[\w$]+\.[\w$]+/g));
   const hits: LocationMatch[] = [];
   const frequency = new Map<string, number>();
   const nameFrequency = new Map<string, number>();
   let declarations = 0;
   for (const page of pages) {
+    // Keep tokenization local to this page revision. Identifiers and file
+    // paths recur across declarations and across consecutive assistant calls.
+    let cached = vocabulary.get(page);
+    if (!cached || cached.body !== page.body) {
+      cached = { body: page.body, words: new Map() };
+      vocabulary.set(page, cached);
+    }
+    const words = cached.words;
+    const tokens = (id: string) => {
+      let parts = words.get(id);
+      if (!parts) words.set(id, (parts = terms(id)));
+      return parts;
+    };
     for (const row of page.body.slice(0, 2_000_000).split("\n", MAX_SOURCE_LOCATIONS + 8)) {
       if (!row.startsWith("- `") || row.length > 1024) continue;
       const [location, symbol, ...fragments] = row.split(" · ");
@@ -182,23 +202,23 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
       if (!file || !qualified || !isLocationSource(file)) continue;
       const names = qualified.split(".");
       const name = names.pop()!;
-      const primary = terms(name);
-      const owner = terms(names.join("."));
-      const path = terms(file.replace(/\.\w+$/, ""));
+      const primary = tokens(name);
+      const owner = tokens(names.join("."));
+      const path = tokens(file.replace(/\.\w+$/, ""));
       const topics = fragments.find(f => f.startsWith("topics: "))?.slice(8).split(" ", 12)
         .filter(term => aliases.has(term) && query.has(term)) ?? [];
       const refs = fragments.slice(0, MAX_REFERENCES).flatMap((fragment) => {
         const match = /^L(\d+) `([\w$.]+)`$/.exec(fragment);
         if (!match) return [];
         const identifier = match[2];
-        const matches = terms(identifier).filter((word) => query.has(word));
+        const matches = tokens(identifier).filter((word) => query.has(word));
         const novel = matches.filter((word) => !primary.includes(word) && !owner.includes(word));
         const weight = novel.length * 4 + matches.length + Number(identifier.includes(".")) - Number(/(?:Error|Exception)$/.test(identifier));
         return [{ fragment, name: identifier.split(".").pop()!, line: Number(match[1]), matches, weight }];
       });
       const nearby = new Set(refs.flatMap((ref) => ref.matches));
       const lower = name.toLowerCase();
-      const exact = identifiers.has(lower) && !stopWords.has(lower) && lower.length > 1;
+      const exact = (spelled.has(name) || (identifiers.has(lower) && /[_$]|[a-z][A-Z]/.test(name))) && !stopWords.has(lower) && lower.length > 1;
       const evidence = [...new Set([...primary, ...owner, ...nearby, ...topics])].filter((word) => query.has(word));
       const primaryMatches = primary.filter(word => query.has(word));
       for (const word of primaryMatches) nameFrequency.set(word, (nameFrequency.get(word) ?? 0) + 1);
@@ -219,8 +239,13 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
       // Prefer independent corroborating evidence over a coincidental identifier.
       if (evidence.length >= 3) score += 2;
       if (primaryMatches.some(word => topics.includes(word))) score += 2;
+      // Constructor names often encode the source type without a separator.
+      // A bare type name should not outweigh both the type and the action.
+      if (query.has("create") && /^from_?\w/.test(lower) && primaryMatches.length) score += 10;
+      const corroborated = primaryMatches.some(word => !generic.has(word) && topics.includes(word));
+      if (lower.length > 3 && query.has(lower) && !generic.has(lower) && (!negated || corroborated)) score += 6;
       score -= Math.min(2, primary.filter((word) => !query.has(word)).length * 0.5);
-      hits.push({ page, name, qualified, file, score, exact, primaryMatches, evidence, declaration: `${location} · ${symbol}`, references: refs });
+      hits.push({ page, name, qualified, file, score, exact, primaryMatches, corroborated, evidence, declaration: `${location} · ${symbol}`, references: refs });
     }
   }
   // Downweight terms shared by most declarations. A rare local identifier helps
@@ -243,7 +268,8 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
     if (best.evidence.length < 2) {
       const word = best.evidence[0];
       if (!best.primaryMatches.length || (generic.has(word) && !best.exact)) return [];
-      if (!identifiers.has(word) && (nameFrequency.get(word) !== 1 || query.size > 2)) return [];
+      if (!identifiers.has(word) && (nameFrequency.get(word) !== 1 || query.size > 2) &&
+          !(best.corroborated && best.score >= 15 && (nameFrequency.get(word) ?? Infinity) <= 3)) return [];
       if (generic.has(word) && query.size > 1 && nameFrequency.get(word)! > 1) return [];
     } else if (best.evidence.length === 2 && !wantsCode) {
       if (!best.primaryMatches.length && best.score < 18) return [];
@@ -252,16 +278,20 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
   }
   const related = (hit: LocationMatch) => hit.page === best.page && hit.references.some((ref) => ref.name === best.name);
   const typed = new Set<string>();
+  const definitive = brief && best.exact && spelled.has(best.name) && !generic.has(best.name.toLowerCase()) &&
+    hits.every(hit => hit === best || !hit.exact);
   const matches = hits.filter((hit) => {
-    if (hit.score < best.score * (brief ? 0.55 : 0.6) && !related(hit)) return false;
+    if (definitive && hit !== best && !related(hit)) return false;
+    const threshold = brief ? (hit.corroborated && !best.exact ? 0.44 : 0.55) : 0.6;
+    if (hit.score < best.score * threshold && !related(hit)) return false;
     const key = `${hit.page.slug}:${hit.qualified}`;
     if (/\.tsx?$/i.test(hit.file)) typed.add(key);
     return !(/\.[cm]?jsx?$/i.test(hit.file) && typed.has(key));
   }).slice(0, brief ? 3 : 5);
   const blocks = new Map<WikiPage, string[]>();
   for (const hit of matches) {
-    const refs = hit.references.filter((ref) => ref.matches.length || ref.name === best.name)
-      .sort((left, right) => right.weight - left.weight).slice(0, 4).sort((left, right) => left.line - right.line);
+    const refs = hit.references.filter((ref) => ref.name === best.name || ref.matches.some(m => !brief || !hit.primaryMatches.includes(m)))
+      .sort((left, right) => right.weight - left.weight).slice(0, brief ? 2 : 4).sort((left, right) => left.line - right.line);
     const rows = blocks.get(hit.page) ?? [];
     rows.push([hit.declaration, ...refs.map((ref) => ref.fragment)].join(" · "));
     blocks.set(hit.page, rows);

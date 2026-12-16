@@ -646,3 +646,16 @@ test("semantic cache verifies content, abstains on ties, supports offline packs 
     await assert.rejects(indexSourceSemantics(vault), /accept/);
     assert.equal(fs.existsSync(cache), false);
   });
+
+test("brief hints prefer a named declaration and keep protocol values out of identifier matching", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("src/records.py", "def parse_record_from_headers(): pass\ndef parse_record_from_file(): pass\ndef image(): pass\n");
+  await compile();
+  const hint = (task: string) => buildContextPack(vault, { task, mode: "brief" }).content;
+  const named = hint("Where is parse_record_from_file implemented?");
+  assert.match(named, /parse_record_from_file/);
+  assert.doesNotMatch(named, /parse_record_from_headers/);
+  const protocol = hint("Where do we parse a record for image/png headers?");
+  assert.match(protocol, /parse_record_from_headers/);
+  assert.doesNotMatch(protocol, /· .image./);
+});

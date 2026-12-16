@@ -257,7 +257,7 @@ export function analyzeCodebaseDeep(
   const primaryFiles: FileFacts[] = [];
   const sourceFiles = new Map<string, FileFacts>();
   function collect(file: string, ext: string, source: string, group: FileFacts[]) {
-    const digest = createHash("sha256").update("source-v3\0").update(source).digest("hex");
+    const digest = createHash("sha256").update("source-v4\0").update(source).digest("hex");
     let facts = cache?.load(resolved, file, digest);
     if (!facts) {
       facts = extractFileFacts(file, ext, stripCommentsPreserveLines(source, ext, true), source);
