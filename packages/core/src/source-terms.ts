@@ -23,54 +23,55 @@ const CONCEPTS = [
   ["normalize", "normalization", "canonicalize", "规范化", "归一化"], ["match", "匹配"], ["compare", "比较"],
   ["resolve", "resolution", "求值"], ["category", "分类", "类别"], ["message", "消息"], ["relative", "相对"],
   ["encode", "encoding", "charset", "编码", "字符集"], ["decode", "decoding", "解码"], ["split", "拆分", "分割"],
-  ["sort", "sorted", "排序"], ["merge", "合并"], ["default", "默认"], ["index", "索引"],
+  ["sort", "sorted", "排序"], ["merge", "合并"], ["default", "默认"], ["index", "索引", "下标"],
   ["size", "大小", "尺寸"], ["length", "len", "长度"], ["key", "键"], ["value", "val", "值"],
   ["time", "时间"], ["date", "日期"], ["number", "数字"], ["string", "str", "字符串"],
 
   // Collections and transformations
   ["list", "array", "列表", "数组"], ["dict", "dictionary", "mapping", "字典", "映射"],
   ["item", "element", "元素", "条目"], ["tuple", "元组"], ["pair", "成对", "二元组"],
-  ["set", "集合"], ["sequence", "seq", "序列"], ["iter", "iterate", "iterable", "iterator", "迭代"],
-  ["group", "分组"], ["chunk", "分块"], ["slice", "切片"], ["range", "区间", "范围"],
+  ["set", "集合"], ["sequence", "seq", "序列"], ["nth", "第几个", "第n个", "按索引"], ["powerset", "幂集", "所有子集"], ["iter", "iterate", "iterable", "iterator", "迭代"],
+  ["group", "分组"], ["chunk", "分块", "分片", "块数"], ["slice", "切片"], ["range", "区间", "范围"],
   ["window", "窗口"], ["slide", "sliding", "滑动"], ["count", "计数", "数量"],
-  ["first", "第一个", "首个", "首行"], ["last", "最后一个", "末尾", "最后"],
+  ["first", "第一个", "首个", "首行"], ["last", "最后一个", "末尾", "最后"], ["bound", "bounds", "越界", "边界"],
   ["limit", "限制", "上限"], ["empty", "空值", "为空"], ["order", "顺序", "次序"],
   ["reverse", "reversed", "倒序", "反转", "逆序"], ["unique", "distinct", "去重", "唯一"],
   ["max", "maximum", "最大", "最高"], ["min", "minimum", "最小", "最低"],
+  ["rank", "ranking", "top", "排名", "排行", "名次"], ["score", "分数", "评分", "得分"],
   ["sum", "total", "求和", "总和"], ["average", "mean", "平均"], ["random", "随机"],
   ["add", "append", "insert", "新增", "添加", "插入"], ["drop", "skip", "跳过", "丢弃"],
-  ["get", "fetch", "获取", "取出"], ["convert", "conversion", "转换", "转为"],
+  ["get", "fetch", "获取", "取出"], ["convert", "conversion", "转换", "转为"], ["spell", "spelled", "拼写"], ["noun", "名词"], ["uncountable", "不可数"],
   ["predicate", "谓词"], ["condition", "conditional", "条件"], ["boolean", "bool", "布尔"],
-  ["start", "begin", "起始", "开始"], ["end", "结束", "终点", "尾部"], ["input", "输入"], ["output", "输出"],
+  ["start", "begin", "起始", "开始"], ["end", "结束", "终点", "尾部", "末端"], ["input", "输入"], ["output", "输出"],
 
   // Text, numbers and display
-  ["word", "单词"], ["line", "多行", "行号"], ["space", "whitespace", "空格", "空白", "空白字符"],
-  ["char", "character", "字符"], ["title", "标题"], ["indent", "indentation", "缩进"],
+  ["word", "单词", "词语", "词汇"], ["line", "多行", "行号"], ["space", "whitespace", "空格", "空白", "空白字符"],
+  ["char", "character", "字符"], ["terminal", "终端", "控制台"], ["title", "标题"], ["indent", "indentation", "缩进"],
   ["upper", "uppercase", "大写"], ["lower", "lowercase", "小写"], ["case", "大小写"],
   ["camel", "camelcase", "驼峰"], ["underscore", "snake", "下划线", "蛇形"],
-  ["dash", "hyphen", "dashes", "连字符", "短横线"], ["plural", "复数"], ["singular", "单数"],
-  ["trim", "strip", "去除", "去空格"], ["pad", "padding", "填充"], ["wrap", "换行", "折行"],
+  ["dash", "hyphen", "dashes", "连字符", "短横线"], ["plural", "复数", "复数化"], ["singular", "单数"],
+  ["trim", "strip", "lstrip", "rstrip", "去除", "去空格", "去尾", "裁剪"], ["pad", "padding", "填充"], ["wrap", "换行", "折行"],
   ["separator", "delimiter", "分隔符", "分隔"], ["substring", "子串"], ["quote", "引号", "引用"],
   ["tab", "制表符"], ["comma", "逗号"], ["escape", "转义"], ["natural", "自然语言"],
   ["render", "渲染"], ["template", "模板"], ["align", "alignment", "对齐"], ["center", "居中"],
   ["left", "左侧", "开头"], ["right", "右侧"], ["width", "宽度"], ["height", "高度"],
-  ["table", "表格", "表名"], ["row", "行数"], ["column", "col", "列"], ["cell", "单元格"],
-  ["color", "colour", "颜色", "彩色"], ["blend", "mix", "混合"], ["channel", "通道"],
+  ["table", "表格", "表名"], ["row", "行数"], ["column", "col", "列", "按列"], ["cell", "单元格"],
+  ["color", "colour", "颜色", "彩色"], ["rgb", "真彩色", "三原色"], ["blend", "mix", "混合"], ["channel", "通道"],
   ["red", "红色"], ["green", "绿色"], ["blue", "蓝色"], ["image", "图片", "图像"],
-  ["integer", "int", "整数"], ["float", "浮点"], ["decimal", "小数", "十进制"],
+  ["integer", "int", "整数"], ["float", "浮点", "浮点数"], ["decimal", "小数", "十进制"],
   ["binary", "二进制"], ["byte", "字节"], ["precision", "精度"], ["round", "取整", "四舍五入"],
   ["ceil", "ceiling", "向上取整"], ["floor", "向下取整"], ["negative", "负数"], ["positive", "正数"],
   ["unit", "单位"], ["metric", "公制"], ["ordinal", "序数"], ["scientific", "科学记数法"],
 
   // Time, storage and network
   ["timestamp", "时间戳"], ["timezone", "时区"], ["duration", "delta", "时长", "时间差"],
-  ["second", "秒", "秒数"], ["minute", "分钟"], ["hour", "小时"], ["day", "天数", "天"],
+  ["second", "秒", "秒数"], ["minute", "分钟"], ["hour", "小时"], ["day", "天数", "天", "几号"],
   ["weekday", "星期"], ["week", "每周", "星期几"], ["month", "月份", "每月"], ["year", "年份", "年"],
   ["schedule", "scheduler", "调度"], ["period", "周期"], ["expire", "expiration", "过期"],
   ["database", "db", "数据库"], ["class", "类名"], ["schema", "结构定义"], ["query", "查询"],
   ["open", "打开"], ["close", "关闭"], ["stream", "流式", "数据流"], ["buffer", "缓冲"],
   ["serialize", "serialization", "dump", "序列化", "导出"], ["deserialize", "反序列化"],
-  ["header", "请求头", "响应头", "标头"], ["cookie", "会话标识"], ["redirect", "重定向"],
+  ["header", "请求头", "响应头", "标头", "报文头"], ["cookie", "会话标识"], ["redirect", "重定向"],
   ["permanent", "永久"], ["temporary", "temp", "临时"], ["status", "状态"], ["code", "状态码"],
   ["connect", "connection", "连接"], ["server", "服务端", "服务器"], ["client", "客户端"],
   ["url", "链接", "网址"], ["host", "主机"], ["port", "端口"], ["protocol", "scheme", "协议"],
@@ -107,6 +108,13 @@ export function terms(identifier: string): string[] {
   for (const word of parts.toLowerCase().match(/[a-z][a-z\d]+/g) ?? []) {
     const term = normalize(word);
     result.add(term);
+    // Directional affixes and names such as topN carry useful intent even
+    // when the other part alone would be too generic to rank.
+    if (/^(from|to)[a-z]{3,}$/.test(word)) {
+      const tail = word.replace(/^(from|to)/, "");
+      if (aliases.has(tail)) result.add(aliases.get(tail)!);
+    }
+    if (/^(top|bottom)[kn]$/.test(word)) result.add(word.startsWith("top") ? "max" : "min");
     // Split joined names only if both components are known. Keep the original for exact matches.
     if (aliases.has(term) || word.length > 24) continue;
     for (let i = 3; i <= word.length - 3; i++) {
@@ -122,12 +130,22 @@ export function terms(identifier: string): string[] {
   return [...result];
 }
 
+// A MIME type is a single protocol value. Its components (text, image,
+// plain, etc.) are rarely requests for methods with those names.
+export function withoutMediaTypes(task: string) {
+  return task.replace(/\b(?:text|application|image|audio|video)\/[\w.+-]+/gi, " header ");
+}
+
 export function queryTerms(task: string): Set<string> {
+  task = withoutMediaTypes(task);
   const words = terms(task.replace(/\broll(?:ed|s)?\s+back\b/gi, "rollback"));
   const query = new Set(words.filter(word => !stopWords.has(word)).slice(0, 32));
   for (const word of task.match(han) ?? []) {
     query.add(aliases.get(word)!);
     if (query.size >= 40) break;
   }
+  // Expand ambiguous units only in context.
+  if (query.has("terminal") && query.has("column")) query.add("cell");
+  if (query.has("index") && query.has("bound")) query.add("nth");
   return query;
 }

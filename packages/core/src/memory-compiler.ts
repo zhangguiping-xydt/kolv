@@ -538,7 +538,7 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
       });
     }
     if (hits.length) {
-      append(isZh ? "Kolv 编译快照，按需核对当前源码：" : "Kolv snapshot. Check current source as needed:");
+      append(isZh ? "Kolv 快照，核对源码" : "Kolv snapshot. Check live source.");
       for (const page of hits) {
         const before = content.length;
         for (const line of page.body.split("\n")) {
@@ -572,7 +572,6 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
       }
     }
     if (!includedPages.length && !memory.length) append(isZh ? "Kolv 未找到可靠的函数位置，请直接搜索。" : "No confident source location. Search the repository directly.");
-    if (includedPages.length) append(isZh ? "按文件和行号读取源码；需要架构时改用 mode=full。" : "Read by file and line. For architecture use mode=full.");
     return finish(content);
   }
 

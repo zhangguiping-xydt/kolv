@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -1157,4 +1158,33 @@ test("Multi-language generalization: Python, Go, Rust, Java, C++ profiles, co-ch
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("incremental indexing preserves unchanged pages, updates search and removes obsolete edges", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-index-"));
+  const vault = new KolvVault(root);
+  vault.init({ autoGitCommit: false });
+  vault.savePage("fixed", "# Fixed\n[[changing]]");
+  const page = vault.savePage("changing", "# Changing\npreviousword");
+  const db = new DatabaseSync(path.join(root, ".kolv", "index.sqlite"));
+  t.after(() => {
+    db.close();
+    vault.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  db.exec("CREATE TRIGGER keep_fixed BEFORE DELETE ON pages WHEN old.slug='fixed' BEGIN SELECT RAISE(ABORT, 'unchanged'); END");
+  db.exec("CREATE TRIGGER keep_same BEFORE UPDATE ON pages WHEN old.slug='fixed' BEGIN SELECT RAISE(ABORT, 'unchanged'); END");
+  vault.reindex();
+  vault.savePage("changing", "# Changing\nreplacementword");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM edges").get()?.n, 1);
+  const fts = db.prepare("SELECT 1 FROM sqlite_master WHERE name='pages_fts'").get();
+  if (fts) {
+    assert.equal(db.prepare("SELECT slug FROM pages_fts WHERE pages_fts MATCH 'replacementword'").get()?.slug, "changing");
+    assert.equal(db.prepare("SELECT slug FROM pages_fts WHERE pages_fts MATCH 'previousword'").get(), undefined);
+  }
+  fs.unlinkSync(page.path);
+  vault.reindex();
+  assert.equal(db.prepare("SELECT count(*) AS n FROM edges").get()?.n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pages").get()?.n, 1);
+  if (fts) assert.equal(db.prepare("SELECT count(*) AS n FROM pages_fts").get()?.n, 1);
 });
