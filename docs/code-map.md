@@ -6,12 +6,11 @@ Choose an entry point by task. The links open the source for this revision.
 | Task | Module | Entry points |
 |---|---|---|
 | Run a command or start the HTTP server | `packages/cli` | [`src/server.ts`](../packages/cli/src/server.ts), [`src/index.ts`](../packages/cli/src/index.ts) |
-| Compile sources and review knowledge | `packages/core` | [`src/index.ts`](../packages/core/src/index.ts), [`src/vault.ts`](../packages/core/src/vault.ts) |
+| Compile sources and review knowledge | `packages/core` | [`src/vault.ts`](../packages/core/src/vault.ts), [`src/index.ts`](../packages/core/src/index.ts) |
 | Connect an assistant over MCP | `packages/mcp` | [`src/index.ts`](../packages/mcp/src/index.ts) |
 | Explore a vault in the browser | `packages/web` | [`src/App.tsx`](../packages/web/src/App.tsx), [`src/main.tsx`](../packages/web/src/main.tsx) |
 | Launch the desktop application | `apps/desktop` | [`src-tauri/src/main.rs`](../apps/desktop/src-tauri/src/main.rs) |
-| Evaluate retrieval and replay repairs | `scripts/ab` | [`history/native.py`](../scripts/ab/history/native.py), [`score.py`](../scripts/ab/score.py) |
-| Run repository maintenance scripts | `scripts` | [`wiki-check.mjs`](../scripts/wiki-check.mjs), [`setup-semantic.py`](../scripts/setup-semantic.py) |
+| Run repository maintenance scripts | `scripts` | [`wiki-check.mjs`](../scripts/wiki-check.mjs), [`wiki-policy.mjs`](../scripts/wiki-policy.mjs) |
 
 ## Cross-module imports
 
@@ -37,10 +36,10 @@ Kolv ranks these files by PageRank on the static import graph. Start here to und
 1. `packages/core` / [`src/types.ts`](../packages/core/src/types.ts)
 2. `packages/web` / [`src/api.ts`](../packages/web/src/api.ts)
 3. `packages/core` / [`src/language-profiles.ts`](../packages/core/src/language-profiles.ts)
-4. `packages/core` / [`src/memory-distiller.ts`](../packages/core/src/memory-distiller.ts)
-5. `packages/web` / [`src/i18n.tsx`](../packages/web/src/i18n.tsx)
+4. `packages/web` / [`src/i18n.tsx`](../packages/web/src/i18n.tsx)
+5. `packages/core` / [`src/memory-distiller.ts`](../packages/core/src/memory-distiller.ts)
 6. `packages/core` / [`src/source-calls.ts`](../packages/core/src/source-calls.ts)
-7. `packages/core` / [`src/living-knowledge.ts`](../packages/core/src/living-knowledge.ts)
-8. `packages/core` / [`src/source-locations.ts`](../packages/core/src/source-locations.ts)
+7. `packages/core` / [`src/source-locations.ts`](../packages/core/src/source-locations.ts)
+8. `packages/core` / [`src/living-knowledge.ts`](../packages/core/src/living-knowledge.ts)
 
 [How this map is generated and reviewed](wiki-sync.md)

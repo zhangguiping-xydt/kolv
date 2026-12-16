@@ -201,15 +201,16 @@ async function main(): Promise<void> {
   const command = args[0] ?? "serve";
 
   if (command === "-h" || command === "--help" || command === "help") {
-    printHelp();
+    printHelp(args.slice(1).includes("--all") || args.slice(1).includes("-a"));
+    return;
+  }
+
+  if (args.slice(1).includes("--help") || args.slice(1).includes("-h")) {
+    printHelp(args.slice(1).includes("--all") || args.slice(1).includes("-a"));
     return;
   }
 
   const parsed = parseCommandArgs(args.slice(1));
-  if (parsed.booleans.has("--help") || parsed.booleans.has("-h")) {
-    printHelp();
-    return;
-  }
 
   if (parsed.values.has("--when") && !["learn", "remember", "recall", "pack", "impact"].includes(command))
     throw new Error("Use --when with learn, remember, recall, pack or impact");
@@ -1013,47 +1014,72 @@ async function main(): Promise<void> {
   process.exit(1);
 }
 
-function printHelp(): void {
-  console.log(`
-Kolv — The Local-First AI Knowledge Compiler
+function printHelp(showAll = false): void {
+  const coreHelp = `
+Kolv — Local-First AI Knowledge Compiler & Shared MCP Brain
 
-Usage:
-  kolv serve [--port 4789] [--vault <dir>] [--warm]   Start the Web UI & API server
-  kolv pack-stream [--vault <dir>] [--warm]           Read brief JSONL tasks from stdin. --warm keeps MiniLM loaded
-  kolv attach [dir] [--vault <dir>] [--provider <p>] [--learn-tests]  Use local models by default; compile repo, wire MCP & CLAUDE.md
-  kolv drift [dir] [--vault <dir>] [--base <git-ref>] Check which compiled wiki pages drifted after git changes
-  kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions] Mine Git bug-pattern hotspots or AI sessions into Review Inbox
-  kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept] Deep-compile a specific subsystem (invariants, churn & audit checklist)
-  kolv pack "<task>" [--vault <dir>] [--mode brief|full] [--budget N] [--format claude|cursor|agents] Source hints or full wiki context
-            [--intent "<English description>" [--symbols "Class.method,other"]]  Optional search hints
-            [--retrieval auto|semantic|lexical|rerank]    Rerank reads current documentation for up to 20 candidates
-  kolv index-semantic [--vault <dir>]    Build a private local index after installing the optional MiniLM encoder
-  kolv learn-history <repo> [--vault <dir>] [--commits 500]   Learn local associations for pack or pack-stream --history
-  kolv forget-history <repo> [--vault <dir>]          Delete this vault's project history index
-  kolv related "<task>" [--vault <dir>]              List up to three files from local history
-  kolv recall "<task>" [--when <JSON>] [--details] [--vault <dir>]
-                                    Match an approved topic, alias or function. A sourceHint is for navigation only.
-                                   Return a reviewed conclusion and source, or expand evidence
-  --when '{"region":"EU"}'         Exact conditions for learn, remember, recall and pack
-  --details                        Include verification in pack or full evidence in recall
-  kolv study start|report|stop [--vault <dir>]        Opt in to a local 30-day study of explicit recalls
-  kolv study rate ID useful|wrong|stale|miss          Label a recall observation in the same vault
-  kolv learn <test_case.py::test_name|case.test.js> [--code file#function] [--topic title] [--solution text]
-                 [--agent name] [--vault dir]         Run one trusted local regression and stage a lesson on success
-  kolv recheck <lesson-slug> <original-test> [--vault dir]  Rerun the unchanged local test for review
-  kolv remember "<topic>" --solution "<fix>" --verification "<test>"
-                 [--evidence slug[,slug]] [--code file[#function][,file]] [--aliases phrase[,phrase]]
-                 [--agent <name>] [--slug <slug>] [--vault <dir>]   Stage a verified lesson for review
-  kolv excerpt <relative-path:line> [--vault <dir>]   Read up to 16 current lines from an accepted declaration
-  kolv impact "<task or path:line>" [--history] [--when <JSON>] [--vault <dir>]
-                                    Find an entry and up to three related places to check
-  kolv trace <relative-path:line> [--depth 1..3] [--history] [--vault <dir>]  Show upstream and downstream static calls
-  kolv watch [dir] [--vault <dir>]                    Silently watch files & auto-merge clean updates (halt only on conflicts)
-  kolv init [dir] [--schema personal|codebase] [--no-git] Initialize a new local Markdown vault
-  kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] [--auto-accept] Only auto-accept clean proposals
-  kolv review [--accept <id> [--force] | --reject <id>] Inspect or approve pending diff proposals
-  kolv search <query> [--vault <dir>]                 Search compiled wiki pages via SQLite FTS5
-  kolv mcp [vaultDir | --vault <dir>] [--warm]        Start stdio MCP server for AI coding agents
+Core Commands:
+  Studio & AI Connections
+    kolv serve [--port 4789] [--vault <dir>] [--warm]        Start local Web Studio & API (127.0.0.1)
+    kolv attach [dir] [--vault <dir>] [--provider <p>]       Compile repo, wire MCP & managed CLAUDE.md
+    kolv mcp [vaultDir | --vault <dir>] [--warm]             Start stdio MCP server (8 tools)
+
+  Compile, Search, Review & Export
+    kolv init [dir] [--schema personal|codebase] [--no-git]  Initialize a local Markdown vault
+    kolv compile <path|url|repo> [--vault <dir>] [--provider <p>] [--auto-accept] [--force]
+    kolv pack "<task>" [--vault <dir>] [--mode brief|full] [--budget N] [--format claude|cursor|agents]
+    kolv search <query> [--vault <dir>]                      Hybrid SQLite FTS5 + vector RRF search
+    kolv review [--accept <id> [--force] | --reject <id>]    Inspect or approve pending diff proposals
+    kolv watch [dir] [--vault <dir>]                         Auto-merge clean updates; halt on conflicts
+
+  Codebase Maintenance & Mining
+    kolv drift [dir] [--vault <dir>] [--base <git-ref>]      Detect wiki pages drifted after git changes
+    kolv distill [dir] [--vault <dir>] [--commits 200] [--sessions]  Mine Git hotspots or AI sessions (redacted)
+    kolv deep <dir> <subsystem> [--vault <dir>] [--auto-accept]      Deep-compile one subsystem`;
+
+  if (!showAll) {
+    console.log(`${coreHelp}
+
+Advanced Code-Memory & Analysis Commands:
+  learn, recheck, remember, recall, study, excerpt, impact, trace, related,
+  learn-history, forget-history, pack-stream, index-semantic
+
+Run \`kolv --help --all\` to list all advanced commands and flags.
+`);
+    return;
+  }
+
+  console.log(`${coreHelp}
+
+Advanced Code-Memory & Analysis Commands:
+  Code-Bound Lessons & Conditional Memory
+    kolv learn <test.py::test_name|case.test.js> [--code file#fn] [--topic <t>] [--solution <s>] [--when <JSON>]
+                                                             Run one trusted test and stage a code-bound lesson
+    kolv recheck <lesson-slug> <original-test> [--vault <dir>]  Rerun unchanged test after dependency changes
+    kolv remember "<topic>" --solution "<fix>" --verification "<test>" [--evidence a,b] [--code file[#fn],…]
+                  [--aliases x,y] [--when <JSON>] [--agent <name>] [--slug <slug>]
+    kolv recall "<task>" [--when <JSON>] [--details] [--vault <dir>]  Match approved lessons and evidence
+    kolv study start|report|stop [--vault <dir>]             Opt in to a local 30-day recall log
+    kolv study rate <ID> useful|wrong|stale|miss             Rate a recall observation
+
+  Fine-Grained Code Context & History
+    kolv excerpt <relative-path:line> [--vault <dir>]        Read up to 16 live lines of an accepted declaration
+    kolv impact "<task or path:line>" [--history] [--when <JSON>] [--vault <dir>]
+                                                             Suggest up to 3 related locations to inspect
+    kolv trace <relative-path:line> [--depth 1..3] [--history] [--vault <dir>]  Trace static calls
+    kolv related "<task>" [--vault <dir>]                    List up to 3 files from local Git history
+    kolv learn-history <repo> [--commits 500] [--vault <dir>]  Index local co-change history (opt-in)
+    kolv forget-history <repo> [--vault <dir>]               Delete this vault's project history index
+    kolv pack-stream [--vault <dir>] [--warm]                Read brief JSONL tasks from stdin
+    kolv index-semantic [--vault <dir>]                      Build optional local MiniLM vector index
+
+  Additional Pack Flags
+    --when '{"region":"EU"}'        Exact conditions for learn, remember, recall, pack and impact
+    --details                       Include verification in pack or full evidence in recall
+    --intent "<text>" [--symbols "A.m,other"]  Optional search hints for pack
+    --retrieval auto|semantic|lexical|rerank   Retrieval mode for pack
+    --history                       Include co-change history in pack, impact or trace
+    --learn-tests / --no-claude-md  Optional attach flags
 `);
 }
 

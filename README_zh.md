@@ -16,9 +16,7 @@
 
 ### 本地优先 AI 知识编译器 · 私有版 DeepWiki · 给所有 AI 用的共享外脑
 
-**会随代码过期的经验。**`kolv learn` 从通过的回归测试提炼出待审经验，绑定背后的文件与函数；代码一变，这条经验就暂停复用。
-
-把散乱的 PDF、网页、Obsidian 笔记、私有代码库与本机 AI 对话记录**持续编译成 100% 兼容 Obsidian 的纯 Markdown 活百科**——内置**原地生长知识图谱**、**Git 风格矛盾 Diff 审核门禁**、**行号级原文溯源直读**，并支持**一键带给任意 AI 使用**（ChatGPT / Claude / 豆包 / Gemini 上下文打包 + Claude Code / Cursor / Codex 自动接入 MCP）。默认本地推理，无需 Docker 和外置数据库。
+把散乱的 PDF、网页、Obsidian 笔记、私有代码库与本机 AI 对话记录**持续编译成 100% 兼容 Obsidian 的纯 Markdown 活百科**——内置**原地生长知识图谱**、**Git 风格矛盾 Diff 审核门禁**、**行号级原文溯源直读**、**随代码变化自动失效的经验校验**，并支持**一键带给任意 AI 使用**（ChatGPT / Claude / 豆包 / Gemini 上下文打包 + Claude Code / Cursor / Codex 自动接入 MCP）。默认本地运行，无需 Docker 和外置数据库。
 
 </div>
 
@@ -32,25 +30,25 @@
 
 ## 为什么做 Kolv？
 
-> **Agent 记忆还在引用代码早已改掉的规则。私有代码不敢传云端 DeepWiki；`CLAUDE.md` 代码一改就过期；传统切块 RAG 把新旧冲突文档混在一起胡说；建完却喂不给 AI 的笔记库终究沦为“电子松鼠仓”。**
+> **建完却喂不给 AI 的笔记库终究沦为“电子松鼠仓”；私有代码不敢传云端 DeepWiki；`CLAUDE.md` 代码一改就过期；传统切块 RAG 把新旧冲突文档混在一起胡说；Agent 记忆还在引用代码早已改掉的规则。**
 
-- **会随代码过期的经验**：`kolv learn` 运行一个可信的回归用例，通过后生成待审经验，并用 SHA-256 绑定测试文件、它覆盖的函数以及 Kolv 能静态解析的跨文件调用。其中任何一项变化，Kolv 都会暂停复用，直到 `kolv recheck` 用未改动的测试重新验证并经你再次审核。查询从不运行测试。
-- **100% 本地的私有版 DeepWiki 与多源编译器**：支持 PDF、文件夹、网页、GitHub PR、B站/YouTube 视频、本地 Git 仓库与本机 Claude Code / Codex 历史对话（自动脱敏 API Key、中英文密码与服务器 IP），生成按 PageRank 排序的架构百科与 Mermaid 依赖图。
-- **Git 风格矛盾 Diff 门禁与防腐烂检测**：无冲突更新自动合入，遇到新旧观点/架构冲突自动拦截进 **Diff 审核箱**，红绿对比人工拍板并提交 Git 快照；`kolv drift` 将 `git diff` 精准映射到受影响的过时词条。
-- **交互式行号级原文溯源（Citation Pinning）**：正文悬浮 `[^1]` 即看原文摘要，点击高亮对应溯源卡片，点 **`查看原文上下文`** 直接在卡片内展开带行号的真实本地源码片段并可一键在访达/资源管理器定位。
+- **100% 本地的私有版 DeepWiki 与多源编译器**：支持 PDF、文件夹、Markdown/Obsidian 笔记、网页、GitHub PR、B站/YouTube 视频、本地 Git 仓库与本机 Claude Code / Codex 历史对话（自动脱敏 API Key、中英文密码与服务器 IP），生成按 PageRank 排序的架构百科与 Mermaid 依赖图。
 - **全场景「使用与连接 AI」出口**：
   - **写方案 / 做研究 / 网页版 AI 用户**：按当前任务与 Token 预算一键生成高密度 **Context Pack**（比全库直塞节省 85%–99% 上下文），一键复制粘给 ChatGPT / Claude / 豆包 / Gemini 直接用；
   - **编程 AI 用户**：弹窗内选项目文件夹一键自动写入 `.mcp.json` / `.cursor/mcp.json` 与托管规则块（`CLAUDE.md` / `.cursor/rules/kolv-memory.mdc` / `AGENTS.md`），绝不覆盖你手写的已有规则。
-- **零锁定、零外置数据库**：纯 Markdown 为唯一事实源 + Node 22 内置 `node:sqlite`（FTS5 + 384 维本地/神经向量 RRF + 1-hop 图谱）；`@kolv/core` 运行时共 **7 个依赖**（`unpdf`、`typescript` 与 5 个用于解析的 `@lezer/*` 包），都不含原生编译。
+- **Git 风格矛盾 Diff 门禁与防腐烂检测**：无冲突更新自动合入，遇到新旧观点/架构冲突自动拦截进 **Diff 审核箱**，红绿对比人工拍板并提交 Git 快照；`kolv drift` 将 `git diff` 精准映射到受影响的过时词条。
+- **交互式行号级原文溯源（Citation Pinning）**：正文悬浮 `[^1]` 即看原文摘要，点击高亮对应溯源卡片，点 **`查看原文上下文`** 直接在卡片内展开带行号的真实本地源码片段并可一键在访达/资源管理器定位。
+- **会随代码自动失效的经验校验**：可选的 `kolv learn` / `kolv recheck` 用 SHA-256 将已审核经验绑定到回归测试、目标函数与静态解析的跨文件调用——底层代码一变即自动暂停复用，直到重新验证通过。
+- **零锁定、零外置数据库**：纯 Markdown 为唯一事实源 + Node 22 内置 `node:sqlite`（FTS5 + 384 维本地/神经向量 RRF + 1-hop 图谱）；`@kolv/core` 运行时共 **7 个纯 JS 依赖**（`unpdf`、`typescript` 与 5 个 `@lezer/*` 解析器），无需任何原生 C++ 编译。
 
 ---
 
 ## 快速开始（30 秒上手）
 
 > 环境要求：**Node.js >= 22.13**（原生免 Flag 内置 `node:sqlite`，无需 Docker，无需 C++ 编译）。
-> 如果当前 Node 构建未包含 SQLite FTS5，Kolv 会以子串匹配替代 BM25，并保留向量检索。
+> 如果当前 Node 构建未包含 SQLite FTS5，Kolv 会自动降级为子串匹配 + 向量检索。
 
-### 从源码构建并体验内置演示库
+### 1. 启动可视化工作台，体验内置演示库
 
 ```bash
 git clone https://github.com/zhangguiping-xydt/kolv.git
@@ -61,66 +59,34 @@ pnpm serve
 # ➜ 浏览器打开 http://127.0.0.1:4789（内置 2 套中英双语交互演示库，无需任何 API Key）
 ```
 
-### 从通过的回归测试生成待审经验
+打开网页后即可直接拖入本地文件夹、PDF 或网页链接，在审核箱处理矛盾 Diff、带行号溯源提问、一键复制 **Context Pack** 给 ChatGPT / Claude / 豆包 / Gemini，或一键接入本地代码仓库。
 
-在已编译、已审核源码定位页的可信项目根目录运行，先装好项目自己的测试依赖。只指定一个 pytest 节点 ID，或一个只含一条具名用例的 Node 测试文件。Kolv 只运行这一个用例，通过才生成待审经验，且必须人工审核。
+### 2. 一键接入本地代码库与编程 AI
 
-~~~bash
-# 只有一份已跟踪源码相对 HEAD 改变时，尝试自动定位
-kolv learn tests/test_ledger.py::test_duplicate_is_ignored --vault "$vault"
-
-# 跨文件修复可列出多个函数或文件，并补充修复原因
-kolv learn ledger.test.cjs --code 'src/ledger.js#settle,src/receipts.js#Receipt.save' \
-  --topic 'Invoice redelivery' --solution '先按收据编号去重，再写入账本' --vault "$vault"
-
-kolv review --vault "$vault"                # 查看待审经验及其依据
-kolv review --accept ID --vault "$vault"    # 核对后用提案编号批准
-~~~
-
-- **绑定什么**。测试文件的校验摘要、你列出的每个 `文件` 或 `文件#函数`，以及 Kolv 在 Python 和 JS/TS 中解析到的跨文件调用。
-- **什么会暂停复用**。测试文件、已记录的调用或被调函数发生变化。移动函数或修改普通注释通常不触发复核。
-- **证明不了什么**。单项测试通过不代表完整覆盖；静态分析可能漏掉动态调用、未索引依赖和运行配置。查询不会运行测试。
-
-### 依赖变化后复核经验
-
-依赖变化后，经验进入 `stale`，查询时暂停推荐。用原测试显式复核，核实新提案后再批准：
-
-~~~bash
-kolv recall "Invoice redelivery" --details --vault "$vault"    # stale 列表里是经验标识
-kolv recheck "$lesson_slug" tests/test_ledger.py::test_duplicate_is_ignored --vault "$vault"
-kolv review --accept ID --vault "$vault"
-~~~
-
-测试文件本身改过时，需要用 `learn` 重新提交，而不是 `recheck`。
-
-### 接入本地代码库
-
-在完成构建的 Kolv 目录中执行以下命令。MCP 直接使用本地 CLI，不需要从 npm 下载，请保留该目录。
+在完成构建的 Kolv 目录中执行以下命令（请保留该目录，MCP 直接调用本地 CLI，无需从 npm 下载）：
 
 ```bash
-# 1. 自动探测本地 Ollama（也可离线编译），写入 MCP 与 CLAUDE.md
+# 1. 自动探测本地 Ollama（也可零 Key 离线编译），写入 MCP 与 CLAUDE.md
 node packages/cli/dist/index.js attach /path/to/project
 
 # 2. 启动可视化知识图谱、百科文档、Diff 审核箱与「使用与连接 AI」工作台
 node packages/cli/dist/index.js serve --vault /path/to/project/.wiki
 
-# 3. 改完代码后，一键检测哪些已编译文档可能过时
+# 3. 按当前任务打包精简上下文，或改完代码后检测过时文档
+node packages/cli/dist/index.js pack "上传超时在哪里重试？" --vault /path/to/project/.wiki --lang zh
 node packages/cli/dist/index.js drift /path/to/project
 ```
 
-即使环境中存在云端 API Key，`attach` 也只会自动选择本机 Ollama 或离线编译器。使用 `--provider local-heuristic` 可跳过模型探测。显式指定远程模型会向该服务发送源材料片段和上下文。
+即使环境中存在云端 API Key，`attach` 默认也只选择本机 Ollama 或零 Key 离线编译器（显式传 `--provider` 才启用远程模型）。编译页自带 `kolvHash` 元数据指纹，`compile --auto-accept` 与 `watch` 绝不会静默覆盖你手动编辑过的页面或存在冲突的词条。
 
-`compile --auto-accept` 和 `watch` 会将冲突和手动编辑过的页面留在审核箱。编译页的元数据中包含 `kolvHash` 指纹；旧页面缺少指纹时，首次替换也需要人工审核。
+### 3. 进阶：代码绑定经验与源码影响面分析
 
-### 继续深入
+如果需要让编程助手在代码库中复用“随代码过期”的回归经验或做离线源码定位 / 调用链影响面检查，详见 **[记忆、经验与源码上下文](docs/memory-and-code-context.md#中文说明)** 与 **[经验复核设计](docs/lesson-revalidation.md)**：
 
-完整规则、边界和评测说明见[记忆、经验与源码上下文](docs/memory-and-code-context.md#中文说明)。
-
-- **带条件和别名查询**：`kolv remember` 支持 `--aliases` 和 `--when`，条件不符时 `kolv recall` 暂停复用。（[规则](docs/memory-and-code-context.md#按业务条件复用经验)）
-- **离线定位实现**：`kolv pack "<问题>" --mode brief --budget 400` 最多给出三个候选声明，`kolv excerpt <路径:行号>` 预览其中一个。（[规则](docs/memory-and-code-context.md#离线定位源码实现)）
-- **检查修改范围**：`kolv impact "<需求或路径:行号>"` 列出最多三处建议检查的位置。（[规则](docs/memory-and-code-context.md#检查修改范围)）
-- **跟踪调用、学习历史**：`kolv trace`、`kolv learn-history` 和 `kolv related`。（[规则](docs/memory-and-code-context.md#跟踪跨文件调用和业务变更)）
-- **跨语言检索**：安装可选的 MiniLM 编码器后，`kolv index-semantic` 建立本地私有索引。（[规则](docs/memory-and-code-context.md#可选的本地跨语言检索)）
+- **随代码过期的经验**：`kolv learn` / `kolv recheck` 用 SHA-256 绑定回归测试与跨文件调用，代码一变自动暂停复用。（[说明](docs/memory-and-code-context.md#从通过的回归测试生成待审经验)）
+- **带业务条件与别名查询**：`kolv remember` / `kolv recall` 支持 `--when` 条件与 `--aliases` 别名，条件不符时暂停推荐。（[说明](docs/memory-and-code-context.md#按业务条件复用经验)）
+- **离线源码定位与修改影响面**：`kolv pack --mode brief`、`kolv excerpt`、`kolv impact`、`kolv trace` 与 `kolv learn-history`。（[说明](docs/memory-and-code-context.md#离线定位源码实现)）
+- **可选的本地跨语言重排**：安装 CPU MiniLM 编码器后用 `kolv index-semantic` 建立私有向量索引。（[说明](docs/memory-and-code-context.md#可选的本地跨语言检索)）
 
 ---
 
@@ -149,45 +115,54 @@ node packages/cli/dist/index.js drift /path/to/project
 
 ## CLI 命令
 
-所有命令都接受 `--vault <dir>`；以 `kolv --help` 的输出为准。
+所有命令都接受 `--vault <dir>`。运行 `kolv --help` 查看核心工作流，运行 `kolv --help --all` 查看全部命令。
+
+### 核心命令
 
 ```bash
-# 经验与记忆
-kolv remember "<主题>" --solution "<解法>" --verification "<验证>" [--evidence a,b] [--code 文件[#函数],…]
-                          [--aliases x,y] [--when <JSON>] [--agent <名称>] [--slug <slug>]
-kolv learn <test.py::test_name|case.test.js> [--code 文件#函数[,文件]] [--topic <标题>] [--solution <解法>] [--agent <名称>]
-kolv recheck <经验标识> <原测试>                              # 用未改动的测试重新验证
-kolv recall "<需求>" [--when <JSON>] [--details]
-kolv study start|report|stop                                  # 30 天本地主动查询记录
-kolv study rate <ID> useful|wrong|stale|miss
+# 可视化工作台与 AI 连接
+kolv serve [--port 4789] [--warm]                              # 本地 Web Studio（仅监听 127.0.0.1）
+kolv attach [dir] [--provider <p>] [--learn-tests] [--no-claude-md]  # 编译仓库并写入 MCP 与 CLAUDE.md
+kolv mcp [vaultDir] [--warm]                                   # Stdio MCP Server（8 个工具）
 
-# 任务上下文
-kolv pack "<需求>" [--mode brief|full] [--budget N] [--format claude|cursor|agents|markdown] [--when <JSON>] [--history]
-               [--retrieval auto|semantic|lexical|rerank] [--intent "<英文描述>"] [--symbols "A.m,other"] [--lang zh|en]
-kolv pack-stream [--warm]                                      # 从 stdin 读取 JSONL 短任务
-kolv excerpt <相对路径:行号>                                   # 读取已审核声明的当前 16 行
-kolv impact "<需求或路径:行号>" [--history] [--when <JSON>]
-kolv trace <相对路径:行号> [--depth 1..3] [--history]
-kolv related "<需求>"
-kolv learn-history <仓库> [--commits 500]
-kolv forget-history <仓库>
-kolv index-semantic                                            # 可选的本地索引（需先安装 MiniLM 编码器）
-
-# 编译、审核与检索
-kolv init [dir] [--schema personal|codebase] [--no-git]       # 初始化本地 Markdown 知识库
+# 编译、检索、审核与上下文打包
+kolv init [dir] [--schema personal|codebase] [--no-git]        # 初始化本地 Markdown 知识库
 kolv compile <path|url|repo> [--provider <p>] [--auto-accept] [--force] [--ci-report <file>]
-kolv watch [dir]                                               # 自动合入无冲突更新，仅在冲突时停下
-kolv review [--accept <id> [--force] | --reject <id>]          # 查看或批准待审提案
+kolv pack "<需求>" [--mode brief|full] [--budget N] [--format claude|cursor|agents|markdown] [--lang zh|en]
 kolv search <query>                                            # SQLite FTS5 + 384 维向量 RRF 混合检索
+kolv review [--accept <id> [--force] | --reject <id>]          # 查看或批准待审提案
+kolv watch [dir]                                               # 自动合入无冲突更新，仅在冲突时停下
+
+# 代码库维护与深度挖掘
 kolv drift [dir] [--base <git-ref>]                            # 基于 git diff 检测受影响的过时词条
 kolv distill [dir] [--commits 200] [--sessions] [--lang zh|en] # 挖掘 Git 热点或本机 AI 对话（自动脱敏）
-kolv deep <dir> <subsystem> [--auto-accept] [--commits 160] [--lang zh|en]   # 深度编译一个子系统
-
-# 接入助手与启动界面
-kolv attach [dir] [--provider <p>] [--learn-tests] [--no-claude-md]          # 编译仓库并写入 MCP 与 CLAUDE.md
-kolv mcp [vaultDir] [--warm]                                   # Stdio MCP Server（8 个工具）
-kolv serve [--port 4789] [--warm]                              # 本地 Web Studio（仅监听 127.0.0.1）
+kolv deep <dir> <subsystem> [--auto-accept] [--commits 160] [--lang zh|en]  # 深度编译一个子系统
 ```
+
+<details>
+<summary><strong>进阶：代码记忆与源码分析命令</strong>（详见 <a href="docs/memory-and-code-context.md#中文说明">docs/memory-and-code-context.md</a>）</summary>
+
+```bash
+# 代码绑定经验与条件记忆
+kolv learn <test.py::test_name|case.test.js> [--code 文件#函数[,文件]] [--topic <标题>] [--solution <解法>] [--when <JSON>]
+kolv recheck <经验标识> <原测试>                               # 用未改动的测试重新验证
+kolv remember "<主题>" --solution "<解法>" --verification "<验证>" [--evidence a,b] [--code 文件[#函数],…] [--aliases x,y] [--when <JSON>]
+kolv recall "<需求>" [--when <JSON>] [--details]
+kolv study start|report|stop                                   # 30 天本地主动查询记录（需主动开启）
+kolv study rate <ID> useful|wrong|stale|miss
+
+# 细粒度源码定位、调用链与历史学习
+kolv excerpt <相对路径:行号>                                   # 读取已审核声明的当前 16 行
+kolv impact "<需求或路径:行号>" [--history] [--when <JSON>]    # 列出最多 3 处建议检查的关联位置
+kolv trace <相对路径:行号> [--depth 1..3] [--history]          # 查看上下游静态调用链
+kolv related "<需求>"                                          # 基于本地历史推荐相关文件
+kolv learn-history <仓库> [--commits 500]                      # 建立本地共现修改索引（需主动开启）
+kolv forget-history <仓库>                                     # 清理项目历史索引
+kolv pack-stream [--warm]                                      # 从 stdin 读取 JSONL 短任务
+kolv index-semantic                                            # 可选的本地 MiniLM 向量索引
+```
+
+</details>
 
 ### 内置 8 个 MCP 工具（`@kolv/mcp`，声明 `readOnlyHint` 注解）
 

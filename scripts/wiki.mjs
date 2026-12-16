@@ -11,7 +11,6 @@ const areas = new Map([
   ["packages/mcp", "Connect an assistant over MCP"],
   ["packages/web", "Explore a vault in the browser"],
   ["apps/desktop", "Launch the desktop application"],
-  ["scripts/ab", "Evaluate retrieval and replay repairs"],
   ["scripts", "Run repository maintenance scripts"],
 ]);
 

@@ -1,6 +1,6 @@
 # Memory, lessons and code context
 
-[中文说明](#中文说明) · [README](../README.md#learn-from-a-passing-regression-test) · [When can an assistant reuse a lesson?](lesson-revalidation.md) · [Evaluation protocol](../scripts/ab/memory.md)
+[中文说明](#中文说明) · [README](../README.md) · [When can an assistant reuse a lesson?](lesson-revalidation.md) · [Archived evaluation protocol](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/memory.md)
 
 The README keeps the shortest path. This page holds the full rules for the memory and code-context commands: what each check verifies, when it withholds a result, and what it cannot see.
 
@@ -29,7 +29,7 @@ kolv_demo pack "Orders database" --mode brief
 - **Evidence**. In **Use & Connect AI**, enter a topic and expand **Compare evidence, history and reviewed lessons**. Or send `{"task":"Orders database"}` to `POST /api/memory/recall`. References use lines in the ingested text or authored wiki body. History covers accepted proposals. Direct disk edits do not create history. Explicit page reads still allow archival access.
 - **Scope**. Offline matching recognizes short explicit English and Chinese statements, including `Retired Orders database: MySQL` and `Orders database has migrated to PostgreSQL.` Use different topic names for different environments. Synonyms, time qualifiers and arbitrary prose may be missed. Compile individual policy files separately from repository snapshots. Changes take effect on compilation or watch sync. Reimport remote sources to refresh them.
 
-After building, run `pnpm bench:memory --check` for 30 simulated checkpoints. See the [evaluation protocol](../scripts/ab/memory.md) for the separate Git history replay.
+See the archived [evaluation protocol](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/memory.md) for the 30-checkpoint memory replay and separate Git history replay.
 
 ## Follow actual memory use over time
 
@@ -46,7 +46,7 @@ kolv_demo study report
 kolv_demo study stop
 ```
 
-Explicit recall, Web evidence checks, MCP memory requests and direct recallKnowledge calls count. Use separate vaults for automated tests. Each lookup accepts one rating via Web or CLI while the study is active. Unrated lookups remain separate. The report shows dates with activity, repeated queries across dates and changes on return. Recording stops at expiry or on request and retains the local files. The study stores timestamps, channels, random IDs, keyed hashes and feedback under `.kolv/usage-study/`. It excludes raw questions, solutions and paths. Existing pack telemetry is separate. See the [study protocol and limits](../scripts/ab/memory.md).
+Explicit recall, Web evidence checks, MCP memory requests and direct recallKnowledge calls count. Use separate vaults for automated tests. Each lookup accepts one rating via Web or CLI while the study is active. Unrated lookups remain separate. The report shows dates with activity, repeated queries across dates and changes on return. Recording stops at expiry or on request and retains the local files. The study stores timestamps, channels, random IDs, keyed hashes and feedback under `.kolv/usage-study/`. It excludes raw questions, solutions and paths. Existing pack telemetry is separate. See the archived [study protocol and limits](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/memory.md).
 
 ## Bind a lesson to code and recall it by a business alias
 
@@ -85,7 +85,7 @@ When conditions are missing or different, `sourceHint` gives a live file, declar
 - Use `--when` with `remember`, `learn`, `recall` and `pack`. Supply one to eight non-sensitive string fields. Keys and values are case-sensitive, key order is irrelevant. Extra, missing or conflicting inputs withhold the lesson. Conditions are stored in local Markdown. Use a different page slug for each scope.
 - MCP proposals accept `lesson.when`. Pass `when` and `details` to `kolv_get_context_pack`, HTTP `POST /api/memory/recall` and pack requests. Use `recallKnowledge(vault, task, "api", { when, details: true })` for the full response, including `verification`, `learnedAliases` and `past`. Ordinary search and fallback answers exclude raw lesson pages.
 - A literal observation such as `fee("EU") returns 10` requires that exact call, even for older lessons. Asking for `fee` or changing arguments withholds it. Kolv compares text without evaluating expressions. Declare other constraints explicitly. Review whether the test supports the scope before accepting a lesson.
-- The [native client comparison](../scripts/ab/history/README.md) records anonymized test outcomes, cache reads and writes, output usage and elapsed time. Total tokens alone cannot establish a billing reduction.
+- The archived [native client comparison](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/history/README.md) records anonymized test outcomes, cache reads and writes, output usage and elapsed time. Total tokens alone cannot establish a billing reduction.
 
 ## Learn from a passing regression test
 
@@ -149,9 +149,9 @@ For behavior-only queries, Kolv can match terms from adjacent documentation in E
 
 After locating an entry point, run `node "$cli" impact "src/ledger.py#Ledger.post" --vault "$vault"`. A task or an indexed `path:line` also works. In **Use & Connect AI**, expand **Check change impact** and select a declaration to load its source. The same query is available through `kolv_get_context_pack` with `mode=impact` or `POST /api/memory/impact` with `{"task":"src/ledger.py#Ledger.post"}`.
 
-Kolv checks the entry against current source and suggests up to three places to inspect. Each suggestion has a reason. A similar API or inferred type can be wrong. Confirm the affected behavior before editing. This check is on demand and leaves the default brief unchanged. Add `--history` after `learn-history` to consider files previously edited together. See [ranking and limits](../scripts/ab/chain/README.md#check-change-impact) and the [source preview](../assets/screenshots/change-impact.png).
+Kolv checks the entry against current source and suggests up to three places to inspect. Each suggestion has a reason. A similar API or inferred type can be wrong. Confirm the affected behavior before editing. This check is on demand and leaves the default brief unchanged. Add `--history` after `learn-history` to consider files previously edited together. See [ranking and limits](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/chain/README.md#check-change-impact) and the [source preview](../assets/screenshots/change-impact.png).
 
-In a [paired study of seven public repairs](../scripts/ab/history/results/README.md), including related locations raised reference file coverage from 7/13 to 12/13. Both clients passed 12/14 attempts in each arm. Time and token changes varied by client.
+In an archived [paired study of seven public repairs](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/history/results/README.md), including related locations raised reference file coverage from 7/13 to 12/13. Both clients passed 12/14 attempts in each arm. Time and token changes varied by client.
 
 ## Trace calls and learn local business terminology
 
@@ -167,7 +167,7 @@ node "$cli" trace src/upload.ts:42 --history --vault "$vault"
 
 History is opt-in and requires one accepted Git project per vault. Refresh the local associations with `learn-history` after changes. It reads up to 500 first-parent non-merge commits by default. Clear the index with `forget-history /path/to/project --vault "$vault"`. Treat `coChanges` as suggestions based on past edits.
 
-Compilation reuses unchanged declaration and call records. With the optional model installed, `index-semantic` encodes only new descriptions. Pass `--warm` to `mcp`, `serve` or `pack-stream` to load MiniLM at startup and keep it resident. Startup still incurs the model load. See [usage, privacy and evaluation](../scripts/ab/chain/README.md).
+Compilation reuses unchanged declaration and call records. With the optional model installed, `index-semantic` encodes only new descriptions. Pass `--warm` to `mcp`, `serve` or `pack-stream` to load MiniLM at startup and keep it resident. Startup still incurs the model load. See [usage, privacy and evaluation](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/chain/README.md).
 
 ## Optional local multilingual search
 
@@ -181,7 +181,7 @@ node "$cli" pack "如何按条件批量撤销待处理记录" --vault "$vault" -
 
 The default `auto` policy keeps existing lexical hits and uses vectors when hits are missing or an English paraphrase is supplied. Use `semantic` to prioritize vectors with abstention. Use `rerank` to score current documentation for up to 20 candidates locally. MCP and HTTP accept a caller-supplied `intent.description` and up to three `intent.symbols`. Kolv makes no assistant request to generate them.
 
-The [100-task repair and 30-query lookup benchmarks](../scripts/ab/README.md) measure retrieval, prompt length and CLI usage separately. See also [50 multilingual tasks on ten packages](../scripts/ab/semantic/README.md) and [seven historical issue pairs](../scripts/ab/history/README.md). Vault compression alone does not measure model savings.
+The archived [100-task repair and 30-query lookup benchmarks](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/README.md) measure retrieval, prompt length and CLI usage separately. See also [50 multilingual tasks on ten packages](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/semantic/README.md) and [seven historical issue pairs](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/history/README.md). Vault compression alone does not measure model savings.
 
 ---
 
@@ -214,7 +214,7 @@ kolv_demo pack 订单存储 --mode brief --lang zh
 - **证据**。在「使用与连接 AI」输入主题，展开「核对依据、历史与已审核经验」。也可用 `POST /api/memory/recall` 传入 `{"task":"订单存储"}`。状态记录指向编译输入行或手写页面正文行。历史来自已接受提案，直接在磁盘编辑不生成历史。手动读取旧页仍可查阅档案。
 - **边界**。离线规则仅处理明确的中英文短句，例如 `已停用 订单存储：MySQL`、`Current Orders database: MySQL`。不同环境请写不同主题名。同义词、模糊时间和任意长文不保证识别。代码仓库按代码快照编译，需要逐行核对的业务说明可单独编译文件。每次编译或监听同步后更新，远程材料需要重新导入。
 
-构建后运行 `pnpm bench:memory --check` 回放 30 个模拟检查点。另见[评测说明](../scripts/ab/memory.md)及基于 Kolv 自身提交的历史回放。
+30 个模拟检查点与基于 Kolv 自身提交的历史回放已归档，见[评测说明](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/memory.md)。
 
 ### 观察记忆在实际使用中的变化
 
@@ -231,7 +231,7 @@ kolv_demo study report
 kolv_demo study stop
 ```
 
-统计主动发起的 recall、Web 核对面板、MCP memory 查询和直接调用 recallKnowledge 的请求。记录期内可在 Web 或 CLI 对每次查询评价一次。未评价的记录单列。普通打包和模型计费不在统计范围内。自动回放应使用单独的知识库。报告列出有查询的日期、跨天重复问题及结果变化次数。中止后保留数据，使用记录到期自动停写。独立记录位于 `.kolv/usage-study/`，包含时间、调用入口、随机标识、本地加密散列和评价，未保存查询、解法或路径原文。已有的打包遥测保持原行为。详见[数据范围和测量方法](../scripts/ab/memory.md)。
+统计主动发起的 recall、Web 核对面板、MCP memory 查询和直接调用 recallKnowledge 的请求。记录期内可在 Web 或 CLI 对每次查询评价一次。未评价的记录单列。普通打包和模型计费不在统计范围内。自动回放应使用单独的知识库。报告列出有查询的日期、跨天重复问题及结果变化次数。中止后保留数据，使用记录到期自动停写。独立记录位于 `.kolv/usage-study/`，包含时间、调用入口、随机标识、本地加密散列和评价，未保存查询、解法或路径原文。已有的打包遥测保持原行为。详见归档的[数据范围和测量方法](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/memory.md)。
 
 ### 绑定代码并用业务别名查询
 
@@ -270,7 +270,7 @@ kolv recall "Invoice redelivery" --when '{"region":"EU","channel":"online"}' --d
 - `remember`、`learn`、`recall`、`pack` 均接受 `--when`。条件是 1 至 8 个非敏感字符串字段，键顺序无关，大小写和值必须精确匹配。缺少或多出字段、参数不符、存在歧义时暂停复用。条件会随经验写入本地 Markdown，请勿填入个人信息或密钥。每种条件使用独立的经验页，指定页名时也要分开。
 - MCP 提交时传 `lesson.when`。查询工具 `kolv_get_context_pack` 的 `mode=memory`、HTTP `POST /api/memory/recall` 和上下文打包可传 `when` 和 `details`。例如 `{"task":"Invoice redelivery","when":{"region":"EU","channel":"online"},"details":true}`。核心 API 用 `recallKnowledge(vault, task, "api", { when, details: true })`。依赖旧版 `verification`、`learnedAliases`、`past` 的代码应显式请求详情。普通搜索与问答回退不会绕过经验匹配。
 - 形如 `fee("EU") returns 10` 的单次结果会自动绑定精确调用。查询 `fee("EU")` 可命中，只查 `fee` 或换参数不会返回这条记录。匹配按文本比较，不执行表达式。其他业务语义需明确提供条件，系统无法推断未声明的约束。使用已授权的本地测试时，请先核对测试本身是否覆盖所声明的范围。
-- [原生助手对照](../scripts/ab/history/README.md)保留脱敏的逐题验收、缓存读写、输出用量和耗时。总 Token 变化不代表账单变化。
+- 归档的[原生助手对照](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/history/README.md)保留脱敏的逐题验收、缓存读写、输出用量和耗时。总 Token 变化不代表账单变化。
 
 ### 从通过的回归测试生成待审经验
 
@@ -334,9 +334,9 @@ node "$cli" pack "项目架构" --mode full --budget 3000 --vault "$vault" --lan
 
 找到入口后运行 `node "$cli" impact "src/ledger.py#Ledger.post" --vault "$vault"`，也可以传需求或索引中的 `路径:行号`。在网页的**使用与连接 AI** 中展开**检查修改范围**，点击声明才加载源码。MCP 调用 `kolv_get_context_pack` 时传 `mode=impact`，HTTP 可向 `POST /api/memory/impact` 发送 `{"task":"src/ledger.py#Ledger.post"}`。
 
-Kolv 用当前源码核对入口，并列出最多三处建议检查的位置和理由。类型推断和同类接口可能误判，请核实实际影响后再改。只有主动查询才会返回这些结果，默认短提示保持不变。运行 `learn-history` 后可加 `--history`，参考过去一起改过的文件。详见[排序规则与限制](../scripts/ab/chain/README.md#check-change-impact)和[源码预览示例](../assets/screenshots/change-impact.png)。
+Kolv 用当前源码核对入口，并列出最多三处建议检查的位置和理由。类型推断和同类接口可能误判，请核实实际影响后再改。只有主动查询才会返回这些结果，默认短提示保持不变。运行 `learn-history` 后可加 `--history`，参考过去一起改过的文件。详见归档的[排序规则与限制](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/chain/README.md#check-change-impact)和[源码预览示例](../assets/screenshots/change-impact.png)。
 
-在 [7 道公开历史需求的对照实验](../scripts/ab/history/results/README.md)中，加入关联位置后，提示覆盖的上游修改文件从 7/13 增至 12/13。两个客户端各组均通过 12/14 次，耗时和 Token 变化因客户端而异。
+在归档的 [7 道公开历史需求的对照实验](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/history/results/README.md)中，加入关联位置后，提示覆盖的上游修改文件从 7/13 增至 12/13。两个客户端各组均通过 12/14 次，耗时和 Token 变化因客户端而异。
 
 ### 跟踪跨文件调用和业务变更
 
@@ -352,7 +352,7 @@ node "$cli" trace src/upload.ts:42 --history --vault "$vault"
 
 历史学习需主动开启，每个知识库仅支持一个已审核的 Git 项目。默认用最近 500 条非合并主线提交更新本地关联。变更后重新运行 `learn-history`。用 `forget-history /path/to/project --vault "$vault"` 清理。`coChanges` 仅表示曾一起修改，请结合调用行号核实。
 
-编译时会按文件内容复用声明和调用记录。安装下方可选模型后，`index-semantic` 只编码新的描述。给 `mcp`、`serve` 或 `pack-stream` 添加 `--warm` 可在启动时预热并常驻 MiniLM。首次启动仍需加载模型。详见[工作流程、隐私和回放方法](../scripts/ab/chain/README.md)。
+编译时会按文件内容复用声明和调用记录。安装下方可选模型后，`index-semantic` 只编码新的描述。给 `mcp`、`serve` 或 `pack-stream` 添加 `--warm` 可在启动时预热并常驻 MiniLM。首次启动仍需加载模型。详见归档的[工作流程、隐私和回放方法](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/chain/README.md)。
 
 ### 可选的本地跨语言检索
 
@@ -364,6 +364,6 @@ node "$cli" index-semantic --vault "$vault"
 node "$cli" pack "如何按条件批量撤销待处理记录" --vault "$vault" --lang zh --retrieval rerank
 ```
 
-默认 `auto` 保留已有词法结果，缺少候选或收到英文改写时再使用本地向量。`semantic` 会优先使用向量，可能拒答。`rerank` 会读取最多 20 个候选的当前文档说明，并在本机重新排序。MCP 和 HTTP 可接收 `intent.description` 及最多 3 个 `intent.symbols`。这些字段由调用方提供，Kolv 不会自行请求其他助手。详见[安装、隐私和评测说明](../scripts/ab/semantic/README.md)。
+默认 `auto` 保留已有词法结果，缺少候选或收到英文改写时再使用本地向量。`semantic` 会优先使用向量，可能拒答。`rerank` 会读取最多 20 个候选的当前文档说明，并在本机重新排序。MCP 和 HTTP 可接收 `intent.description` 及最多 3 个 `intent.symbols`。这些字段由调用方提供，Kolv 不会自行请求其他助手。详见归档的[安装、隐私和评测说明](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/semantic/README.md)。
 
-[100 道修复题与 30 道定位题的评测](../scripts/ab/README.md) 分开统计源码命中率、提示长度和客户端用量。另有 10 个项目的 50 道跨语言定位题及[7 个历史 Issue 的成对修复实验](../scripts/ab/history/README.md)。仅凭知识库压缩率无法推出模型节省了多少 Token。
+归档的[100 道修复题与 30 道定位题的评测](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/README.md) 分开统计源码命中率、提示长度和客户端用量。另有 10 个项目的 50 道跨语言定位题及[7 个历史 Issue 的成对修复实验](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/history/README.md)。仅凭知识库压缩率无法推出模型节省了多少 Token。

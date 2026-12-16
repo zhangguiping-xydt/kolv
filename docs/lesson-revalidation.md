@@ -12,7 +12,7 @@ The change tells us **which claims need review**. A test supports only the behav
 
 ## What ships today
 
-1. From a trusted project root, run [`kolv learn`](../README.md#learn-from-a-passing-regression-test) with one named regression. Kolv checks the test and bound sources before and after the run. An individual reviewer decides whether to publish the proposal.
+1. From a trusted project root, run [`kolv learn`](memory-and-code-context.md#learn-from-a-passing-regression-test) with one named regression. Kolv checks the test and bound sources before and after the run. An individual reviewer decides whether to publish the proposal.
 2. The Markdown lesson records the test identifier and a SHA-256 digest tied to the local project and path. For a supported static import, it also records the caller, callee and callee revision. The digest covers the entire test file, including changes to other tests. Kolv stores neither a runnable copy of the test nor its output.
 3. Approval and subsequent knowledge lookups compare the live bindings, resolved calls and test digest. A mismatch withholds the answer. The `stale` entry identifies the lesson for review. Exact restoration of the verified evidence can make the lesson eligible again.
 4. A caller can request `recall --details` to see the recorded calls on a current lesson. A dependency is evidence. Only explicitly bound code and the existing topic or alias rules can select the lesson. All business conditions still apply.
@@ -55,8 +55,8 @@ The [CLI regression](../packages/cli/src/recheck.test.ts) and [source tests](../
 node --test packages/cli/dist/recheck.test.js packages/core/dist/lesson-code.test.js
 ~~~
 
-An offline harness, [`scripts/ab/lesson-evidence.mjs`](../scripts/ab/lesson-evidence.mjs), applies thirteen edits to a synthetic project and records whether the lesson check agrees with its regression test. Its [recorded result](../scripts/ab/lesson-evidence/README.md) shows two erroneous reuses, both through dependencies that are not static calls, and four unnecessary suspensions after renames, moves and an equivalent rewrite.
+An archived offline harness, [`scripts/ab/lesson-evidence.mjs`](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/lesson-evidence.mjs), applies thirteen edits to a synthetic project and records whether the lesson check agrees with its regression test. Its [recorded result](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/lesson-evidence/README.md) shows two erroneous reuses, both through dependencies that are not static calls, and four unnecessary suspensions after renames, moves and an equivalent rewrite.
 
-The earlier [public repair trial](../scripts/ab/history/results/README.md) measured seven distinct problems. Each arm passed 12 of 14 attempts. None of those problems confirmed the conditions for historical advice. That trial leaves the benefit of reusing lessons open.
+The earlier [public repair trial](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/history/results/README.md) measured seven distinct problems. Each arm passed 12 of 14 attempts. None of those problems confirmed the conditions for historical advice. That trial leaves the benefit of reusing lessons open.
 
 For a longitudinal trial, freeze the repository and the knowledge available before each task. Keep the assistant, tools, budget and external grader fixed. Pair outcomes by independent task and report gains, regressions and uncertainty. Track billed input, cache reads and writes, output, cold setup, review time and end-to-end latency per solved task. Keep raw traces local. Publish only de-identified counts and reproducible fixtures.

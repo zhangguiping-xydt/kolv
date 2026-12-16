@@ -51,45 +51,6 @@ jobs:
         if: matrix.node-version == 24
         run: node scripts/wiki-history.mjs
 
-      - name: Replay personal and engineering evidence timelines offline
-        run: pnpm bench:memory --check > memory-checks.json
-
-      - name: Check bilingual prose and conditional statements offline
-        run: node scripts/ab/paraphrases.mjs --check > paraphrases.json
-
-      - uses: actions/setup-python@v5
-        if: matrix.node-version == 24
-        with:
-          python-version: "3.11"
-
-      - name: Recount published trials and test tool counters offline
-        if: matrix.node-version == 24
-        run: |
-          python3 scripts/ab/history/test_exploration.py
-          python3 scripts/ab/history/results/verify.py
-
-      - name: Check source locations and short prompts on 100 pinned tasks (no model calls)
-        if: matrix.node-version == 24
-        run: |
-          python3 -m pip install -r scripts/ab/requirements.txt
-          pnpm bench:repair
-          pnpm bench:repair --locations
-
-      - name: Check optional CPU retrieval on 50 behavior tasks
-        if: matrix.node-version == 24 && vars.KOLV_LOCAL_MODELS == 'true'
-        env:
-          KOLV_MODEL_HOME: ${{ runner.temp }}/kolv-models
-          KOLV_BENCH: ${{ runner.temp }}/kolv-semantic
-          KOLV_BENCH_RERANK: '1'
-        run: |
-          python3 scripts/setup-semantic.py --rerank
-          python3 scripts/ab/semantic.py prepare
-          node scripts/ab/index-sources.mjs
-          node scripts/ab/semantic.mjs
-          python3 scripts/ab/semantic.py score
-          node scripts/ab/negative.mjs
-          node scripts/ab/fresh-history.mjs
-
       - name: Verify npm publishable tarballs exclude test artifacts
         run: |
           node scripts/stage-cli-bundle.mjs
