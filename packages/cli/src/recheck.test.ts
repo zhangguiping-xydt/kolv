@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -193,4 +195,42 @@ module.exports = points;
   vault.savePage(proposal.targetSlug, legacy);
   assert.equal(recall().stale.length, 1);
   assert.equal(fs.readFileSync(path.join(project, "runs"), "utf8"), ".");
+});
+
+test("one trusted watch handles initial compile and later fixes without a manual review", { timeout: 45000 }, async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-cli-watch-"));
+  const project = path.join(home, "project");
+  const vault = path.join(home, "vault");
+  fs.mkdirSync(project);
+  const write = (expr: string) => fs.writeFileSync(path.join(project, "price.js"),
+    "function price() { return " + expr + "; }\nmodule.exports = price;\n");
+  write("20");
+  fs.writeFileSync(path.join(project, "price.test.cjs"),
+    'require("node:test")("price", () => {require("node:assert/strict").equal(require("./price")(), 20);});\n');
+  const child = spawn(process.execPath, [cli, "watch", ".", "--vault", vault, "--learn-tests", "price.test.cjs"],
+    { cwd: project, stdio: ["ignore", "pipe", "inherit"] });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    child.kill();
+    await exited;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const next = async (outcome: string, expected: number) => {
+    for (;;) {
+      const line = await lines.next();
+      assert.ok(!line.done, "watch stopped");
+      if (!line.value.startsWith("[kolv watch] tests ")) continue;
+      assert.equal(JSON.parse(line.value.slice(line.value.indexOf("{")))[outcome], 1);
+      const report = execFileSync(process.execPath, [cli, "recall", "price()", "--vault", vault],
+        { cwd: project, stdio: "pipe", encoding: "utf8" });
+      assert.equal(JSON.parse(report).lessons.length, expected);
+      return;
+    }
+  };
+  await next("verified", 1);
+  write("21");
+  await next("failed", 0);
+  write("10 + 10");
+  await next("verified", 1);
 });

@@ -132,6 +132,7 @@ kolv pack "<需求>" [--mode brief|full] [--budget N] [--format claude|cursor|ag
 kolv search <query>                                            # SQLite FTS5 + 384 维向量 RRF 混合检索
 kolv review [--accept <id> [--force] | --reject <id>]          # 查看或批准待审提案
 kolv watch [dir]                                               # 自动合入无冲突更新，仅在冲突时停下
+kolv watch . --learn-tests <test> [...]                        # 只在受信任的项目中运行指定测试，自动维护单条断言
 
 # 代码库维护与深度挖掘
 kolv drift [dir] [--base <git-ref>]                            # 基于 git diff 检测受影响的过时词条

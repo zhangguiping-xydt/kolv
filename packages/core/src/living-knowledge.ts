@@ -590,7 +590,7 @@ export function knowledgeState(
         }
       }
     }
-    if (lesson && isFresh(lesson, pages, blocked, revisionFor)) lessons.push(lesson);
+    if (lesson && !blocked.has(p.slug) && isFresh(lesson, pages, blocked, revisionFor)) lessons.push(lesson);
     else {
       blocked.add(p.slug);
       stale.push({

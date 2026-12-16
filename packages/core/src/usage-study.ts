@@ -69,6 +69,19 @@ export function recordLookup(
   }
 }
 
+// A passing test says nothing about a user's satisfaction with an answer.
+export function recordCheck(root: string, outcome: "verified" | "failed" | "withheld") {
+  try {
+    const folder = dir(root);
+    const state = config(folder);
+    const at = Date.now();
+    if (state && !state.stopped && at >= state.start && at < state.start + duration)
+      save(path.join(folder, randomUUID() + ".check"), { at, outcome });
+  } catch {
+    // Optional statistics must never affect the verification result.
+  }
+}
+
 export function usageStudy(root: string, action: string, id?: string, rating?: string) {
   const folder = dir(root);
   if (action === "start") {
@@ -101,7 +114,19 @@ export function usageStudy(root: string, action: string, id?: string, rating?: s
 
   const events: Event[] = [];
   let invalid = 0;
+  const checks = { verified: 0, failed: 0, withheld: 0 };
   for (const file of fs.readdirSync(folder)) {
+    if (/^[-a-f0-9]{36}\.check$/.test(file)) {
+      try {
+        const { at, outcome } = read(path.join(folder, file));
+        if (!Number.isSafeInteger(at) || at < state.start || at >= state.start + duration ||
+            !Object.hasOwn(checks, outcome)) throw new Error();
+        checks[outcome as keyof typeof checks]++;
+      } catch {
+        invalid++;
+      }
+      continue;
+    }
     if (!/^[-a-f0-9]{36}\.event$/.test(file)) continue;
     try {
       const event = read(path.join(folder, file));
@@ -165,6 +190,7 @@ export function usageStudy(root: string, action: string, id?: string, rating?: s
     withheld: events.filter((e) => e.withheld).length,
     withLesson: events.filter((e) => e.lesson).length,
     ratings,
+    checks,
     unrated: receipts.filter((e) => !e.feedback).length,
     invalid,
     receipts,

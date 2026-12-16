@@ -12,6 +12,7 @@ export * from "./demo.js";
 export * from "./language-profiles.js";
 export * from "./memory-compiler.js";
 export { usageStudy } from "./usage-study.js";
+export { watchTestLessons } from "./watched-test.js";
 export { learnFromTest, recheckLesson, type LearnTestOptions } from "./learn-from-test.js";
 export { parseConditions, type LessonConditions } from "./lesson-conditions.js";
 export { type RecallOptions, proposeLesson, recallKnowledge, knowledgeLines, type LessonInput, type KnowledgeState } from "./living-knowledge.js";

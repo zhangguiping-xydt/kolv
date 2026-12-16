@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   KolvVault,
   learnFromTest,
+  watchTestLessons,
   recheckLesson,
   proposeLesson,
   parseConditions,
@@ -174,6 +175,7 @@ function agentGuide(filePath: string, projectName: string, vaultDir: string, lea
     "- **Check open conflicts**: call \`kolv_list_contradictions\` to avoid repeating deprecated patterns.",
     "- **Save discoveries**: when you uncover a non-obvious gotcha or architectural decision, call \`kolv_propose_knowledge\` to stage a reviewable Markdown diff (never silently overwrite docs).",
     ...(learn ? [
+      "- When watch --learn-tests already covers the assertion, let watch verify the result. Do not duplicate its proposal.",
       "- For an authorized fix in a trusted project, use 'kolv learn TEST --vault PATH' as the final regression check. Use this project's vault and a pytest file::test_name or a Node test file with one named test.",
       "- Supply --solution with a short, non-sensitive description of the fix. If behavior depends on inputs, add --when with a JSON object of confirmed string conditions. For changes across files, list the relevant file#function bindings in --code, separated by commas. Report the proposal ID and leave approval to the user.",
     ] : []),
@@ -389,7 +391,10 @@ async function main(): Promise<void> {
     }
     const vaultDir = path.resolve(parsed.values.get("--vault") ?? path.join(target, ".wiki"));
     const vault = new KolvVault(vaultDir);
-    vault.init({ schema: fs.existsSync(path.join(target, ".git")) ? "codebase" : "personal" });
+    const verifyTests = parsed.booleans.has("--learn-tests")
+      ? watchTestLessons(vault, target, parsed.positionals.slice(1))
+      : undefined;
+    vault.init({ schema: verifyTests || fs.existsSync(path.join(target, ".git")) ? "codebase" : "personal" });
 
     console.log(`\n👁  Kolv Watch started (Smart Auto-Merge ON)`);
     console.log(`   Watching: ${target}`);
@@ -411,11 +416,14 @@ async function main(): Promise<void> {
       running = true;
       const runPromise = (async () => {
         try {
-          const res = await vault.compile([{ kind: "path", value: target }], {
+          const res = await vault.compile([{ kind: verifyTests ? "codebase" : "path", value: target }], {
             force: false,
             autoMergeClean: true,
             runtime: savedRuntime(vault),
           });
+          if (verifyTests && !res.failedSources.length) {
+            console.log("[kolv watch] tests " + JSON.stringify(verifyTests()));
+          }
           if (res.autoMerged.length > 0 || res.heldForReview.length > 0 || res.failedSources.length > 0) {
             const notCompiled = res.failedSources.length
               ? ` · ✗ ${res.failedSources.length} not compiled (model call failed, retried)`
@@ -440,9 +448,7 @@ async function main(): Promise<void> {
       await runPromise;
     };
 
-    await trigger("initial sync");
-
-    const ignoredSegments = new Set([".git", ".wiki", ".kolv", "node_modules", "dist", "build", ".next", "target"]);
+    const ignoredSegments = new Set([".git", ".wiki", ".kolv", "node_modules", "dist", "build", ".next", "target", ".pytest_cache", "__pycache__"]);
     const watcher = fs.watch(target, { recursive: true }, (_event, filename) => {
       if (shuttingDown || !filename) return;
       const fullChanged = path.resolve(target, filename.toString());
@@ -459,6 +465,7 @@ async function main(): Promise<void> {
       timer = setTimeout(() => void trigger(norm), 1800);
     });
 
+    void trigger("initial sync");
     watcher.on("error", (err) => {
       console.error(`[kolv watch] watcher error:`, err instanceof Error ? err.message : err);
     });
@@ -527,7 +534,7 @@ async function main(): Promise<void> {
       }`
     );
 
-    if (isCodebase) {
+    if (isCodebase && chosenProvider !== "local-heuristic") {
       try {
         const preview = analyzeCodebaseDeep(projectDir);
         const est = estimateCodebaseCompileCost(preview, chosenProvider);
@@ -1030,7 +1037,8 @@ Core Commands:
     kolv pack "<task>" [--vault <dir>] [--mode brief|full] [--budget N] [--format claude|cursor|agents]
     kolv search <query> [--vault <dir>]                      Hybrid SQLite FTS5 + vector RRF search
     kolv review [--accept <id> [--force] | --reject <id>]    Inspect or approve pending diff proposals
-    kolv watch [dir] [--vault <dir>]                         Auto-merge clean updates; halt on conflicts
+    kolv watch [dir] [--vault <dir>]                         Auto-merge clean updates, hold conflicts
+    kolv watch <dir> --learn-tests <test> [...]              Run named trusted tests on evidence changes
 
   Codebase Maintenance & Mining
     kolv drift [dir] [--vault <dir>] [--base <git-ref>]      Detect wiki pages drifted after git changes

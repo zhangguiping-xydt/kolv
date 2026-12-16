@@ -122,7 +122,7 @@ export class KolvVault {
 
     const gitignorePath = path.join(this.rootDir, ".gitignore");
     if (!fs.existsSync(gitignorePath)) {
-      fs.writeFileSync(gitignorePath, ".kolv/index.sqlite*\n.kolv/telemetry.jsonl\n.DS_Store\n.*.tmp-*\n", "utf8");
+      fs.writeFileSync(gitignorePath, ".kolv/index.sqlite*\n.kolv/lesson-test-*.held\n.kolv/telemetry.jsonl\n.DS_Store\n.*.tmp-*\n", "utf8");
     }
 
     // A vault kept inside a project stays part of that project. Creating a
@@ -336,6 +336,8 @@ export class KolvVault {
     const missing = new Set<string>();
     // Only probe paths previously ingested locally, never arbitrary wiki links.
     for (const page of pages) {
+      if (/^lesson-test-[a-f0-9]{20}$/.test(page.slug) &&
+          fs.existsSync(path.join(this.metaDir, page.slug + ".held"))) missing.add(page.slug);
       const snapshot =
         !page.sourceRevision && (page.tags.includes("codebase") || page.tags.includes("module"));
       if (

@@ -146,6 +146,7 @@ kolv pack "<task>" [--mode brief|full] [--budget N] [--format claude|cursor|agen
 kolv search <query>                                            # Hybrid FTS5 + 384d vector RRF search
 kolv review [--accept <id> [--force] | --reject <id>]          # Inspect or approve pending proposals
 kolv watch [dir]                                               # Auto-merge clean updates, halt on conflicts
+kolv watch . --learn-tests <test> [...]                        # Run named trusted tests and maintain direct assertions
 
 # Codebase maintenance & deep mining
 kolv drift [dir] [--base <git-ref>]                            # Wiki pages impacted by git changes

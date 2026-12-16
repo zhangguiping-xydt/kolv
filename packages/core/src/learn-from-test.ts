@@ -78,11 +78,13 @@ function checkedName(value: string) {
 
 // This is an explicit local test runner. No shell, no arbitrary command line,
 // no capture of assistant sessions and no forwarding of test logs to the vault.
+export class TestFailed extends Error {}
+
 function run(root: string, test: string, py: boolean) {
   const result = spawnSync(
     py ? (process.platform === "win32" ? "python" : "python3") : process.execPath,
     py
-      ? ["-B", "-m", "pytest", "-o", "addopts=", "-q", "--color=no", "-p", "no:cacheprovider", "--", test]
+      ? ["-B", "-X", "pycache_prefix=" + path.join(root, ".kolv", "no-cache"), "-m", "pytest", "-o", "addopts=", "-q", "--color=no", "-p", "no:cacheprovider", "--", test]
       : ["--test", "--test-reporter=tap", "--", test],
     {
       cwd: root,
@@ -95,7 +97,7 @@ function run(root: string, test: string, py: boolean) {
   );
   const out = result.stdout?.replace(/\r\n/g, "\n").trim() ?? "";
   if (result.error || result.status !== 0)
-    throw new Error("Regression test did not pass. No lesson staged. Re-run the test directly for details.");
+    throw new TestFailed("Regression test did not pass. No lesson staged. Re-run the test directly for details.");
   if (py && /\n1 passed(?:, \d+ warnings?)? in \d+(?:\.\d+)?s$/.test(out))
     return test
       .split("::")
@@ -129,7 +131,7 @@ export function learnFromTest(vault: KolvVault, options: LearnTestOptions) {
   return verify(vault, options);
 }
 
-function testSlug(root: string, test: string, when?: LessonConditions) {
+export function testSlug(root: string, test: string, when?: LessonConditions) {
   return "lesson-test-" + hash(JSON.stringify(when ? [root, test, when] : [root, test])).slice(0, 20);
 }
 
@@ -162,7 +164,7 @@ export function recheckLesson(vault: KolvVault, root: string, slug: string, test
   );
 }
 
-function verify(
+export function verify(
   vault: KolvVault,
   options: LearnTestOptions,
   prior?: { digest: string; content: string; aliases: string[] },
@@ -223,7 +225,7 @@ function verify(
   let duplicate = existing();
   // Returning to a previously verified revision after another approval
   // still needs a review against the current page.
-  if (
+  while (
     duplicate &&
     duplicate.status !== "rejected" &&
     (duplicate.status === "accepted"
