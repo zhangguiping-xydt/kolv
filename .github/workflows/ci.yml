@@ -51,6 +51,11 @@ jobs:
         if: matrix.node-version == 24
         run: node scripts/wiki-history.mjs
 
+      - name: Replay 100 pinned source location tasks and unchanged compiles
+        if: matrix.node-version == 24
+        timeout-minutes: 5
+        run: python3 scripts/quality.py
+
       - name: Verify npm publishable tarballs exclude test artifacts
         run: |
           node scripts/stage-cli-bundle.mjs
@@ -63,3 +68,8 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Install the three local packages and check the first source hint
+        if: matrix.node-version == 24
+        timeout-minutes: 5
+        run: node scripts/first-hint.mjs
