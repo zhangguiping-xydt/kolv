@@ -173,6 +173,8 @@ Omitting `--auto-refresh` creates a one-time snapshot and replaces any existing 
 
 For a task lookup, a previous title must share at least two distinct features with the task (English tokens or adjacent Chinese character pairs). A one-feature query gets no history suggestions. For both title matches and co-changes, Kolv skips missing or redirected paths before taking up to three files. Brief mode reserves room for the leading history file when three inferred files compete. Exact lexical names, explicit call traces and the token limit take priority. Treat `coChanges` as suggestions based on past edits.
 
+In a brief with history enabled, Kolv can append a single `Phrase match L12` to a displayed history file. It checks quoted text or a shared sequence of at least four Han characters in the first 64 KiB of up to three live files. Files larger than 1 MiB, redirected paths and lines affected by redaction are skipped. A tie for the longest match or a tight token budget leaves the hint unchanged. The line points to wording such as a UI label or error message. Confirm the implementation separately. This check keeps the existing ranking and adds no source text to the prompt or index.
+
 Compilation reuses unchanged declaration and call records. With the optional model installed, `index-semantic` encodes only new descriptions. Pass `--warm` to `mcp`, `serve` or `pack-stream` to load MiniLM at startup and keep it resident. Startup still incurs the model load. See [usage, privacy and evaluation](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/chain/README.md).
 
 ## Optional local multilingual search
@@ -363,6 +365,8 @@ node "$cli" trace src/upload.ts:42 --history --vault "$vault"
 省略 `--auto-refresh` 表示只学习一次，并替换先前的自动更新授权。旧版缓存不会自动获得授权。索引按知识库和仓库隔离，存放在本机 `~/.kolv/history` 或 `KOLV_HISTORY_HOME` 指定的目录，保存特征和文件名的哈希、仓库标识、提交上限和版本摘要。用 `forget-history /path/to/project --vault "$vault"` 撤销授权并删除索引。查询不会触发 Git 扫描。短提示、影响分析、调用链分析仍需指定 `--history` 才使用历史。
 
 历史标题与任务需匹配至少两个不同的特征（英文词或相邻的中文双字组合），只有一个特征时不推荐历史文件。按标题匹配或查询共改记录时，Kolv 会自动跳过已删除或重定向的路径，按原排名最多返回三个有效文件。三个推测文件竞争时，短提示会为历史首位预留位置，优先保留明确点名的函数、指定的调用链和提示长度限制。`coChanges` 仅表示曾一起修改，请结合调用行号核实。
+
+使用历史检索时，短提示最多为一个已显示的历史文件附上行号，例如 `历史相关文件（待核实） ui/form.ts · 词组出处 L12`。Kolv 在最多三个文件的当前源码中查找引号内的原文或连续至少四个汉字，匹配范围为每个文件开头的 64 KiB。跳过超过 1 MiB 的文件、重定向路径和脱敏影响的行。最长匹配并列或提示预算不足时不标行号。行号仅说明界面文案或报错等原文出现在哪里，实际修改点仍需核实。文件排名保持不变，提示和索引不会因此增加源码原文。
 
 编译时会按文件内容复用声明和调用记录。安装下方可选模型后，`index-semantic` 只编码新的描述。给 `mcp`、`serve` 或 `pack-stream` 添加 `--warm` 可在启动时预热并常驻 MiniLM。首次启动仍需加载模型。详见归档的[工作流程、隐私和回放方法](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/chain/README.md)。
 

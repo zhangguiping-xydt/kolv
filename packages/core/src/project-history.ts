@@ -5,6 +5,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
+import { snapshot } from "./lesson-code.js";
 import { redactSecrets } from "./memory-distiller.js";
 import { parseDeclaration, tracePageCalls } from "./source-calls.js";
 import { isLocationSource, LOCATION_TAG, MAX_FILE_PATHS, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
@@ -419,6 +420,63 @@ export function historyHints(
   } catch {
     return [];
   }
+}
+
+// Annotate only files already selected for the brief. A text occurrence
+// explains where a phrase appears, not which declaration should be edited.
+export function locateHistoryPhrase(vault: KolvVault, pages: WikiPage[], task: string, files: string[]) {
+  const query = redactSecrets(task.slice(0, 512));
+  const literals = [...query.matchAll(/["“`]([^"”`\r\n]{4,80})["”`]/gu)]
+    .map(m => m[1]).filter(text => !text.includes("[REDACTED") && /\p{L}/u.test(text));
+  if (!literals.length && !/\p{Script=Han}{4}/u.test(query)) return;
+  const source = accepted(vault, pages);
+  if (!source) return;
+
+  function matchLength(text: string) {
+    let longest = 0;
+    if (literals.length) {
+      for (const literal of literals) if (text.includes(literal)) longest = Math.max(longest, literal.length);
+      return longest;
+    }
+    for (const [word] of text.matchAll(/\p{Script=Han}{4,}/gu)) {
+      const chars = [...word];
+      for (let i = 0; i + 4 <= chars.length; i++) {
+        let length = 4;
+        let phrase = chars.slice(i, i + length).join("");
+        if (!query.includes(phrase)) continue;
+        while (length < 32 && i + length < chars.length && query.includes(phrase + chars[i + length])) {
+          phrase += chars[i + length++];
+        }
+        if (length > longest && features(phrase).length >= 3) longest = length;
+      }
+    }
+    return longest;
+  }
+
+  let best: { file: string; line: number } | undefined;
+  let score = 0;
+  for (const file of files.slice(0, 3)) {
+    if (!source.files.has(file) || !isLocationSource(file) || path.isAbsolute(file)) continue;
+    try {
+      const text = snapshot(source.root, file)?.data.subarray(0, 65536).toString("utf8");
+      if (!text || text.includes("PRIVATE KEY-----")) continue;
+      const lines = text.split(/\r?\n/);
+      const safe = redactSecrets(text).split(/\r?\n/);
+      // Multiline redactions can move every subsequent line.
+      if (safe.length !== lines.length) continue;
+      for (let i = 0; i < lines.length; i++) {
+        if (safe[i] !== lines[i] || lines[i].length > 512) continue;
+        const size = matchLength(lines[i]);
+        if (!size || size < score) continue;
+        best = size === score ? undefined : { file, line: i + 1 };
+        score = size;
+      }
+    } catch {
+      // A concurrent deletion must not break the brief.
+      return;
+    }
+  }
+  return best;
 }
 
 export function traceSourceCalls(vault: KolvVault, location: string, depth = 2, useHistory = false) {

@@ -146,3 +146,50 @@ test("history-only briefs omit the search fallback in both languages", async t =
     assert.match(buildContextPack(vault, { ...options, language, task: "unrelated nebula" }).content, fallback);
   }
 });
+
+test("history briefs cite a unique live business phrase without copying source or changing candidates", async t => {
+  const files = ["policy.py", "other.py", "form.py"];
+  const vault = await fixture(t, {
+    "other.py": "LABEL = '境内退税'",
+    "form.py": "ID = 1\nLABEL = '跨境退税凭证（内部示例）'",
+  }, files);
+  const query = "tariff rounding 核对跨境退税凭证";
+  const brief = () => buildContextPack(vault, { ...options, task: query, language: "zh" });
+  const pack = brief();
+  assert.match(pack.content, /policy\.py\n.*other\.py\n.*form\.py · 词组出处 L2/);
+  assert.doesNotMatch(pack.content, /内部示例|跨境|form\.py:/);
+  assert.ok(pack.packTokens <= options.maxTokens);
+  assert.deepEqual(relatedProjectFiles(vault, query), files);
+  assert.doesNotMatch(buildContextPack(vault, { ...options, task: query, useHistory: false }).content, /form\.py/);
+  const [root] = vault.getCompiledSourceRoots();
+  fs.writeFileSync(path.join(root, "form.py"), "\n\nLABEL = '跨境退税凭证'\n");
+  assert.match(brief().content, /form\.py · 词组出处 L3/);
+  fs.writeFileSync(path.join(root, "form.py"), "A = '跨境退税凭证'\nB = '跨境退税凭证'\n");
+  assert.doesNotMatch(brief().content, /词组出处/);
+  fs.writeFileSync(path.join(root, "form.py"), "password = 'example'  # 跨境退税凭证\n");
+  assert.doesNotMatch(brief().content, /词组出处/);
+  fs.writeFileSync(path.join(root, "form.py"), "LABEL = '其他文字'\n");
+  assert.doesNotMatch(brief().content, /词组出处/);
+});
+
+test("business citations abstain on ties, short fragments, secrets and unrelated files", async t => {
+  const vault = await fixture(t, {
+    "policy.py": "LABEL = '票据冲销'\nKEY = 'local'\npassword = '蓝桉结算规则'\n",
+    "other.py": "TEXT = '票据冲销'\n",
+    "unrelated.py": "TEXT = '冻结账户凭证'\n",
+  }, ["policy.py", "other.py"]);
+  for (const phrase of ["票据冲销", "票据 冲销", "蓝桉结算规则", "冻结账户凭证"]) {
+    const pack = buildContextPack(vault, { ...options, task: task + " " + phrase });
+    assert.doesNotMatch(pack.content, /Phrase match|unrelated\.py/);
+    assert.match(pack.content, /policy\.py[\s\S]*other\.py/);
+  }
+});
+
+test("an explicitly quoted message is checked verbatim and has no effect on call traces", async t => {
+  const vault = await fixture(t, { "policy.py": "LABEL = 'Pending tariff exemption'\n" });
+  const query = task + ' "Pending tariff exemption"';
+  const pack = await buildContextPackAsync(vault, { ...options, task: query, retrieval: "lexical" });
+  assert.match(pack.content, /policy\.py · Phrase match L1/);
+  assert.doesNotMatch(pack.content, /Pending tariff exemption/);
+  assert.doesNotMatch(buildContextPack(vault, { ...options, task: query + " call chain" }).content, /Phrase match/);
+});
