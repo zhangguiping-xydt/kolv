@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { KolvVault, relatedProjectFiles } from "@kolv/core";
 
 test("watch picks up a later commit without a second source edit and respects forget-history", { timeout: 30000 }, async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-commit-watch-"));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kolv-commit-watch-")));
   const project = path.join(dir, "repo");
   fs.mkdirSync(project);
   const old = process.env.KOLV_HISTORY_HOME;

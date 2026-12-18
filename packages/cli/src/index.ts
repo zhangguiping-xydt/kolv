@@ -442,8 +442,6 @@ async function main(): Promise<void> {
       await runPromise;
     };
 
-    await trigger("initial sync");
-
     const ignoredSegments = new Set([".git", ".wiki", ".kolv", "node_modules", "dist", "build", ".next", "target"]);
     const watcher = fs.watch(target, { recursive: true }, (_event, filename) => {
       if (shuttingDown || !filename) return;
@@ -468,6 +466,7 @@ async function main(): Promise<void> {
       timer = setTimeout(() => void trigger(norm), 1800);
     });
 
+    void trigger("initial sync");
     watcher.on("error", (err) => {
       console.error(`[kolv watch] watcher error:`, err instanceof Error ? err.message : err);
     });

@@ -63,3 +63,8 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Install the three local packages and check the first source hint
+        if: matrix.node-version == 24
+        timeout-minutes: 5
+        run: node scripts/first-hint.mjs
