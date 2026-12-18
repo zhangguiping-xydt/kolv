@@ -93,6 +93,9 @@ test("impact filters file-only and stale co-changes before taking three live fil
   const trace = traceSourceCalls(vault, "app.py:1", 1, true);
   assert.deepEqual("coChanges" in trace && trace.coChanges, paths);
   assert.deepEqual(predictImpact(vault, "invoice", { useHistory: true }).coChanges, live.slice(0, 3));
+  for (const file of paths) fs.unlinkSync(path.join(root, file));
+  const refreshed = traceSourceCalls(vault, "app.py:1", 1, true);
+  assert.deepEqual("coChanges" in refreshed && refreshed.coChanges, ["old.py", ...live.slice(0, 2)]);
 });
 
 test("stale history shares the nine-file read limit and cannot displace a verified call", async (t) => {

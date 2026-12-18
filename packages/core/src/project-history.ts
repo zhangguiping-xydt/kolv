@@ -123,7 +123,9 @@ export function makeHistory(
 
 // Vote for files touched by the most similar prior changes. A file name is
 // returned only through the current allowlist, never from the stored payload.
-export function rankHistory(history: History, eligible: Set<string>, task: string) {
+export function rankHistory(
+  history: History, eligible: Set<string>, task: string, acceptFile?: (file: string) => boolean,
+) {
   const { items, salt } = history;
   const query = new Set(features(task).map((t) => digest(salt, "term", t)));
   if (query.size < 2) return [];
@@ -147,11 +149,14 @@ export function rankHistory(history: History, eligible: Set<string>, task: strin
     for (const file of files) votes.set(file, (votes.get(file) ?? 0) + score ** 2 / Math.sqrt(files.length));
   if (!votes.size) return [];
   const allowed = new Map([...eligible].map((file) => [digest(salt, "file", file), file]));
-  return [...votes]
-    .filter(([key]) => allowed.has(key))
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([key]) => allowed.get(key)!);
+  // Check live paths in rank order so a stale path never consumes a slot.
+  const result: string[] = [];
+  for (const [key] of [...votes].sort((a, b) => b[1] - a[1])) {
+    const file = allowed.get(key);
+    if (file && (!acceptFile || acceptFile(file))) result.push(file);
+    if (result.length === 3) break;
+  }
+  return result;
 }
 
 function cachePath(vault: KolvVault, root: string) {
@@ -396,8 +401,8 @@ export function historyHints(
       data.items.length > 2000
     )
       return [];
-    const ranked = seed ? coChangeFiles(data, snapshot.files, seed, acceptFile) : rankHistory(data, snapshot.files, task);
-    return ranked.filter((file) => {
+    const isLive = (file: string) => {
+      if (acceptFile && !acceptFile(file)) return false;
       const target = path.resolve(snapshot.root, file);
       try {
         return (
@@ -407,7 +412,10 @@ export function historyHints(
       } catch {
         return false;
       }
-    });
+    };
+    return seed
+      ? coChangeFiles(data, snapshot.files, seed, isLive)
+      : rankHistory(data, snapshot.files, task, isLive);
   } catch {
     return [];
   }
