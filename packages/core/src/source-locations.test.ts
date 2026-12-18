@@ -211,7 +211,7 @@ test("files without declarations participate in accepted history only with suppo
   assert.throws(() => learnProjectHistory(vault, project));
   pending.proposals.forEach(item => vault.acceptProposal(item.id));
   assert.deepEqual(learnProjectHistory(vault, project), { changes: 1, files: 1 });
-  assert.doesNotMatch(fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), "utf8"), /tariff|rounding|340/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), "utf8"), /tariff|rounding|threshold|(?<![0-9a-f])340(?![0-9a-f])/i);
   const task = "tariff rounding";
   assert.deepEqual(relatedProjectFiles(vault, task), ["src/tariff.ts"]);
   assert.deepEqual(relatedProjectFiles(vault, "tariff delivery"), []);
