@@ -5,7 +5,7 @@ import type { WikiPage } from "./types.js";
 import { analyzeGitDiffDrift, type GitDiffDriftReport } from "./codebase-analyzer.js";
 import { isOverviewTask, LOCATION_TAG, matchSourceLocations, sourceIdentifiers } from "./source-locations.js";
 import { parseDeclaration, tracePageCalls } from "./source-calls.js";
-import { historyHints } from "./project-history.js";
+import { historyHints, locateHistoryPhrase } from "./project-history.js";
 import type { LessonConditions } from "./lesson-conditions.js";
 import { knowledgeLines, recall } from "./living-knowledge.js";
 import { redactSecrets } from "./secrets.js";
@@ -580,11 +580,23 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
           " @L" + edge.line + " → " + edge.callee + " " + edge.calleeSymbol)) break;
       }
     }
+    const historyEnds = new Map<string, number>();
     for (const file of history) {
       if (listed.size >= maxFiles) break;
       if (listed.has(file)) continue;
       if (!append(historyLine(file))) break;
       listed.add(file);
+      historyEnds.set(file, content.length - 1);
+    }
+    // Add at most one citation after allocating all file slots and tokens.
+    if (historyEnds.size && !wantsTrace && !isOverviewTask(task)) {
+      const match = locateHistoryPhrase(vault, locationPages, task, [...historyEnds.keys()]);
+      if (match) {
+        const end = historyEnds.get(match.file)!;
+        const note = (isZh ? " · 词组出处 L" : " · Phrase match L") + match.line;
+        const annotated = content.slice(0, end) + note + content.slice(end);
+        if (estimateTokens(annotated) <= maxTokens) content = annotated;
+      }
     }
     if (!listed.size && !includedPages.length && !memory.length) append(isZh ? "Kolv 未找到可靠的函数位置，请直接搜索。" : "No confident source location. Search the repository directly.");
     return finish(content);
