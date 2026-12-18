@@ -862,3 +862,28 @@ test("brief hints prefer a named declaration and keep protocol values out of ide
   assert.match(protocol, /parse_record_from_headers/);
   assert.doesNotMatch(protocol, /· .image./);
 });
+
+test("stale history files do not hide a live fourth result in brief mode", async context => {
+  const { vault, git, project, write, compile } = historyFixture(context);
+  const task = "tariff rounding";
+  const paths = ["one.py", "two.py", "three.py", "four.py"];
+  write("initial.py", "LIMIT = 0");
+  git("add", ".");
+  git("commit", "-m", "initial");
+  for (const file of paths) write(file, "LIMIT = 1");
+  git("add", ".");
+  git("commit", "-m", task);
+  await compile();
+  learnProjectHistory(vault, project);
+  const first = relatedProjectFiles(vault, task);
+  assert.equal(first.length, 3);
+  const remaining = paths.filter(file => !first.includes(file));
+  assert.equal(remaining.length, 1);
+  for (const file of first) fs.unlinkSync(path.join(project, file));
+  assert.deepEqual(relatedProjectFiles(vault, task), remaining);
+  fs.symlinkSync(remaining[0], path.join(project, first[0]));
+  assert.deepEqual(relatedProjectFiles(vault, task), remaining);
+  const pack = buildContextPack(vault, { task, mode: "brief", useHistory: true });
+  assert.ok(pack.content.includes("Past changes (verify) " + remaining[0]));
+  for (const file of first) assert.ok(!pack.content.includes(file));
+});
