@@ -19,7 +19,7 @@ export { type RecallOptions, proposeLesson, recallKnowledge, knowledgeLines, typ
 export { predictImpact, type ChangeImpact, type ImpactCheck } from "./change-impact.js";
 export { readIndexedSource } from "./source-excerpt.js";
 export { type CallEdge } from "./source-calls.js";
-export { traceSourceCalls, learnProjectHistory, forgetProjectHistory, relatedProjectFiles } from "./project-history.js";
+export { traceSourceCalls, learnProjectHistory, refreshProjectHistory, forgetProjectHistory, relatedProjectFiles } from "./project-history.js";
 export { indexSourceSemantics, warmSourceEncoder, parseSourceIntent, type SourceIntent } from "./semantic-source.js";
 export * from "./memory-distiller.js";
 export * from "./subsystem-deep.js";

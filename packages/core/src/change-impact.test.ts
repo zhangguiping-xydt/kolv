@@ -1,9 +1,13 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { impactForPage } from "./change-impact.js";
 import { KolvVault, predictImpact, proposeLesson } from "./index.js";
+import { makeHistory, traceSourceCalls } from "./project-history.js";
+import { LOCATION_TAG } from "./source-locations.js";
 
 async function project(t: TestContext, files: Record<string, string>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-impact-"));
@@ -20,14 +24,104 @@ async function project(t: TestContext, files: Record<string, string>) {
     fs.writeFileSync(target, text);
   };
   for (const [file, text] of Object.entries(files)) write(file, text);
-  const compile = () =>
-    vault.compile([{ kind: "codebase", value: root }], {
+  const compile = (value = root) =>
+    vault.compile([{ kind: "codebase", value }], {
       autoMergeClean: true,
       runtime: { provider: "local-heuristic" },
     });
   await compile();
   return { root, write, vault, ask: (task: string) => predictImpact(vault, task), compile };
 }
+
+// Seed the temporary vault's cache with synthetic changes, without a Git checkout.
+function history(t: TestContext, vault: KolvVault, root: string, pairs: string[][]) {
+  const previous = process.env.KOLV_HISTORY_HOME;
+  const dir = path.join(path.dirname(root), "history");
+  process.env.KOLV_HISTORY_HOME = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.KOLV_HISTORY_HOME;
+    else process.env.KOLV_HISTORY_HOME = previous;
+  });
+  const key = createHash("sha256").update(JSON.stringify([vault.rootDir, root])).digest("hex");
+  const changes = pairs.map((files) => ({ parent: "", subject: "invoice processing", files }));
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, key + ".json"), JSON.stringify(makeHistory(changes, new Set(pairs.flat()))));
+}
+
+test("impact ignores path-only projects but history still requires a single accepted project", async (t) => {
+  const { root, vault, compile, ask } = await project(t, {
+    "app.py": "def invoice(): pass",
+    "ledger.py": "def record(): pass",
+  });
+  history(t, vault, root, [["app.py", "ledger.py"]]);
+  const withHistory = () => predictImpact(vault, "invoice", { useHistory: true });
+  assert.deepEqual(withHistory().coChanges, ["ledger.py"]);
+  const expected = ask("invoice");
+  assert.equal(expected.entry?.location, "app.py:1");
+
+  const other = path.join(path.dirname(root), "other");
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, "constants.ts"), "export const limit = 5;");
+  await compile(other);
+  assert.equal(vault.listPages().filter((p) => p.tags.includes(LOCATION_TAG)).length, 2);
+  assert.deepEqual(ask("invoice"), expected);
+  assert.deepEqual(withHistory(), expected);
+
+  fs.writeFileSync(path.join(other, "another.py"), "def unrelated(): pass");
+  await compile(other);
+  assert.equal(ask("invoice").withheld, "ambiguous");
+  fs.rmSync(other, { recursive: true });
+  assert.deepEqual(ask("invoice"), expected);
+});
+
+test("impact needs a recognized project with an indexed declaration", async (t) => {
+  const { ask } = await project(t, { "constants.ts": "export const limit = 5;" });
+  assert.equal(ask("limit").withheld, "unavailable");
+});
+
+test("impact filters file-only and stale co-changes before taking three live files", async (t) => {
+  const paths = ["blue.ts", "green.ts", "red.ts"];
+  const live = ["ledger.py", "billing.py", "order.py", "account.py"];
+  const { root, vault, write } = await project(t, {
+    "app.py": "def invoice(): pass",
+    ...Object.fromEntries(paths.map((file) => [file, "export const limit = 5;"])),
+    ...Object.fromEntries(["old.py", ...live].map((file) => [file, "def record(): pass"])),
+  });
+  const ranked = [...paths, "old.py", ...live];
+  history(t, vault, root, ranked.flatMap((file, i) => Array(ranked.length - i).fill(["app.py", file])));
+  write("old.py", "def renamed(): pass");
+  const trace = traceSourceCalls(vault, "app.py:1", 1, true);
+  assert.deepEqual("coChanges" in trace && trace.coChanges, paths);
+  assert.deepEqual(predictImpact(vault, "invoice", { useHistory: true }).coChanges, live.slice(0, 3));
+});
+
+test("stale history shares the nine-file read limit and cannot displace a verified call", async (t) => {
+  const stale = Array.from({ length: 20 }, (_, i) => "old" + i + ".py");
+  const files: Record<string, string> = {
+    "app.py": "from ledger import record\ndef invoice(): return record()",
+    "ledger.py": "def record(): pass",
+    "constants.ts": "export const limit = 5;",
+    ...Object.fromEntries(stale.map((file) => [file, "def obsolete(): pass"])),
+  };
+  const { vault } = await project(t, files);
+  const page = vault.listPages().find((p) => p.tags.includes(LOCATION_TAG))!;
+  const reads: string[] = [];
+  const result = impactForPage(
+    page,
+    "invoice",
+    (file) => {
+      reads.push(file);
+      return stale.includes(file) ? "def renamed(): pass" : files[file];
+    },
+    undefined,
+    (_seed, acceptFile) => ["constants.ts", ...stale].filter(acceptFile).slice(0, 3),
+  );
+  assert.equal(result.checks[0]?.location, "ledger.py:1");
+  assert.equal(result.coChanges, undefined);
+  assert.ok(!reads.includes("constants.ts"));
+  assert.ok(reads.includes(stale[0]));
+  assert.ok(reads.length <= 9);
+});
 
 test("impact verifies imported callers and callees against live code without returning source", async (t) => {
   const { ask, write } = await project(t, {

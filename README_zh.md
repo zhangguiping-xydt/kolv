@@ -157,8 +157,8 @@ kolv excerpt <相对路径:行号>                                   # 读取已
 kolv impact "<需求或路径:行号>" [--history] [--when <JSON>]    # 列出最多 3 处建议检查的关联位置
 kolv trace <相对路径:行号> [--depth 1..3] [--history]          # 查看上下游静态调用链
 kolv related "<需求>"                                          # 基于本地历史推荐相关文件
-kolv learn-history <仓库> [--commits 500]                      # 建立本地共现修改索引（需主动开启）
-kolv forget-history <仓库>                                     # 清理项目历史索引
+kolv learn-history <仓库> [--commits 500] [--auto-refresh]     # 单次学习或一次授权自动更新
+kolv forget-history <仓库>                                     # 撤销自动更新并清理项目历史索引
 kolv pack-stream [--warm]                                      # 从 stdin 读取 JSONL 短任务
 kolv index-semantic                                            # 可选的本地 MiniLM 向量索引
 ```

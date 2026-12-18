@@ -4,6 +4,8 @@ import type { WikiPage } from "./types.js";
 
 export const LOCATION_TAG = "kolv-source-locations";
 export const MAX_SOURCE_LOCATIONS = 2048;
+// Paths are cheaper than declarations and have their own budget.
+export const MAX_FILE_PATHS = 4096;
 const MAX_PER_FILE = 256;
 const MAX_REFERENCES = 8;
 
@@ -165,13 +167,26 @@ export function isOverviewTask(task: string): boolean {
 
 const vocabulary = new WeakMap<WikiPage, { body: string; words: Map<string, string[]> }>();
 
+// Use the same literal identifier rules for scoring and protecting a
+// named declaration when a brief also has history candidates.
+export function sourceIdentifiers(task: string) {
+  const raw = withoutMediaTypes(task.slice(0, 512));
+  const text = raw.toLowerCase();
+  const identifiers = new Set(text.match(/[\w$]+/g));
+  const spelled = new Set(raw.match(/[\w$]+/g));
+  function matchesSymbol(name: string) {
+    const lower = name.toLowerCase();
+    return (spelled.has(name) || (identifiers.has(lower) && /[_$]|[a-z][A-Z]/.test(name))) &&
+      !stopWords.has(lower) && lower.length > 1;
+  }
+  return { text, identifiers, spelled, matchesSymbol };
+}
+
 export function matchSourceLocations(pages: WikiPage[], task: string, brief = false): WikiPage[] {
   if (!pages.length || isOverviewTask(task)) return [];
   const query = queryTerms(task.slice(0, 512));
   if (!query.size) return [];
-  const text = withoutMediaTypes(task.slice(0, 512)).toLowerCase();
-  const identifiers = new Set(text.match(/[\w$]+/g));
-  const spelled = new Set(withoutMediaTypes(task.slice(0, 512)).match(/[\w$]+/g));
+  const { text, identifiers, spelled, matchesSymbol } = sourceIdentifiers(task);
   // A negated operation can describe the bug, not the desired action.
   // Keep its lexical match, but require independent evidence for a bonus.
   const negated = /不应|不要|禁止|避免|\b(?:not|never|avoid|without)\b/i.test(text);
@@ -218,7 +233,7 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
       });
       const nearby = new Set(refs.flatMap((ref) => ref.matches));
       const lower = name.toLowerCase();
-      const exact = (spelled.has(name) || (identifiers.has(lower) && /[_$]|[a-z][A-Z]/.test(name))) && !stopWords.has(lower) && lower.length > 1;
+      const exact = matchesSymbol(name);
       const evidence = [...new Set([...primary, ...owner, ...nearby, ...topics])].filter((word) => query.has(word));
       const primaryMatches = primary.filter(word => query.has(word));
       for (const word of primaryMatches) nameFrequency.set(word, (nameFrequency.get(word) ?? 0) + 1);

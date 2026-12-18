@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
@@ -7,6 +8,7 @@ import {
   traceSourceCalls,
   learnProjectHistory,
   forgetProjectHistory,
+  refreshProjectHistory,
   relatedProjectFiles,
 } from "./project-history.js";
 import { execFileSync } from "node:child_process";
@@ -24,8 +26,9 @@ import {
   sha256,
 } from "./index.js";
 
-test("opt-in Git learning isolates history, filters removed files and keeps queries out of telemetry", async (context) => {
-  const { project, root, write, compile, vault } = fixture(context);
+function historyFixture(context: TestContext) {
+  const setup = fixture(context);
+  const { project, root } = setup;
   const old = process.env.KOLV_HISTORY_HOME;
   const dir = path.join(root, "private");
   process.env.KOLV_HISTORY_HOME = dir;
@@ -50,6 +53,191 @@ test("opt-in Git learning isolates history, filters removed files and keeps quer
       { cwd: project, stdio: "pipe" },
     );
   git("init", "-q");
+  return { ...setup, git, dir };
+}
+
+test("one-shot learning stays manual, explicit refresh survives reopen and respects its depth", async context => {
+  const { vault, git, project, dir, write, compile } = historyFixture(context);
+  const change = (n: number, subject: string) => {
+    write("policy.py", "LIMIT = " + n);
+    git("add", ".");
+    git("commit", "-m", subject);
+  };
+  change(1, "initial");
+  change(2, "regional pricing");
+  await compile();
+  assert.equal(fs.existsSync(dir), false);
+  learnProjectHistory(vault, project);
+  change(3, "domestic tariff");
+  await compile();
+  assert.deepEqual(relatedProjectFiles(vault, "domestic tariff"), []);
+  learnProjectHistory(vault, project, 1, { autoRefresh: true });
+  const store = path.join(dir, fs.readdirSync(dir)[0]);
+  if (process.platform !== "win32") assert.equal(fs.statSync(store).mode & 0o777, 0o600);
+  assert.deepEqual(relatedProjectFiles(vault, "domestic tariff"), ["policy.py"]);
+  const before = fs.readFileSync(store);
+  assert.equal((await compile()).skippedSources, 1);
+  assert.deepEqual(fs.readFileSync(store), before);
+  change(4, "international discount");
+  assert.deepEqual(relatedProjectFiles(vault, "international discount"), []);
+  const next = new KolvVault(vault.rootDir);
+  try {
+    await next.compile([{ kind: "codebase", value: project }], { autoMergeClean: true, runtime: { provider: "local-heuristic" } });
+    assert.deepEqual(relatedProjectFiles(next, "international discount"), ["policy.py"]);
+    assert.deepEqual(relatedProjectFiles(next, "domestic tariff"), []);
+    assert.doesNotMatch(fs.readFileSync(store, "utf8"), /international|discount|policy\.py/);
+    git("checkout", "--detach", "HEAD~1");
+    await compile();
+    assert.deepEqual(relatedProjectFiles(next, "international discount"), []);
+    assert.deepEqual(relatedProjectFiles(next, "domestic tariff"), ["policy.py"]);
+  } finally {
+    next.close();
+  }
+});
+
+test("corrupt automatic history data is withheld and rebuilt with unchanged inputs", async context => {
+  const { vault, git, project, dir, write, compile } = historyFixture(context);
+  git("add", ".");
+  git("commit", "-m", "initial");
+  write("rules.py", "RULE = 1");
+  git("add", ".");
+  git("commit", "-m", "payout calendar");
+  await compile();
+  learnProjectHistory(vault, project, 500, { autoRefresh: true });
+  const store = new DatabaseSync(path.join(dir, fs.readdirSync(dir)[0]));
+  try {
+    store.exec("UPDATE history SET payload='{}'");
+  } finally {
+    store.close();
+  }
+  assert.deepEqual(relatedProjectFiles(vault, "payout calendar"), []);
+  assert.equal((await compile()).skippedSources, 1);
+  assert.deepEqual(relatedProjectFiles(vault, "payout calendar"), ["rules.py"]);
+});
+
+test("an in-flight refresh cannot publish a superseded location snapshot", async context => {
+  const { vault, git, project, dir, write, compile } = historyFixture(context);
+  git("add", ".");
+  git("commit", "-m", "initial");
+  write("old.py", "RULE = 1");
+  git("add", ".");
+  git("commit", "-m", "payout calendar");
+  await compile();
+  learnProjectHistory(vault, project, 500, { autoRefresh: true });
+  const file = path.join(dir, fs.readdirSync(dir)[0]);
+  const original = fs.readFileSync(file);
+  write("added.py", "RULE = 2");
+  git("add", ".");
+  git("commit", "-m", "special dates");
+  const job = refreshProjectHistory(vault, [project]);
+  await Promise.resolve();
+  const other = new KolvVault(vault.rootDir);
+  try {
+    const page = vault.listPages().find(p => p.tags.includes("kolv-source-locations"))!;
+    other.savePage(page.slug, page.rawMarkdown.trimEnd() + "\n- File: `added.py`\n");
+    await job;
+    assert.deepEqual(fs.readFileSync(file), original);
+    await refreshProjectHistory(vault, [project]);
+    assert.deepEqual(relatedProjectFiles(other, "special dates"), ["added.py"]);
+  } finally {
+    other.close();
+  }
+});
+
+test("only an accepted file can join history, including after a manual location approval", async context => {
+  const { vault, git, project, write, compile } = historyFixture(context);
+  write("main.py", "def alpha(): pass");
+  git("add", ".");
+  git("commit", "-m", "initial");
+  await compile();
+  learnProjectHistory(vault, project, 500, { autoRefresh: true });
+  write("new.py", "VALUE = 2");
+  git("add", ".");
+  git("commit", "-m", "garden prices");
+  const pending = await compile(false);
+  assert.deepEqual(relatedProjectFiles(vault, "garden prices"), []);
+  const proposal = pending.proposals.find(p => p.newContent.includes("- File: `new.py`"));
+  assert.ok(proposal);
+  vault.acceptProposal(proposal.id);
+  // Acceptance remains synchronous. Its optional refresh completes in the background.
+  for (let i = 0; i < 100 && !relatedProjectFiles(vault, "garden prices").length; i++)
+    await new Promise(resolve => setTimeout(resolve, 25));
+  assert.deepEqual(relatedProjectFiles(vault, "garden prices"), ["new.py"]);
+});
+
+test("a failed Git refresh withholds stale history, retries on an unchanged compile and honors revocation", async context => {
+  const { vault, project, write, compile, git, dir } = historyFixture(context);
+  write("a.py", "def a(): pass");
+  git("add", ".");
+  git("commit", "-m", "initial");
+  write("a.py", "def a(): return 1");
+  git("add", ".");
+  git("commit", "-m", "receipt totals");
+  await compile();
+  learnProjectHistory(vault, project, 1, { autoRefresh: true });
+  const task = "receipt totals";
+  const home = process.env.PATH;
+  try {
+    process.env.PATH = path.join(dir, "missing");
+    assert.deepEqual(relatedProjectFiles(vault, task), ["a.py"]);
+    assert.equal((await compile()).failedSources.length, 0);
+    assert.deepEqual(relatedProjectFiles(vault, task), []);
+  } finally {
+    process.env.PATH = home;
+  }
+  await compile();
+  assert.deepEqual(relatedProjectFiles(vault, task), ["a.py"]);
+  write("a.py", "def a(): return 2");
+  git("add", ".");
+  git("commit", "-m", "other feature");
+  const updating = refreshProjectHistory(vault, [project]);
+  await Promise.resolve();
+  forgetProjectHistory(vault, project);
+  await updating;
+  await compile();
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.deepEqual(relatedProjectFiles(vault, "other feature"), []);
+});
+
+test("files without declarations participate in accepted history only with supporting terms", async context => {
+  const { project, vault, write, compile, git, dir } = historyFixture(context);
+  git("add", ".");
+  git("commit", "-m", "initial");
+  write("src/tariff.ts", "export const threshold = 340;");
+  write("src/tariff.test.ts", "export const dummy = 1;");
+  git("add", ".");
+  git("commit", "-m", "tariff rounding display");
+  const pending = await compile(false);
+  assert.throws(() => learnProjectHistory(vault, project));
+  pending.proposals.forEach(item => vault.acceptProposal(item.id));
+  assert.deepEqual(learnProjectHistory(vault, project), { changes: 1, files: 1 });
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), "utf8"), /tariff|rounding|340/);
+  const task = "tariff rounding";
+  assert.deepEqual(relatedProjectFiles(vault, task), ["src/tariff.ts"]);
+  assert.deepEqual(relatedProjectFiles(vault, "tariff delivery"), []);
+  assert.deepEqual(relatedProjectFiles(vault, "tariff tariff tariff"), []);
+  assert.deepEqual(relatedProjectFiles(vault, "tariff rounding postal region shipping sales invoice"), ["src/tariff.ts"]);
+  assert.doesNotMatch(buildContextPack(vault, { task, mode: "brief" }).content, /tariff\.ts/);
+  assert.equal(buildContextPack(vault, { task }).mode, "full");
+  const brief = buildContextPack(vault, { task, useHistory: true });
+  assert.equal(brief.mode, "brief");
+  assert.match(brief.content, /Past changes .*src\/tariff\.ts/);
+  assert.doesNotMatch(brief.content, /tariff\.ts:|340|threshold/);
+  assert.throws(() => readIndexedSource(vault, "src/tariff.ts:1"));
+  assert.throws(() => traceSourceCalls(vault, "src/tariff.ts:1"));
+  fs.renameSync(path.join(project, "src/tariff.ts"), path.join(project, "src/price.ts"));
+  assert.deepEqual(relatedProjectFiles(vault, task), []);
+  await compile();
+  const page = vault.listPages().find(p => p.tags.includes("kolv-source-locations"))!;
+  assert.match(page.body, /src\/price\.ts/);
+  assert.doesNotMatch(page.body, /tariff/);
+  // An old cache cannot reinstate a removed entry, even if it reappears on disk.
+  write("src/tariff.ts", "export const threshold = 300;");
+  assert.deepEqual(relatedProjectFiles(vault, task), []);
+});
+
+test("opt-in Git learning isolates history, filters removed files and keeps queries out of telemetry", async (context) => {
+  const { project, root, write, compile, vault, git, dir } = historyFixture(context);
   for (const name of ["first_guess", "second_guess", "third_guess"]) {
     write("src/" + name + ".py", "def " + name + "(): pass");
   }
@@ -322,6 +510,15 @@ test("qualified Python methods outside the top modules respect review, increment
   assert.doesNotMatch(buildContextPack(vault, { task }).content, /InvoiceStore\._save_record/);
 });
 
+test("file paths survive a module parse cap without extra declarations", context => {
+  const { project, write } = fixture(context);
+  for (let i = 0; i < 130; i++) write("rule" + i + ".py", "def compute(): pass");
+  const scan = analyzeCodebaseDeep(project);
+  assert.equal(scan.sourceLocations?.length, 120);
+  assert.equal(scan.fileOnlyPaths?.length, 10);
+  assert.equal(new Set(scan.fileOnlyPaths).size, 10);
+});
+
 test("location collection stays inside the source head and the per-file and project limits", (context) => {
   const { project, write } = fixture(context);
   write("src/first.py", `def first(): pass\n#${"x".repeat(256 * 1024)}\ndef beyond_head(): pass`);
@@ -365,17 +562,22 @@ test("the first compile after upgrade populates locations without --force and le
   assert.match(vault.getPage(index.slug)!.body, /My manual note/);
 });
 
-test("empty scans do not create an index; removing the last declaration clears the accepted snapshot", async (context) => {
+test("empty scans skip indexing and paths transition between file-only and declared records", async (context) => {
   const { vault, write, compile } = fixture(context);
   const slug = "sample-source-locations";
-  write("store.ts", "export const defaultLimit = 100;");
   assert.ok(!(await compile()).proposals.some((item) => item.targetSlug === slug));
-  write("store.ts", "export const defaultLimit = 100;\nclass Store {\n  private loadCache() { return new Map() }\n}");
+  write("store.ts", "export const defaultLimit = 100;");
   assert.ok((await compile()).autoMerged.some((item) => item.slug === slug && item.action === "create"));
+  assert.match(vault.getPage(slug)!.body, /- File: `store\.ts`/);
+  assert.equal((await compile()).skippedSources, 1);
+  write("store.ts", "export const defaultLimit = 100;\nclass Store {\n  private loadCache() { return new Map() }\n}");
+  assert.ok((await compile()).autoMerged.some((item) => item.slug === slug && item.action === "update"));
+  assert.doesNotMatch(vault.getPage(slug)!.body, /- File:/);
   assert.match(vault.getPage(slug)!.body, /store\.ts:3.*Store\.loadCache/);
   write("store.ts", "export const defaultLimit = 100;");
   assert.ok((await compile()).autoMerged.some((item) => item.slug === slug && item.action === "update"));
   assert.doesNotMatch(vault.getPage(slug)!.body, /store\.ts:3|Store\.loadCache/);
+  assert.match(vault.getPage(slug)!.body, /- File: `store\.ts`/);
   assert.ok(!buildContextPack(vault, { task: "Where is the cache loaded?" }).includedPages.some((page) => page.slug === slug));
   assert.equal((await compile()).skippedSources, 1);
 });
@@ -401,6 +603,7 @@ test("location extraction omits literals, comments, ignored files and symlinks; 
   const index = vault.listPages().find((page) => page.body.includes("src/main.ts:7"));
   assert.ok(index);
   assert.match(index.body, /installPackage/);
+  assert.doesNotMatch(index.body, /private\.ts|main\.test|deps\.ts|out\.ts|intro\.ts|link\.ts/);
   assert.doesNotMatch(index.body, /ghost|privateValueDoNotCopy|password|outside\.ts/);
   const pack = buildContextPack(vault, { task: "刚接手，如何安装和启动？主要入口是什么？", maxTokens: 3000 });
   assert.equal(pack.includedPages[0].slug, "sample-reading-guide");

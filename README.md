@@ -171,8 +171,8 @@ kolv excerpt <relative-path:line>                              # Up to 16 curren
 kolv impact "<task or path:line>" [--history] [--when <JSON>]  # Up to 3 related places to inspect
 kolv trace <relative-path:line> [--depth 1..3] [--history]     # Upstream/downstream static calls
 kolv related "<task>"                                          # Files linked in local Git history
-kolv learn-history <repo> [--commits 500]                      # Index co-change history (opt-in)
-kolv forget-history <repo>                                     # Clear project history index
+kolv learn-history <repo> [--commits 500] [--auto-refresh]     # Learn once or opt into automatic refresh
+kolv forget-history <repo>                                     # Revoke refresh and clear project history
 kolv pack-stream [--warm]                                      # Brief JSONL tasks from stdin
 kolv index-semantic                                            # Optional local MiniLM vector index
 ```
