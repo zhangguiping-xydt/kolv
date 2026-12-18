@@ -696,7 +696,8 @@ async function compileCodebaseDeep(
   });
 
   const rows = analysis.sourceLocations;
-  if (rows && (rows.length > 0 || existingLocations)) {
+  const paths = analysis.fileOnlyPaths ?? [];
+  if (rows && (rows.length > 0 || paths.length > 0 || existingLocations)) {
     for (const page of existingPages) usedSlugs.add(page.slug);
     for (const [slug, origins] of reservedTargets ?? []) {
       if (!origins.includes(analysis.rootPath)) usedSlugs.add(slug);
@@ -720,6 +721,8 @@ async function compileCodebaseDeep(
     const calls = analysis.sourceCalls ?? [];
     const body = [`# ${title}`, "", summary, "", ...rows,
       ...(calls.length ? ["", isZh ? "## 跨文件调用（静态推断）" : "## Cross-file calls (static)", "", ...calls] : []),
+      ...(paths.length ? ["", isZh ? "## 仅有路径的源码文件" : "## Source paths without indexed declarations", "",
+        ...paths.map(file => "- File: `" + file + "`")] : []),
     ].join("\n");
     candidates.push({
       ...meta,

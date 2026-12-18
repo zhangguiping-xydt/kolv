@@ -15,6 +15,7 @@ import {
   indexSourceSemantics,
   warmSourceEncoder,
   learnProjectHistory,
+  refreshProjectHistory,
   forgetProjectHistory,
   relatedProjectFiles,
   compileSubsystemDeepPage,
@@ -70,7 +71,7 @@ const VALUE_FLAGS = new Set([
   "--format",
   "--lang",
 ]);
-const BOOL_FLAGS = new Set(["--details", "--history", "--warm", "--force", "--auto-accept", "--no-git", "--no-claude-md", "--learn-tests", "--sessions", "--help", "-h"]);
+const BOOL_FLAGS = new Set(["--auto-refresh", "--details", "--history", "--warm", "--force", "--auto-accept", "--no-git", "--no-claude-md", "--learn-tests", "--sessions", "--help", "-h"]);
 
 // Keep stdin bounded even if a client never sends a newline.
 async function* requestLines() {
@@ -397,6 +398,7 @@ async function main(): Promise<void> {
     console.log(`   Clean updates auto-merge into wiki/; only contradictions pause for review.\n`);
 
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let historyTimer: ReturnType<typeof setTimeout> | undefined;
     let running = false;
     let shuttingDown = false;
     let pendingReason: string | null = null;
@@ -451,6 +453,13 @@ async function main(): Promise<void> {
         return;
       }
       const norm = filename.toString().replace(/\\/g, "/");
+      // A commit can arrive after the debounce for the last source edit.
+      // Never trigger compilation or test execution on a Git metadata event.
+      if (/^\.git\/(?:HEAD|packed-refs|refs\/heads\/.+)$/.test(norm) && !norm.endsWith(".lock")) {
+        clearTimeout(historyTimer);
+        historyTimer = setTimeout(() => void refreshProjectHistory(vault, [target]), 500);
+        return;
+      }
       const segments = norm.split("/").filter(Boolean);
       if (segments.some((seg) => ignoredSegments.has(seg))) {
         return;
@@ -469,6 +478,7 @@ async function main(): Promise<void> {
         shuttingDown = true;
         pendingReason = null;
         if (timer) clearTimeout(timer);
+        clearTimeout(historyTimer);
         try {
           watcher.close();
         } catch {
@@ -760,6 +770,13 @@ async function main(): Promise<void> {
     ].includes(command)
   ) {
     const dir = path.resolve(parsed.values.get("--vault") ?? process.cwd());
+    if (command === "forget-history") {
+      const [project] = parsed.positionals;
+      if (!project || parsed.positionals.length !== 1) throw new Error("Specify the compiled Git root");
+      // Compute the external cache key without opening or recreating a removed vault.
+      forgetProjectHistory(new KolvVault(dir), project);
+      return;
+    }
     assertExistingVault(dir);
     const vault = new KolvVault(dir);
     try {
@@ -820,16 +837,12 @@ async function main(): Promise<void> {
         }
         return;
       }
-      if (command === "learn-history" || command === "forget-history") {
+      if (command === "learn-history") {
         const [project] = parsed.positionals;
         if (!project || parsed.positionals.length !== 1) throw new Error("Specify the compiled Git root");
-        if (command === "forget-history") forgetProjectHistory(vault, project);
-        else
-          console.log(
-            JSON.stringify(
-              learnProjectHistory(vault, project, Number(parsed.values.get("--commits") ?? 500)),
-            ),
-          );
+        const depth = Number(parsed.values.get("--commits") ?? 500);
+        const autoRefresh = parsed.booleans.has("--auto-refresh");
+        console.log(JSON.stringify(learnProjectHistory(vault, project, depth, { autoRefresh })));
         return;
       }
       if (command === "related") {
@@ -1068,8 +1081,8 @@ Advanced Code-Memory & Analysis Commands:
                                                              Suggest up to 3 related locations to inspect
     kolv trace <relative-path:line> [--depth 1..3] [--history] [--vault <dir>]  Trace static calls
     kolv related "<task>" [--vault <dir>]                    List up to 3 files from local Git history
-    kolv learn-history <repo> [--commits 500] [--vault <dir>]  Index local co-change history (opt-in)
-    kolv forget-history <repo> [--vault <dir>]               Delete this vault's project history index
+    kolv learn-history <repo> [--commits 500] [--auto-refresh] [--vault <dir>]  Index once or refresh on compile and approval
+    kolv forget-history <repo> [--vault <dir>]               Revoke refresh and delete local history
     kolv pack-stream [--vault <dir>] [--warm]                Read brief JSONL tasks from stdin
     kolv index-semantic [--vault <dir>]                      Build optional local MiniLM vector index
 

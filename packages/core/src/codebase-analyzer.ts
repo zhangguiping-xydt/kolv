@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { isLocationSource, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
-import { extractFileFacts, linkCalls, selectRows, targets, type FileFacts, type SourceCache } from "./source-calls.js";
+import { isLocationSource, MAX_FILE_PATHS, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
+import { extractFileFacts, linkCalls, parseDeclaration, selectRows, targets, type FileFacts, type SourceCache } from "./source-calls.js";
 import {
   SUPPORTED_CODE_EXTENSIONS,
   deriveAdaptiveModuleKey,
@@ -124,6 +124,8 @@ export interface DeepCodebaseAnalysis {
   readingPath: Array<{ relPath: string; moduleKey: string; pageRank: number; reason: string }>;
   sourceLocations?: string[];
   sourceCalls?: string[];
+  /** Eligible paths without a retained declaration. No synthetic line numbers. */
+  fileOnlyPaths?: string[];
   recentCommits: string[];
   readmeExcerpt: string;
   overviewExcerpt: string;
@@ -193,16 +195,21 @@ export function analyzeCodebaseDeep(
   const packageNameToModule = new Map<string, string>();
   const moduleToPackageName = new Map<string, string>();
   const rawFiles: Array<{ fullPath: string; relPath: string; ext: string }> = [];
+  const paths = new Set<string>();
   const extraScripts: typeof rawFiles = [];
   const moduleScripts: typeof rawFiles = [];
 
   const moduleCounts = new Map<string, number>();
   let goModulePath = "";
   walkFilesStratified(resolved, (fullPath) => {
-    if (rawFiles.length >= MAX_TOTAL_FILES) return false;
     const relPath = path.relative(resolved, fullPath).replace(/\\/g, "/");
     const base = path.basename(fullPath);
     const ext = path.extname(fullPath).toLowerCase();
+
+    // Collect paths during the existing bounded walk, even for modules that
+    // exhausted their parse allowance. Do not open additional source files.
+    if (paths.size < MAX_FILE_PATHS && isLocationSource(relPath)) paths.add(relPath);
+    if (rawFiles.length >= MAX_TOTAL_FILES) return paths.size < MAX_FILE_PATHS;
 
     if (["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "Dockerfile"].includes(base)) {
       manifests.push(relPath);
@@ -237,18 +244,18 @@ export function analyzeCodebaseDeep(
 
     const modKey = deriveModuleKey(relPath);
     const curCount = moduleCounts.get(modKey) ?? 0;
-    if (curCount >= MAX_FILES_PER_MODULE || rawFiles.length >= MAX_TOTAL_FILES) {
+    if (curCount >= MAX_FILES_PER_MODULE) {
       const extras = modKey === "root" ? extraScripts : moduleScripts;
       if (extras.length < MAX_EXTRA_ROOT_SCRIPTS && !base.startsWith("_")
         && /\.[jt]sx?$/.test(ext) && isLocationSource(relPath)) {
         extras.push({ fullPath, relPath, ext });
       }
-      return rawFiles.length < MAX_TOTAL_FILES;
+      return true;
     }
 
     moduleCounts.set(modKey, curCount + 1);
     rawFiles.push({ fullPath, relPath, ext });
-    return rawFiles.length < MAX_TOTAL_FILES;
+    return true;
   });
 
   const fileSet = new Set(rawFiles.map((f) => f.relPath));
@@ -325,6 +332,10 @@ export function analyzeCodebaseDeep(
   const sourceLocations = selectRows(extraFiles, MAX_SOURCE_LOCATIONS / 4);
   sourceLocations.push(...selectRows(primaryFiles, MAX_SOURCE_LOCATIONS - sourceLocations.length));
   const sourceCalls = linkCalls(sourceFiles, sourceLocations);
+  for (const row of sourceLocations) {
+    const declaration = parseDeclaration(row);
+    if (declaration) paths.delete(declaration.file);
+  }
 
   // Run PageRank over file-level dependency graph (18 iterations, d = 0.85)
   computePageRank(files);
@@ -527,6 +538,7 @@ export function analyzeCodebaseDeep(
     readingPath,
     sourceLocations,
     sourceCalls,
+    fileOnlyPaths: [...paths],
     recentCommits,
     readmeExcerpt,
     overviewExcerpt,

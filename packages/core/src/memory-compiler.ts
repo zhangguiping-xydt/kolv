@@ -3,7 +3,7 @@ import path from "node:path";
 import type { KolvVault } from "./vault.js";
 import type { WikiPage } from "./types.js";
 import { analyzeGitDiffDrift, type GitDiffDriftReport } from "./codebase-analyzer.js";
-import { isOverviewTask, LOCATION_TAG, matchSourceLocations } from "./source-locations.js";
+import { isOverviewTask, LOCATION_TAG, matchSourceLocations, sourceIdentifiers } from "./source-locations.js";
 import { parseDeclaration, tracePageCalls } from "./source-calls.js";
 import { historyHints } from "./project-history.js";
 import type { LessonConditions } from "./lesson-conditions.js";
@@ -418,6 +418,13 @@ export async function buildContextPackAsync(
   return { ...buildContextPack(vault, options), retrieval: "lexical" };
 }
 
+function hasNamedDeclaration(hits: WikiPage[], task: string) {
+  const { matchesSymbol } = sourceIdentifiers(task);
+  return hits.some(page => page.body.split("\n").some(row =>
+    matchesSymbol(parseDeclaration(row)?.symbol.split(".").pop() ?? "")
+  ));
+}
+
 function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiPage[]): ContextPackResult {
   vault.refreshIfStale();
   const task = options.task.trim() || "project architecture & gotchas";
@@ -438,7 +445,9 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
     throw new RangeError("Full packs require at least 600 tokens. Use brief mode for a smaller budget.");
   }
   const brief = options.mode ? options.mode === "brief"
-    : budget !== undefined ? budget < 600 : locationPages.length > 0 && !isOverviewTask(task);
+    : budget !== undefined ? budget < 600
+    // File-only snapshots support history but contain no lexical function hints.
+    : !isOverviewTask(task) && locationPages.some(page => options.useHistory || /^- `[^`\n]+:\d+` · /m.test(page.body));
   const maxTokens = brief ? Math.max(300, Math.min(500, budget ?? 400))
     : Math.max(600, Math.min(16_000, budget ?? 3000));
 
@@ -501,17 +510,17 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
     // Keep complete evidence lines. Never pad a low-confidence result with unrelated wiki pages.
     const history = options.useHistory ? historyHints(vault, locationPages, task) : [];
     let hits = ranked ?? matchSourceLocations(locationPages, task, true);
-    // A third inferred candidate must not crowd out the best local association.
-    // Leave explicit lexical results and already corroborated files untouched.
-    if (history.length && ranked && ranked.length >= 3) {
-      const files = new Set(ranked.map(page => parseDeclaration(page.body)?.file));
-      if (files.size >= 3 && !files.has(history[0])) hits = ranked.slice(0, 2);
-    }
+    const wantsTrace = /调用链|上下游|谁调用|影响范围|\b(?:callers?|callees?|call chain|upstream|downstream)\b/i.test(task);
+    const preserveLexical = !ranked && history.length > 0 && (wantsTrace || hasNamedDeclaration(hits, task));
+    const reserved = preserveLexical ? undefined : history[0];
+    const historyLine = (file: string) => (isZh ? "历史相关文件（待核实） " : "Past changes (verify) ") + file;
+    const maxFiles = 3;
+    const listed = new Set<string>();
     let content = format === "cursor" ? "---\nalwaysApply: true\n---\n" : "";
+    const fits = (line: string) => estimateTokens(content + line + "\n") <= maxTokens;
     const append = (line: string) => {
-      const next = content + line + "\n";
-      if (estimateTokens(next) > maxTokens) return false;
-      content = next;
+      if (!fits(line)) return false;
+      content += line + "\n";
       return true;
     };
     for (const w of activeWarnings.slice(0, 3)) {
@@ -529,6 +538,7 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
     const anchor = first && parseDeclaration(first.body.split("\n", 1)[0]);
     const sameTarget = renderedHint && anchor?.file === hint.file && anchor.symbol === hint.symbol;
     if (renderedHint) {
+      listed.add(hint.file);
       hits = hits.flatMap(page => {
         const body = page.body.split("\n").filter(row => {
           const d = parseDeclaration(row);
@@ -542,7 +552,15 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
       for (const page of hits) {
         const before = content.length;
         for (const line of page.body.split("\n")) {
+          const file = history.length ? parseDeclaration(line)?.file : undefined;
+          if (file && !listed.has(file)) {
+            if (listed.size >= maxFiles) continue;
+            // Only give up the last distinct file if the history line will fit.
+            if (reserved && listed.size === maxFiles - 1 && file !== reserved &&
+                !listed.has(reserved) && fits(historyLine(reserved))) continue;
+          }
           if (!append(line) && !append(line.split(" · ").slice(0, 2).join(" · "))) break;
+          if (file) listed.add(file);
         }
         if (content.length > before) includedPages.push({
           slug: page.slug, title: page.title, category: page.category, reason: "search",
@@ -553,8 +571,7 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
     // A matching hint can still anchor a trace, but a moved declaration
     // must not inherit edges from the old line.
     if (anchor && (sameTarget ? anchor.line === hint.line : includedPages[0]?.slug === first.slug) && (
-      task.match(/[\w$]+/g)?.includes(anchor.symbol.split(".").pop()!) ||
-      /调用链|上下游|谁调用|影响范围|\b(?:callers?|callees?|call chain|upstream|downstream)\b/i.test(task)
+      wantsTrace || task.match(/[\w$]+/g)?.includes(anchor.symbol.split(".").pop()!)
     )) {
       const page = locationPages.find(p => p.slug === first.slug);
       const graph = page && tracePageCalls(page, anchor.location, 1, 2);
@@ -563,15 +580,13 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
           " @L" + edge.line + " → " + edge.callee + " " + edge.calleeSymbol)) break;
       }
     }
-    if (history.length) {
-      const listed = new Set(hits.flatMap(p => p.body.split("\n").map(row => parseDeclaration(row)?.file).filter(Boolean)));
-      if (renderedHint) listed.add(hint.file);
-      const files = history.filter(file => !listed.has(file)).slice(0, Math.max(0, 3 - listed.size));
-      for (const file of files) {
-        if (!append((isZh ? "历史相关文件（待核实） " : "Past changes (verify) ") + file)) break;
-      }
+    for (const file of history) {
+      if (listed.size >= maxFiles) break;
+      if (listed.has(file)) continue;
+      if (!append(historyLine(file))) break;
+      listed.add(file);
     }
-    if (!includedPages.length && !memory.length) append(isZh ? "Kolv 未找到可靠的函数位置，请直接搜索。" : "No confident source location. Search the repository directly.");
+    if (!listed.size && !includedPages.length && !memory.length) append(isZh ? "Kolv 未找到可靠的函数位置，请直接搜索。" : "No confident source location. Search the repository directly.");
     return finish(content);
   }
 

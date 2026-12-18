@@ -19,6 +19,9 @@ import type {
   VaultSchema,
   WikiPage,
 } from "./types.js";
+import { refreshProjectHistory } from "./project-history.js";
+import { LOCATION_TAG } from "./source-locations.js";
+import type { DeepCodebaseAnalysis } from "./codebase-analyzer.js";
 import { KolvIndexDB } from "./index-db.js";
 import {
   extractCitations,
@@ -485,6 +488,29 @@ export class KolvVault {
       const effectiveHash = createHash("sha256")
         .update(JSON.stringify([source.contentHash, isZh ? "zh" : "en", provider, model, COMPILER_REVISION]))
         .digest("hex");
+      const previous = earlier.filter((prior) =>
+        prior.compilerRevision && prior.sources.length === 1 && prior.sources[0] === source.origin
+      );
+      const supersede = (prior: ReviewProposal, replacement: string) => {
+        const old = this.getProposal(prior.id);
+        if (old?.status === "pending" && !old.supersededBy) {
+          old.supersededBy = replacement;
+          writeFileAtomic(this.resolveProposalPath(old.id), JSON.stringify(old, null, 2) + "\n");
+        }
+      };
+
+      // Even a cached empty scan may have pending drafts from an older compiler.
+      // Retire those drafts without regenerating pages or invoking the model.
+      const analysis = source.metadata?.codebase as DeepCodebaseAnalysis | undefined;
+      if (source.kind === "codebase" && analysis?.sourceLocations?.length === 0 &&
+          !analysis.fileOnlyPaths?.length && !existingPages.some(page =>
+            page.tags.includes(LOCATION_TAG) && page.sources.includes(source.origin))) {
+        for (const prior of previous) {
+          if (typeof prior.newContent === "string" && parseFrontmatter(prior.newContent).meta.tags?.[0] === LOCATION_TAG) {
+            supersede(prior, `scan-${effectiveHash}`);
+          }
+        }
+      }
       const prevHash = this.getDB().getSourceHash(source.origin);
       if (!options?.force && prevHash === effectiveHash) {
         skippedSources++;
@@ -544,24 +570,13 @@ export class KolvVault {
         });
 
         reservedTargets.set(proposal.targetSlug, proposal.sources);
-        for (const prior of earlier) {
-          if (
-            !prior.compilerRevision ||
-            prior.targetSlug !== proposal.targetSlug ||
-            prior.sources.length !== 1 ||
-            prior.sources[0] !== source.origin
-          )
-            continue;
-          const old = this.getProposal(prior.id);
-          if (old?.status === "pending" && !old.supersededBy) {
-            old.supersededBy = proposal.id;
-            writeFileAtomic(this.resolveProposalPath(old.id), JSON.stringify(old, null, 2) + "\n");
-          }
+        for (const prior of previous) {
+          if (prior.targetSlug === proposal.targetSlug) supersede(prior, proposal.id);
         }
 
         // Smart Auto-Merge: clean updates merge straight into wiki/ with Git snapshot; contradictions always stop for human review
         if (autoMergeClean && !degradedReason && proposal.contradictions.length === 0) {
-          const accepted = this.acceptProposal(proposal.id);
+          const accepted = this.applyProposal(proposal.id);
           proposals.push(accepted.proposal);
           autoMerged.push({
             proposalId: accepted.proposal.id,
@@ -584,6 +599,8 @@ export class KolvVault {
       this.getDB().setSourceHash(source.origin, effectiveHash);
       processedSources++;
     }
+
+    await refreshProjectHistory(this, allSources.filter(s => s.kind === "codebase").map(s => s.origin));
 
     const failedNote = failedSources.length
       ? isZh
@@ -833,6 +850,16 @@ export class KolvVault {
   }
 
   acceptProposal(
+    id: string,
+    editedContent?: string,
+    options?: { force?: boolean; onlySafe?: boolean }
+  ) {
+    const result = this.applyProposal(id, editedContent, options);
+    if (result.page.tags.includes(LOCATION_TAG)) void refreshProjectHistory(this, result.page.sources);
+    return result;
+  }
+
+  private applyProposal(
     id: string,
     editedContent?: string,
     options?: { force?: boolean; onlySafe?: boolean }

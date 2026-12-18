@@ -159,13 +159,19 @@ Replace the example with an accepted declaration. Python, JS and TS support a su
 
 ```bash
 node "$cli" trace src/upload.ts:42 --depth 2 --vault "$vault"
-node "$cli" learn-history /path/to/project --vault "$vault"
+node "$cli" learn-history /path/to/project --auto-refresh --vault "$vault"
 node "$cli" related "refund review" --vault "$vault"
 node "$cli" pack "refund review" --history --vault "$vault"
 node "$cli" trace src/upload.ts:42 --history --vault "$vault"
 ```
 
-History is opt-in and requires one accepted Git project per vault. Refresh the local associations with `learn-history` after changes. It reads up to 500 first-parent non-merge commits by default. Clear the index with `forget-history /path/to/project --vault "$vault"`. Treat `coChanges` as suggestions based on past edits.
+The source snapshot also tracks the first 4,096 eligible JS/TS, Python, Go and Rust paths in the bounded directory walk. A path without a retained declaration appears in a separate section of the location page. It can contribute to history suggestions after acceptance. It cannot supply a declaration line, source preview or call edge. Check these relative paths before sharing the wiki.
+
+History requires one accepted Git project per vault. The example opts in once to local refresh. Kolv checks the Git revision and accepted file list after compilation, including an unchanged compile, and after approval of a location page. In a regular checkout, `watch` also reacts to local branch or HEAD file events without compiling or running tests again. File events can be missed, especially for linked worktrees. The next compile checks again. A change rebuilds the bounded history asynchronously from up to 500 first-parent non-merge commits by default. Use `--commits` to choose 1–2,000. A failed refresh withholds stale results until a successful retry.
+
+Omitting `--auto-refresh` creates a one-time snapshot and replaces any existing refresh grant. Old snapshots stay one-time. The opt-in store is local to this vault and checkout under `~/.kolv/history` or `KOLV_HISTORY_HOME`. It records hashed features and file names, a checkout identifier, the depth and revision fingerprints. Use `forget-history /path/to/project --vault "$vault"` to revoke and remove the index. A history lookup never starts a Git scan. Brief packs, impact and trace still require `--history`.
+
+For a task lookup, a previous title must share at least two distinct features with the task (English tokens or adjacent Chinese character pairs). A one-feature query gets no history suggestions. Brief mode reserves room for the leading history file when three inferred files compete. Exact lexical names, explicit call traces and the token limit take priority. Treat `coChanges` as suggestions based on past edits.
 
 Compilation reuses unchanged declaration and call records. With the optional model installed, `index-semantic` encodes only new descriptions. Pass `--warm` to `mcp`, `serve` or `pack-stream` to load MiniLM at startup and keep it resident. Startup still incurs the model load. See [usage, privacy and evaluation](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/chain/README.md).
 
@@ -344,13 +350,19 @@ Kolv 用当前源码核对入口，并列出最多三处建议检查的位置和
 
 ```bash
 node "$cli" trace src/upload.ts:42 --depth 2 --vault "$vault"
-node "$cli" learn-history /path/to/project --vault "$vault"
+node "$cli" learn-history /path/to/project --auto-refresh --vault "$vault"
 node "$cli" related "退款复核" --vault "$vault"
 node "$cli" pack "退款复核" --history --lang zh --vault "$vault"
 node "$cli" trace src/upload.ts:42 --history --vault "$vault"
 ```
 
-历史学习需主动开启，每个知识库仅支持一个已审核的 Git 项目。默认用最近 500 条非合并主线提交更新本地关联。变更后重新运行 `learn-history`。用 `forget-history /path/to/project --vault "$vault"` 清理。`coChanges` 仅表示曾一起修改，请结合调用行号核实。
+源码快照同时记录有限目录扫描中前 4,096 个符合条件的 JS/TS、Python、Go 和 Rust 文件路径。没有收录函数声明的文件会单列在定位页中。快照通过审核后，这些路径可以参与历史推荐，但不能用于生成函数行号、源码预览或调用关系。分享知识库前请检查这些相对路径。
+
+历史学习要求知识库中只有一个已审核的 Git 项目。示例中的 `--auto-refresh` 表示一次授权持续更新。编译完成（包括跳过未变化的源码）或接受定位页后，Kolv 会核对当前提交和已审核文件集合。普通仓库中的 `watch` 还会响应本地分支或 HEAD 文件事件，这些事件不会触发重新编译或执行测试。关联工作树等环境可能收不到事件，下次编译时会再次检查。发生变化时异步重建最近 500 条主线非合并提交的索引，可用 `--commits` 选择 1 至 2,000 条。刷新失败后暂停使用旧结果，待下次成功刷新后恢复。
+
+省略 `--auto-refresh` 表示只学习一次，并替换先前的自动更新授权。旧版缓存不会自动获得授权。索引按知识库和仓库隔离，存放在本机 `~/.kolv/history` 或 `KOLV_HISTORY_HOME` 指定的目录，保存特征和文件名的哈希、仓库标识、提交上限和版本摘要。用 `forget-history /path/to/project --vault "$vault"` 撤销授权并删除索引。查询不会触发 Git 扫描。短提示、影响分析、调用链分析仍需指定 `--history` 才使用历史。
+
+历史标题与任务需匹配至少两个不同的特征（英文词或相邻的中文双字组合），只有一个特征时不推荐历史文件。三个推测文件竞争时，短提示会为历史首位预留位置，优先保留明确点名的函数、指定的调用链和提示长度限制。`coChanges` 仅表示曾一起修改，请结合调用行号核实。
 
 编译时会按文件内容复用声明和调用记录。安装下方可选模型后，`index-semantic` 只编码新的描述。给 `mcp`、`serve` 或 `pack-stream` 添加 `--warm` 可在启动时预热并常驻 MiniLM。首次启动仍需加载模型。详见归档的[工作流程、隐私和回放方法](https://github.com/zhangguiping-xydt/kolv/blob/archive/ab-benchmarks/scripts/ab/chain/README.md)。
 

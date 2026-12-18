@@ -138,6 +138,10 @@ function chooseEntry(indexed: Decl[], task: string, lexical: Decl[], anchor?: st
   return indexed.filter((d) => d.symbol === best.symbol);
 }
 
+function declarationRows(page: WikiPage) {
+  return page.body.slice(0, 4_000_000).split("\n", MAX_SOURCE_LOCATIONS + 8);
+}
+
 // Kept separate from vault IO so historical snapshots can use exactly the
 // same ranking with a Git blob reader, without checking out or running code.
 export function impactForPage(
@@ -145,12 +149,9 @@ export function impactForPage(
   task: string,
   read: (file: string) => string | undefined,
   anchor?: string,
-  coChanges?: (seed: string) => string[],
+  coChanges?: (seed: string, acceptFile: (file: string) => boolean) => string[],
 ): ChangeImpact {
-  const indexed = page.body
-    .slice(0, 4_000_000)
-    .split("\n", MAX_SOURCE_LOCATIONS + 8)
-    .flatMap((row) => parseDeclaration(row) ?? []);
+  const indexed = declarationRows(page).flatMap((row) => parseDeclaration(row) ?? []);
   const precise =
     anchor || /#|:\d+$/.test(task) || indexed.some((d) => d.symbol === task || leaf(d.symbol) === task);
   const lexical = precise
@@ -233,8 +234,19 @@ export function impactForPage(
     )
       suggest(d, "parallel", 60);
   }
+  function liveHistory() {
+    if (!coChanges) return [];
+    const byFile = new Map<string, Decl[]>();
+    for (const d of indexed) {
+      if (!byFile.has(d.file)) byFile.set(d.file, []);
+      byFile.get(d.file)!.push(d);
+    }
+    const acceptFile = (file: string) => file !== entry.file && !!byFile.get(file)?.some(current);
+    // Snapshot readers may still supply a seed-only callback.
+    return coChanges(entry.file, acceptFile).filter(acceptFile);
+  }
   const checks: ImpactCheck[] = [];
-  const related = coChanges?.(entry.file) ?? [];
+  let related: string[] | undefined;
   const files = new Set([entry.file]);
   const ranked = [...candidates.values()].sort(
     (a, b) =>
@@ -259,8 +271,14 @@ export function impactForPage(
     }
     files.add(d.file);
     checks.push(check);
-    if (related.length ? files.size === 4 : checks.length === 3) break;
+    // Give the first three static checks priority over history in the shared read budget.
+    if (checks.length === 3) {
+      related = liveHistory();
+      if (!related.length) break;
+    }
+    if (files.size === 4) break;
   }
+  related ??= liveHistory();
   if (!related.length) return { entry: point(entry), checks };
 
   // A history request is about other files. Prefer one representative per
@@ -271,13 +289,10 @@ export function impactForPage(
     const file = check.location.split(":")[0];
     if (file !== entry.file && !external.has(file)) external.set(file, check);
   }
-  const historical = related.filter(
-    (file) => file !== entry.file && indexed.some((d) => d.file === file && current(d)),
-  );
   const primary = [...external].filter(
     ([, check]) => check.reason === "caller" || check.reason === "callee" || check.reason === "named",
   );
-  const prioritized = new Set([...primary.map(([file]) => file), ...historical, ...external.keys()]);
+  const prioritized = new Set([...primary.map(([file]) => file), ...related, ...external.keys()]);
   const selected: ImpactCheck[] = [],
     history: string[] = [];
   for (const file of [...prioritized].slice(0, 3)) {
@@ -302,10 +317,16 @@ export function predictImpact(
   vault.refreshIfStale();
   const pages = vault.listPages().filter((p) => p.tags.includes(LOCATION_TAG));
   const origins = new Set(vault.getCompiledSourceRoots());
-  if (pages.length !== 1) return none(pages.length ? "ambiguous" : "unavailable");
-  const page = pages[0];
-  const roots = page.sources.filter((r) => origins.has(r) && path.isAbsolute(r));
-  if (roots.length !== 1) return none("unavailable");
+  // Keep all location pages for history's independent single-project check.
+  let project: { page: WikiPage; root: string } | undefined;
+  for (const page of pages) {
+    const roots = page.sources.filter((r) => origins.has(r) && path.isAbsolute(r));
+    if (roots.length !== 1 || !declarationRows(page).some(parseDeclaration)) continue;
+    if (project) return none("ambiguous");
+    project = { page, root: roots[0] };
+  }
+  if (!project) return none("unavailable");
+  const { page, root } = project;
   const state = vault.knowledge();
   if (state.blocked.has(page.slug)) return none("stale");
   const report = recall(state, task, options.when);
@@ -320,7 +341,7 @@ export function predictImpact(
       : undefined;
   if (report.conditionMismatch && !anchor) return none("low-confidence");
   const read = (file: string) => {
-    const current = snapshot(roots[0], file);
+    const current = snapshot(root, file);
     if (current && current.data.length <= 256 * 1024)
       return new TextDecoder("utf8", { fatal: true }).decode(current.data);
   };
@@ -329,6 +350,6 @@ export function predictImpact(
     task,
     read,
     anchor,
-    options.useHistory ? (seed) => historyHints(vault, pages, "", seed) : undefined,
+    options.useHistory ? (seed, acceptFile) => historyHints(vault, pages, "", seed, acceptFile) : undefined,
   );
 }
