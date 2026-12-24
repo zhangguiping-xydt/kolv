@@ -234,7 +234,11 @@ export function callTarget(
   if (hasDeclaration(paths[0], name)) return { file: paths[0], name };
 }
 
-export function linkCalls(files: Map<string, FileFacts>, rows: string[]): string[] {
+export function linkCalls(
+  files: Map<string, FileFacts>,
+  rows: string[],
+  onResolved?: (callerFile: string, line: number, calleeFile: string) => void,
+): string[] {
   const declarations = new Map<string, string | null>();
   const indexed = new Set<string>();
   for (const row of rows) {
@@ -257,8 +261,10 @@ export function linkCalls(files: Map<string, FileFacts>, rows: string[]): string
         (p, name) => declarations.has(p + ":" + name),
         (p) => files.get(p)!,
       );
-      const callee = target && declarations.get(target.file + ":" + target.name);
+      if (!target) continue;
+      const callee = declarations.get(target.file + ":" + target.name);
       if (!callee) continue;
+      onResolved?.(file, call.line, target.file);
       result.push("  call " + caller + " @" + call.line + " -> " + callee);
       if (result.length >= MAX_CALLS) return result;
     }

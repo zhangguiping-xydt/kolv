@@ -331,7 +331,6 @@ export function analyzeCodebaseDeep(
   cache?.prune(resolved, new Set(sourceFiles.keys()));
   const sourceLocations = selectRows(extraFiles, MAX_SOURCE_LOCATIONS / 4);
   sourceLocations.push(...selectRows(primaryFiles, MAX_SOURCE_LOCATIONS - sourceLocations.length));
-  const sourceCalls = linkCalls(sourceFiles, sourceLocations);
   for (const row of sourceLocations) {
     const declaration = parseDeclaration(row);
     if (declaration) paths.delete(declaration.file);
@@ -505,7 +504,20 @@ export function analyzeCodebaseDeep(
   }
 
   const architectureMermaid = buildArchitectureMermaid(repoName, modules, moduleEdges, isZh);
-  const executionMermaid = buildExecutionSequenceMermaid(modules, moduleEdges, isZh);
+  // Only resolved call sites can support a call arrow. A static import alone
+  // (including a type import or a re-export) belongs in the topology only.
+  const displayed = modules.slice(0, 4);
+  const moduleByFile = new Map<string, string>();
+  for (const m of displayed) for (const file of m.filePaths) moduleByFile.set(file, m.key);
+  const calls = new Map<string, ModuleCall>();
+  const sourceCalls = linkCalls(sourceFiles, sourceLocations, (file, line, target) => {
+    const from = moduleByFile.get(file);
+    const to = moduleByFile.get(target);
+    if (!from || !to || from === to) return;
+    const key = from + "\0" + to;
+    if (!calls.has(key)) calls.set(key, { from, to, file, line });
+  });
+  const executionMermaid = buildExecutionSequenceMermaid(displayed, [...calls.values()], isZh);
 
   const renderedSnapshot = [
     `# Deep Codebase Analysis: ${repoName}`,
@@ -913,54 +925,35 @@ function buildArchitectureMermaid(
   lines.push("  end");
 
   const validEdges = edges.filter((e) => modSet.has(e.from) && modSet.has(e.to));
-  if (validEdges.length > 0) {
-    for (const e of validEdges.slice(0, 18)) {
-      const label = e.weight > 1 ? (isZh ? `|${e.weight} 次引用|` : `|${e.weight} imports|`) : "";
-      lines.push(`  ${safeMermaidId("mod", e.from)} -->${label} ${safeMermaidId("mod", e.to)}`);
-    }
-  } else if (topMods.length >= 2) {
-    for (let i = 1; i < Math.min(topMods.length, 6); i++) {
-      lines.push(`  ${safeMermaidId("mod", topMods[0].key)} -.-> ${safeMermaidId("mod", topMods[i].key)}`);
-    }
+  for (const e of validEdges.slice(0, 18)) {
+    const label = e.weight > 1 ? (isZh ? `|${e.weight} 次引用|` : `|${e.weight} imports|`) : "";
+    lines.push(`  ${safeMermaidId("mod", e.from)} -->${label} ${safeMermaidId("mod", e.to)}`);
   }
-
   return lines.join("\n");
 }
 
-function buildExecutionSequenceMermaid(
-  modules: AnalyzedModule[],
-  edges: Array<{ from: string; to: string; weight: number }>,
-  isZh = false
-): string {
-  const top = modules.slice(0, 4);
-  if (top.length < 2) {
-    const coreLabel = escapeMermaidLabel(top[0]?.key ?? (isZh ? "核心模块" : "Core Module"));
-    return isZh
-      ? `flowchart LR\n  Input["输入请求"] --> Core["${coreLabel}"] --> Output["处理结果"]`
-      : `flowchart LR\n  Input["Input Request"] --> Core["${coreLabel}"] --> Output["Compiled Result"]`;
-  }
+interface ModuleCall {
+  from: string;
+  to: string;
+  file: string;
+  line: number;
+}
+
+function buildExecutionSequenceMermaid(modules: AnalyzedModule[], calls: ModuleCall[], isZh: boolean): string {
+  if (!modules.length) return "";
   const lines = ["sequenceDiagram"];
-  for (const m of top) {
+  for (const m of modules) {
     lines.push(`  participant ${safeMermaidId("mod", m.key)} as ${escapeMermaidParticipant(m.packageName || m.key)}`);
   }
-  const modSet = new Set(top.map((m) => m.key));
-  const relEdges = edges.filter((e) => modSet.has(e.from) && modSet.has(e.to));
-  if (relEdges.length > 0) {
-    for (const e of relEdges.slice(0, 6)) {
-      lines.push(
-        isZh
-          ? `  ${safeMermaidId("mod", e.from)}->>${safeMermaidId("mod", e.to)}: 调用（${e.weight} 处静态引用）`
-          : `  ${safeMermaidId("mod", e.from)}->>${safeMermaidId("mod", e.to)}: invoke (${e.weight} static ref${e.weight > 1 ? "s" : ""})`
-      );
-    }
-  } else {
-    for (let i = 0; i < top.length - 1; i++) {
-      lines.push(
-        isZh
-          ? `  ${safeMermaidId("mod", top[i].key)}->>${safeMermaidId("mod", top[i + 1].key)}: 协作流转`
-          : `  ${safeMermaidId("mod", top[i].key)}->>${safeMermaidId("mod", top[i + 1].key)}: delegate workflow`
-      );
-    }
+  const note = calls.length
+    ? isZh ? "静态调用点，排列顺序不代表执行顺序" : "Static call sites, no runtime order inferred"
+    : isZh ? "未在所示模块之间解析到跨模块调用" : "No cross-module calls resolved among the displayed modules";
+  const first = safeMermaidId("mod", modules[0].key);
+  const last = safeMermaidId("mod", modules[modules.length - 1].key);
+  lines.push(`  Note over ${first === last ? first : first + "," + last}: ${note}`);
+  for (const { from, to, file, line } of calls.slice(0, 6)) {
+    const site = escapeMermaidLabel(file).replace(/:/g, " ");
+    lines.push(`  ${safeMermaidId("mod", from)}->>${safeMermaidId("mod", to)}: ${site}:${line}`);
   }
   return lines.join("\n");
 }
