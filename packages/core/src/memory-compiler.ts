@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readCodebaseMetrics } from "./codebase-metrics.js";
 import type { KolvVault } from "./vault.js";
 import type { WikiPage } from "./types.js";
 import { analyzeGitDiffDrift, type GitDiffDriftReport } from "./codebase-analyzer.js";
@@ -189,10 +190,7 @@ function isArchitecturePage(page: WikiPage): boolean {
   return /architecture|overview|架构|总览|module|核心模块/.test(hay);
 }
 
-/**
- * Estimates total raw corpus tokens represented by this vault (from compiled codebase LOC metrics
- * or raw/ files, falling back to compiled wiki tokens * 6 for curated research vaults).
- */
+/** Count the latest accepted repository snapshot once, plus raw documents. */
 export function estimateVaultRawTokens(vault: KolvVault, pages?: WikiPage[]): {
   compiledWikiTokens: number;
   estimatedRawTokens: number;
@@ -200,21 +198,23 @@ export function estimateVaultRawTokens(vault: KolvVault, pages?: WikiPage[]): {
   const allPages = pages ?? vault.listPages();
   const compiledWikiTokens = allPages.reduce((sum, p) => sum + estimateTokens(p.rawMarkdown || p.body), 0);
 
-  let estimatedRawTokens = 0;
-
-  // 1. Check codebase LOC metrics embedded in architecture pages (e.g. "**74,586 LOC**" or "**74,586 行代码**")
-  for (const p of allPages) {
-    const locMatch = p.body.match(/\*\*([\d,]+)\s*(?:LOC|行代码)\*\*/i);
-    if (locMatch) {
-      const loc = parseInt(locMatch[1].replace(/,/g, ""), 10);
-      if (Number.isFinite(loc) && loc > 0) {
-        // Average source line is ~9 tokens
-        estimatedRawTokens += loc * 9;
-      }
+  // Module pages cover a ranked subset of the same files. Never add their
+  // totals or arbitrary LOC mentions from notes, examples or model output.
+  const snapshots = new Map<string, { updatedAt: string; loc: number }>();
+  for (const page of allPages) {
+    if (!page.tags.includes("codebase") || !page.tags.includes("architecture")) continue;
+    const loc = readCodebaseMetrics(page.body)?.loc;
+    if (loc === undefined || !Number.isSafeInteger(loc * 9)) continue;
+    const root = page.sources.at(-1);
+    const key = root ? path.normalize(root) : page.slug;
+    const previous = snapshots.get(key);
+    if (!previous || previous.updatedAt < page.updatedAt) {
+      snapshots.set(key, { updatedAt: page.updatedAt, loc });
     }
   }
+  let estimatedRawTokens = 0;
+  for (const { loc } of snapshots.values()) estimatedRawTokens += loc * 9;
 
-  // 2. Also include raw/ files if present
   const rawDir = path.join(vault.rootDir, "raw");
   if (fs.existsSync(rawDir)) {
     try {
@@ -228,9 +228,9 @@ export function estimateVaultRawTokens(vault: KolvVault, pages?: WikiPage[]): {
     }
   }
 
-  // Fallback for seeded/curated vaults without raw/ files: compiled wiki represents ~5x raw docs/PDFs
-  if (estimatedRawTokens < compiledWikiTokens * 2) {
-    estimatedRawTokens = Math.max(compiledWikiTokens * 5, compiledWikiTokens);
+  // Preserve the curated-vault heuristic only when there is no code snapshot.
+  if (!snapshots.size && estimatedRawTokens < compiledWikiTokens * 2) {
+    estimatedRawTokens = compiledWikiTokens * 5;
   }
 
   return { compiledWikiTokens, estimatedRawTokens };
@@ -437,7 +437,7 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
   const state = vault.knowledge(pending);
   const knowledge = recall(state, task, options.when);
   const memory = knowledgeLines(knowledge, isZh, options.details);
-  const { compiledWikiTokens, estimatedRawTokens } = estimateVaultRawTokens(vault, allPages);
+  const { estimatedRawTokens } = estimateVaultRawTokens(vault, allPages);
 
   const locationPages = allPages.filter((page) => page.tags.includes(LOCATION_TAG));
   const budget = typeof options.maxTokens === "number" && Number.isFinite(options.maxTokens) ? Math.round(options.maxTokens) : undefined;
@@ -493,7 +493,7 @@ function renderPack(vault: KolvVault, options: ContextPackOptions, ranked?:WikiP
         });
     }
     const packTokens = estimateTokens(content);
-    const baselineTokens = Math.max(estimatedRawTokens, compiledWikiTokens, packTokens);
+    const baselineTokens = estimatedRawTokens;
     const tokensSaved = Math.max(0, baselineTokens - packTokens);
     const compressionPercent = baselineTokens > 0 ? Number(((tokensSaved / baselineTokens) * 100).toFixed(1)) : 0;
     appendTelemetryEvent(vault.rootDir, {

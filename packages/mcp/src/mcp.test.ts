@@ -388,3 +388,40 @@ test("MCP mining tools reach only the repositories this vault was compiled from"
     await folder.close();
   }
 });
+
+test("MCP full packs use a single repository baseline and never connect unrelated modules", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-mcp-architecture-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, "shop");
+  const root = path.join(dir, "vault");
+  for (const name of ["billing", "mailer"]) {
+    const mod = path.join(project, "packages", name);
+    fs.mkdirSync(mod, { recursive: true });
+    fs.writeFileSync(path.join(mod, "index.ts"), "// filler\n".repeat(999) + "export const value = 1;");
+  }
+  const vault = new KolvVault(root);
+  vault.init({ schema: "codebase", autoGitCommit: false });
+  try {
+    await vault.compile([{ kind: "codebase", value: project }], {
+      autoMergeClean: true, runtime: { provider: "local-heuristic" },
+    });
+  } finally {
+    vault.close();
+  }
+
+  const client = new Client({ name: "architecture", version: "1.0.0" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [mcpEntry, "--vault", root], stderr: "pipe" }));
+  try {
+    const result = await client.callTool({
+      name: "kolv_get_context_pack", arguments: { task: "shop architecture", mode: "full", maxTokens: 8000 },
+    });
+    assert.notEqual(result.isError, true);
+    const pack = JSON.parse(getFirstText(result));
+    assert.equal(pack.baselineTokens, 18000);
+    assert.equal(pack.tokensSaved, 18000 - pack.packTokens);
+    assert.match(pack.content, /0 static cross-module edges/);
+    assert.doesNotMatch(pack.content, /delegate workflow|->>|mod_\w+ -\.-> mod_/);
+  } finally {
+    await client.close();
+  }
+});

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import {
-  analyzeCodebaseDeep, buildContextPack, KolvVault,
+  analyzeCodebaseDeep, buildContextPack, computeMemoryHealth, estimateVaultRawTokens, KolvVault,
 } from "./index.js";
 
 function fixture(t: TestContext) {
@@ -73,4 +73,55 @@ test("edges outside the display limit cannot create links among the displayed mo
   assert.equal(a.moduleEdges.length, 1);
   assert.doesNotMatch(a.architectureMermaid, /zconsumer|-->|-\.->/);
   assert.doesNotMatch(a.executionMermaid, /->>/);
+});
+
+for (const language of ["en", "zh"] as const) {
+  test("one source baseline across architecture, modules, pack and telemetry (" + language + ")", async (t) => {
+    const { vault, write, compile } = fixture(t);
+    for (const mod of ["billing", "mailer"]) write(mod, "// line\n".repeat(999) + "export const value = 1;");
+    await compile(language);
+    const page = vault.getPage("shop-architecture")!;
+    const pages = vault.listPages();
+    const raw = () => estimateVaultRawTokens(vault).estimatedRawTokens;
+    assert.equal(raw(), 18000);
+    assert.match(page.body, /kolv-metrics: files=2 modules=2 loc=2000/);
+    const pack = buildContextPack(vault, { task: "architecture", mode: "full" });
+    assert.equal(pack.baselineTokens, 18000);
+    assert.equal(pack.tokensSaved, 18000 - pack.packTokens);
+    const health = computeMemoryHealth(vault);
+    assert.equal(health.estimatedRawTokens, 18000);
+    assert.equal(health.recentEvents[0].baselineTokens, 18000);
+    assert.equal(health.cumulativeTokensSaved, pack.tokensSaved);
+
+    // Old pages lack structured LOC. Ignore prose and count each root once, even under aliases.
+    const legacy = { ...page, body: page.body.replace(" loc=2000", "").replace("<!--", "**999,999 LOC**\n<!--") };
+    const other = { ...legacy, sources: ["/other"], slug: "other-architecture" };
+    const note = { ...legacy, tags: ["notes"], sources: ["/notes"], slug: "notes" };
+    const old = { ...page, slug: "alias", updatedAt: "2000-01-01T00:00:00Z", body: page.body.replace("loc=2000", "loc=100") };
+    assert.equal(estimateVaultRawTokens(vault, [legacy]).estimatedRawTokens, 18000);
+    for (const ordered of [[old, ...pages], [...pages, old]]) {
+      assert.equal(estimateVaultRawTokens(vault, [other, note, ...ordered]).estimatedRawTokens, 36000);
+    }
+    fs.writeFileSync(path.join(vault.rawDir, "note.txt"), "abcd!");
+    assert.equal(raw(), 18002);
+    assert.equal((await compile(language)).skippedSources, 1);
+    write("reports", "export const report = true;");
+    const update = await compile(language);
+    assert.ok(update.heldForReview.some(p => p.contradictions.some(c => c.id === "drift-arch-files-1")));
+  });
+}
+
+test("small snapshots keep measured LOC, even when generated wiki text is longer", async (t) => {
+  const { vault, write, compile } = fixture(t);
+  write("orders", "export const amount = 1;");
+  await compile("en");
+  const page = vault.getPage("shop-architecture")!;
+  const edited = { ...page, body: page.body.replace("1 LOC", "999,999 LOC") };
+  assert.equal(estimateVaultRawTokens(vault, [edited]).estimatedRawTokens, 9);
+  assert.equal(estimateVaultRawTokens(vault).estimatedRawTokens, 9);
+  const pack = buildContextPack(vault, { task: "architecture", mode: "full" });
+  assert.equal(pack.tokensSaved, 0);
+  assert.equal(pack.compressionPercent, 0);
+  const curated = estimateVaultRawTokens(vault, [{ ...edited, tags: ["note"] }]);
+  assert.equal(curated.estimatedRawTokens, curated.compiledWikiTokens * 5);
 });

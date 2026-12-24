@@ -8,6 +8,7 @@ import type {
   WikiPage,
 } from "./types.js";
 import type { DeepCodebaseAnalysis, AnalyzedModule } from "./codebase-analyzer.js";
+import { codebaseMetricsMarker, readCodebaseMetrics } from "./codebase-metrics.js";
 import { tokenizeMixed } from "./embeddings.js";
 import { parseFrontmatter, serializeCompiledMarkdown, slugify } from "./markdown.js";
 import { redactSecrets } from "./memory-distiller.js";
@@ -458,7 +459,7 @@ async function compileCodebaseDeep(
       : []),
   ];
 
-  const metricsLine = `<!-- kolv-metrics: files=${analysis.totalFiles} modules=${analysis.modules.length} -->`;
+  const metricsLine = codebaseMetricsMarker(analysis);
   const archStatsLine = isZh
     ? `代码库快照：共索引 **${analysis.totalFiles} 个源码文件**（**${analysis.totalLines.toLocaleString()} 行代码**），包含 **${analysis.modules.length} 个核心模块**与 **${analysis.moduleEdges.length} 条跨模块静态依赖边**。[^1]`
     : `Repository snapshot: **${analysis.totalFiles} source files** (**${analysis.totalLines.toLocaleString()} LOC**) across **${analysis.modules.length} modules** and **${analysis.moduleEdges.length} static cross-module edges**. [^1]`;
@@ -947,24 +948,18 @@ function sanitizePipe(s: string): string {
 
 function detectCodebaseDrift(existingArch: WikiPage | undefined, analysis: DeepCodebaseAnalysis): Contradiction[] {
   if (!existingArch) return [];
-  const markerMatch = existingArch.body.match(/<!--\s*kolv-metrics:\s*files=(\d+)\s+modules=(\d+)\s*-->/i);
-  const oldFileMatch = markerMatch ?? existingArch.body.match(/\*\*(\d+)\s+source files\*\*/i);
-  if (oldFileMatch) {
-    const oldCount = Number(oldFileMatch[1]);
-    if (oldCount > 0 && Math.abs(analysis.totalFiles - oldCount) / oldCount >= 0.25) {
-      return [
-        {
-          id: "drift-arch-files-1",
-          severity: "medium",
-          existingClaim: `Previous architecture wiki documented ${oldCount} source files.`,
-          newClaim: `Current repository contains ${analysis.totalFiles} source files across ${analysis.modules.length} modules.`,
-          sourceRef: analysis.rootPath,
-          explanation: `Significant codebase expansion/refactor detected (${oldCount} → ${analysis.totalFiles} files). Review updated Mermaid topology before committing.`,
-        },
-      ];
-    }
-  }
-  return [];
+  const oldCount = readCodebaseMetrics(existingArch.body)?.files;
+  if (!oldCount || Math.abs(analysis.totalFiles - oldCount) / oldCount < 0.25) return [];
+  return [
+    {
+      id: "drift-arch-files-1",
+      severity: "medium",
+      existingClaim: `Previous architecture wiki documented ${oldCount} source files.`,
+      newClaim: `Current repository contains ${analysis.totalFiles} source files across ${analysis.modules.length} modules.`,
+      sourceRef: analysis.rootPath,
+      explanation: `Significant codebase expansion/refactor detected (${oldCount} → ${analysis.totalFiles} files). Review updated Mermaid topology before committing.`,
+    },
+  ];
 }
 
 function stripFencedCodeForScan(md: string): string {
