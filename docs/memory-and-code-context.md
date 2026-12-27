@@ -145,6 +145,8 @@ In the UI select **Locate**, then **Preview**. With MCP, call `kolv_get_context_
 
 For behavior-only queries, Kolv can match terms from adjacent documentation in English or Chinese. Source location pages store up to 12 terms per declaration from a fixed vocabulary. Raw documentation stays out of these fields. In crowded flat packages an additional bounded pass reads up to 512 JS/TS scripts, prioritizing root files (16 KiB each) for source indexing.
 
+Offline lookup splits identifiers, matches bilingual concepts and weighs nearby references. For example, “Where is the module call diagram generated?” favors a call sequence over an import graph. When asking how a value is calculated, a local assignment can rank above a read. Quote a literal name such as `tokens` or write `tokens()` to disambiguate it. Brief mode can return no location when only a generic operation matches.
+
 ## Check the scope of a change
 
 After locating an entry point, run `node "$cli" impact "src/ledger.py#Ledger.post" --vault "$vault"`. A task or an indexed `path:line` also works. In **Use & Connect AI**, expand **Check change impact** and select a declaration to load its source. The same query is available through `kolv_get_context_pack` with `mode=impact` or `POST /api/memory/impact` with `{"task":"src/ledger.py#Ledger.post"}`.
@@ -337,6 +339,8 @@ node "$cli" pack "项目架构" --mode full --budget 3000 --vault "$vault" --lan
 网页端点击**源码定位**，再点击**查看源码**。通过 MCP 调用 `kolv_get_context_pack` 时，设置 `mode=source` 并把返回的 `路径:行号` 传给 `task` 即可预览。需要架构背景时用 `mode=full`。升级或修改代码后请重新编译。可在已接受的 `wiki/*-source-locations.md` 快照中核对索引。定位页通过启发式规则提取 JS/TS、Python、Go 和 Rust 的常见声明，每个文件最多读前 256 KiB、收录 256 个声明，每个项目最多 2,048 个。分享前请检查路径、标识符和源码片段。
 
 只描述行为时，Kolv 还会匹配函数说明里的中英文概念。源码定位页每条声明最多保留 12 个固定词表中的主题词，不写入说明原文。对于文件密集的项目，定位器会优先从根目录额外扫描最多 512 个 JS/TS 文件，每个最多读前 16 KiB，用于补充声明和静态调用索引。
+
+离线检索会拆分标识符，结合中英文概念和附近的引用排序。例如，问“模块调用图在哪里生成？”时，会优先查找调用时序图的生成逻辑。询问计算方法时，局部赋值的位置可能排在读取位置之前。想精确查找同名函数，可以用反引号标出 `tokens`，或写成 `tokens()`。只有一个通用操作匹配时，简报可能不返回位置。
 
 ### 检查修改范围
 

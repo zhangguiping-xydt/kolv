@@ -887,3 +887,121 @@ test("stale history files do not hide a live fourth result in brief mode", async
   assert.ok(pack.content.includes("Past changes (verify) " + remaining[0]));
   for (const file of first) assert.ok(!pack.content.includes(file));
 });
+
+test("bilingual behavior queries distinguish a state predicate, a retry and competing diagram builders", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("src/logic.ts", [
+    "export function checkLesson(lesson) { return isFresh(lesson); }",
+    "export function recheckLesson(lesson) { return runTest(lesson); }",
+    "export function isFresh(lesson) { return lesson.expiresAt > Date.now(); }",
+    "export function buildModuleMermaid(module) { return module.name; }",
+    "export function buildArchitectureMermaid(modules, edges) { return edges; }",
+    "export function buildExecutionSequenceMermaid(modules, calls) { return calls; }",
+    "export function detectLocalContradictions(items) { return compare(items); }",
+    "export function detectEnvironment() { return {}; }",
+  ].join("\n"));
+  await compile();
+  const cases = [
+    ["isFresh", "怎么判断一条经验已经过期？", "How do we check whether a lesson is stale?"],
+    ["recheckLesson", "怎么重新验证经验？", "Where do we revalidate a lesson?"],
+    ["buildExecutionSequenceMermaid", "模块调用图是在哪里生成的？", "Where is the module call diagram generated?"],
+    ["buildArchitectureMermaid", "在哪里绘制模块依赖图？", "How to draw the module dependency diagram?"],
+    ["buildArchitectureMermaid", "项目架构图在哪里生成？", "Where is the architecture diagram generated?"],
+    ["detectLocalContradictions", "知识库怎么检测冲突？", "How do we detect conflicting statements?"],
+  ];
+  for (const [name, ...queries] of cases) {
+    for (const task of queries) {
+      const pack = await buildContextPackAsync(vault, { task, maxTokens: 300 });
+      assert.equal(pack.content.match(/^-.+? · `([^`]+)`/m)?.[1], name, task);
+      assert.ok(pack.packTokens <= 300);
+    }
+  }
+});
+
+test("a computed quantity outranks incidental nouns without overriding explicit identifiers", async t => {
+  const { vault, write, compile, project } = fixture(t);
+  write("src/fees.py", [
+    "def tokens(): pass",
+    "def estimate_tokens(text): return len(text)",
+    "def render(invoice):",
+    "    tokens_saved = invoice.original - invoice.actual",
+    "    return tokens_saved",
+    "def summary(report): return report.tokensSaved",
+    "def process_payment(): pass",
+    "def refund_payment(): pass",
+    "def notify_duplicate_delivery(): pass",
+  ].join("\n"));
+  await compile();
+  fs.renameSync(project, project + "-offline");
+  const query = (task: string) => buildContextPack(vault, { task, mode: "brief" }).content;
+  for (const task of ["如何计算节省了多少 Token？", "How to estimate tokens saved?"]) {
+    const first = query(task).split("\n").find(line => line.startsWith("- "));
+    assert.match(first ?? "", /fees.py:3.*render.*L4 `tokens_saved`/, task);
+    assert.doesNotMatch(first!, /` =/);
+  }
+  for (const task of ["tokens", "Where is `tokens` used to estimate a payment?", "调用 tokens() 计算费用"]) {
+    assert.match(query(task).split("\n")[1], /fees.py:1.*tokens/, task);
+  }
+  for (const task of ["哪里对付款退款？", "Where is a payment refunded?"]) {
+    assert.match(query(task).split("\n")[1], /fees.py:8.*refund_payment/, task);
+  }
+  assert.match(query("重复投递时哪里通知？"), /fees.py:9.*notify_duplicate_delivery/);
+});
+
+test("nested JS templates never create false declarations or hide the implementation below them", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("src/templates.ts", [
+    'const info = `prefix ${names.map(name => `inner ${name}',
+    "function phantomCall() {}",
+    '`).join(",")} done`;',
+    'export function detectConflicts() { return []; }',
+  ].join("\n"));
+  await compile();
+  const locations = vault.listPages().find(page => page.tags.includes("kolv-source-locations"))!;
+  assert.doesNotMatch(locations.body, /phantomCall/);
+  assert.match(locations.body, /templates\.ts:4.*detectConflicts/);
+  assert.equal(readIndexedSource(vault, "src/templates.ts:4").lines[0].line, 4);
+});
+
+test("brief lookup separates domain evidence from a repeated generic operation", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("src/tools.ts", [
+    "// Retry a function with a delay.",
+    "export function retry(fn) { return fn(); }",
+    "// Split a list into chunks of the requested size.",
+    "export function chunk(items, size) { return items.slice(0, size); }",
+    "export function parseDecimal(text) { return Number(text); }",
+    "export function parseDecimalFormats(text) { return parseDecimal(text); }",
+  ].join("\n"));
+  await compile();
+  const query = (task: string) => buildContextPack(vault, { task, mode: "brief" });
+  for (const task of ["数据库事务发生死锁之后如何重试？", "How do we retry a database transaction after a lock timeout?",
+      "对象存储分块上传失败后从哪里开始？", "Where do we start a failed chunk upload?"]) {
+    assert.deepEqual(query(task).includedPages, [], task);
+  }
+  for (const task of ["如何解析小数？", "How do we parse decimals?"]) {
+    assert.match(query(task).content.split("\n")[1], /tools.ts:5.*`parseDecimal`/, task);
+  }
+  assert.match(query("How to split a list into chunks of a given length?").content, /tools.ts:4.*chunk/);
+  assert.match(query("Where is retry() used in database transactions?").content, /tools.ts:2.*retry/);
+});
+
+test("image operations retain literal lookups while ranking the requested transformation first", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("src/image.py", [
+    "class Image:",
+    "    def rotate(self, angle):",
+    '        """Rotate an image by the specified angle."""',
+    "        pass",
+    "def expand(image): pass",
+    "def exif_transpose(image):",
+    '    """Apply the image orientation."""',
+    "    pass",
+    "def read_exif(data): pass",
+  ].join("\n"));
+  await compile();
+  const first = (task: string) => buildContextPack(vault, { task, mode: "brief" }).content.split("\n")[1];
+  assert.match(first("How do we rotate an image by an angle and expand the canvas?"), /Image\.rotate/);
+  assert.match(first("照片如何根据 EXIF 方向自动调整？"), /exif_transpose/);
+  assert.match(first("Where is expand() defined for an image?"), /expand/);
+});

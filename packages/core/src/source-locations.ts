@@ -28,7 +28,7 @@ function declaration(text: string, ext: string, inClass: boolean): string | unde
 function references(lines: string[], start: number, indent: number, symbol: string): string[] {
   const declared = new Set(terms(symbol));
   const declarationName = symbol.split(".").pop();
-  const seen = new Map<string, { line: number; weight: number }>();
+  const seen = new Map<string, { line: number; weight: number; assigned: boolean }>();
   for (let index = start; index < Math.min(start + 96, lines.length) && seen.size < 48; index++) {
     const line = lines[index];
     const text = line.trimStart();
@@ -38,14 +38,17 @@ function references(lines: string[], start: number, indent: number, symbol: stri
       const name = match[1];
       if (name === declarationName || seen.has(name) || name.length > 64 || /^(?:if|for|while|catch|switch|return|def|function)$/.test(name)) continue;
       if (/password|passwd|secret|credential|api_?key/i.test(name)) continue;
-      if (!match[2] && !aliases.has(name) && !/[a-z]_[a-z]|[a-z][A-Z]|\./.test(name)) continue;
+      if (!match[2] && !aliases.has(name) && !aliases.has(name.replace(/s$/, "")) && !/[a-z]_[a-z]|[a-z][A-Z]|\./.test(name)) continue;
       const novel = terms(name).filter((term) => aliases.has(term) && !declared.has(term));
       const weight = novel.length * 3 + Number(!!match[2]) + Number(name.includes(".")) + Number(name.includes("_"));
-      seen.set(name, { line: index + 1, weight });
+      // Distinguish a value computed here from a property being read elsewhere.
+      const assigned = !name.includes(".") && /^(?:(?:const|let|var|val)\s+)?$/.test(text.slice(0, match.index)) &&
+        /^\s*(?::=|=(?![=>]))/.test(text.slice(match.index + name.length));
+      seen.set(name, { line: index + 1, weight: weight + (assigned && novel.length > 1 ? 3 : 0), assigned });
     }
   }
   return Array.from(seen).sort((left, right) => right[1].weight - left[1].weight).slice(0, MAX_REFERENCES)
-    .map(([name, ref]) => `L${ref.line} \`${name}\``);
+    .map(([name, ref]) => `L${ref.line} \`${name}\`${ref.assigned ? " =" : ""}`);
 }
 
 // A documentation summary can describe an operation absent from the function name.
@@ -146,7 +149,8 @@ interface LocationMatch {
 }
 
 function sourcePriority(file: string): number {
-  return 2 * Number(/(?:^|\/)(?:src|sources?)\//i.test(file)) + Number(/\.tsx?$/i.test(file));
+  return 2 * Number(/(?:^|\/)(?:src|sources?)\//i.test(file)) + Number(/\.tsx?$/i.test(file))
+    - Number(/(?:^|\/)cdn(?:\.min)?\.js$|\.cjs$/i.test(file));
 }
 
 // A broad type, property or CRUD verb cannot identify an operation by itself.
@@ -162,6 +166,9 @@ const generic = new Set([
 const weakContext = new Set(["fail", "start", "end", "update", "check", "get", "create", "read", "write", "add"]);
 
 export function isOverviewTask(task: string): boolean {
+  // A request to locate the diagram builder is a source query.
+  if (/架构图|\barchitecture diagram\b/i.test(task) &&
+      /哪里|在哪|生成|绘制|\b(?:where|generate[ds]?|draw|build)\b/i.test(task)) return false;
   return /入门|上手|快速开始|启动命令|安装命令|安装和启动|主要入口|项目架构|架构总览|\b(?:architecture|getting started|quick\s*start|onboarding|startup commands?)\b/i.test(task);
 }
 
@@ -174,19 +181,26 @@ export function sourceIdentifiers(task: string) {
   const text = raw.toLowerCase();
   const identifiers = new Set(text.match(/[\w$]+/g));
   const spelled = new Set(raw.match(/[\w$]+/g));
+  const explicit = new Set([...raw.matchAll(/[`'"]([\w$]+)[`'"]|\b([\w$]+)\s*\(/g)].map(m => m[1] ?? m[2]));
+  const query = queryTerms(raw);
+  const multiTerm = query.size > 1;
   function matchesSymbol(name: string) {
     const lower = name.toLowerCase();
+    // A common word in a question (e.g. "tokens saved") is not a
+    // request for a function called tokens. Keep explicit code references.
+    if (multiTerm && spelled.has(name) && /^[a-z]+$/.test(name) && !explicit.has(name) &&
+        !text.includes("." + lower) && terms(name).some(word => aliases.has(word))) return false;
     return (spelled.has(name) || (identifiers.has(lower) && /[_$]|[a-z][A-Z]/.test(name))) &&
       !stopWords.has(lower) && lower.length > 1;
   }
-  return { text, identifiers, spelled, matchesSymbol };
+  return { text, identifiers, spelled, matchesSymbol, query };
 }
 
 export function matchSourceLocations(pages: WikiPage[], task: string, brief = false): WikiPage[] {
   if (!pages.length || isOverviewTask(task)) return [];
-  const query = queryTerms(task.slice(0, 512));
+  const { text, identifiers, spelled, matchesSymbol, query } = sourceIdentifiers(task);
   if (!query.size) return [];
-  const { text, identifiers, spelled, matchesSymbol } = sourceIdentifiers(task);
+  const predicate = /是否|判断|过期|失效|能否|\b(?:whether|can|has|stale|expired)\b/i.test(text);
   // A negated operation can describe the bug, not the desired action.
   // Keep its lexical match, but require independent evidence for a bonus.
   const negated = /不应|不要|禁止|避免|\b(?:not|never|avoid|without)\b/i.test(text);
@@ -223,13 +237,16 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
       const topics = fragments.find(f => f.startsWith("topics: "))?.slice(8).split(" ", 12)
         .filter(term => aliases.has(term) && query.has(term)) ?? [];
       const refs = fragments.slice(0, MAX_REFERENCES).flatMap((fragment) => {
-        const match = /^L(\d+) `([\w$.]+)`$/.exec(fragment);
+        const match = /^L(\d+) `([\w$.]+)`( =)?$/.exec(fragment);
         if (!match) return [];
         const identifier = match[2];
         const matches = tokens(identifier).filter((word) => query.has(word));
         const novel = matches.filter((word) => !primary.includes(word) && !owner.includes(word));
         const weight = novel.length * 4 + matches.length + Number(identifier.includes(".")) - Number(/(?:Error|Exception)$/.test(identifier));
-        return [{ fragment, name: identifier.split(".").pop()!, line: Number(match[1]), matches, weight }];
+        const computed = !!match[3] && matches.length >= 2 && matches.length === tokens(identifier).length &&
+          (query.has("compute") || query.has("estimate"));
+        return [{ fragment: fragment.replace(/ =$/, ""), name: identifier.split(".").pop()!,
+          line: Number(match[1]), matches, computed, weight: weight + (computed ? 10 : 0) }];
       });
       const nearby = new Set(refs.flatMap((ref) => ref.matches));
       const lower = name.toLowerCase();
@@ -253,12 +270,26 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
       if (score < 5) continue;
       // Prefer independent corroborating evidence over a coincidental identifier.
       if (evidence.length >= 3) score += 2;
+      // Reward a whole action and subject (parseDate) over a partial
+      // match in a more specialized name (parseDatePattern).
+      if (!predicate && primaryMatches.length >= 2 && primaryMatches.some(word => !generic.has(word))
+          && primary.every(word => stopWords.has(word) || query.has(word))) score += 8;
+      // A complete multi-term value defined here is as informative as the
+      // same words in a function name when asking how it is calculated.
+      if (refs.some(ref => ref.computed)) score += 24;
+      // A predicate and its subject can span the function name and parameters.
+      // Prefer a concrete state check over a generic action on the same subject.
+      if (predicate &&
+          /^(?:is|has|can)(?:_|[A-Z])/.test(name) && primaryMatches.some(word => !generic.has(word))
+          && evidence.some(word => !generic.has(word) && !primary.includes(word))) {
+        score += query.has("check") ? 18 : 10;
+      }
       if (primaryMatches.some(word => topics.includes(word))) score += 2;
       // Constructor names often encode the source type without a separator.
       // A bare type name should not outweigh both the type and the action.
       if (query.has("create") && /^from_?\w/.test(lower) && primaryMatches.length) score += 10;
       const corroborated = primaryMatches.some(word => !generic.has(word) && topics.includes(word));
-      if (lower.length > 3 && query.has(lower) && !generic.has(lower) && (!negated || corroborated)) score += 6;
+      if ((exact || query.size === 1 || corroborated) && lower.length > 3 && query.has(lower) && !generic.has(lower) && (!negated || corroborated)) score += 6;
       score -= Math.min(2, primary.filter((word) => !query.has(word)).length * 0.5);
       hits.push({ page, name, qualified, file, score, exact, primaryMatches, corroborated, evidence, declaration: `${location} · ${symbol}`, references: refs });
     }
@@ -283,6 +314,9 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
     if (best.evidence.length < 2) {
       const word = best.evidence[0];
       if (!best.primaryMatches.length || (generic.has(word) && !best.exact)) return [];
+      // Repeating the same operation in a docstring does not establish
+      // domain relevance for a detailed query (e.g. a generic retry helper).
+      if ([...query].filter(term => aliases.has(term)).length >= 4) return [];
       if (!identifiers.has(word) && (nameFrequency.get(word) !== 1 || query.size > 2) &&
           !(best.corroborated && best.score >= 15 && (nameFrequency.get(word) ?? Infinity) <= 3)) return [];
       if (generic.has(word) && query.size > 1 && nameFrequency.get(word)! > 1) return [];

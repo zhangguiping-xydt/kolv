@@ -1,3 +1,4 @@
+import { sourceParser } from "./source-parser.js";
 import { scanImports } from "./source-imports.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -264,7 +265,7 @@ export function analyzeCodebaseDeep(
   const primaryFiles: FileFacts[] = [];
   const sourceFiles = new Map<string, FileFacts>();
   function collect(file: string, ext: string, source: string, group: FileFacts[]) {
-    const digest = createHash("sha256").update("source-v4\0").update(source).digest("hex");
+    const digest = createHash("sha256").update("source-v5\0").update(source).digest("hex");
     let facts = cache?.load(resolved, file, digest);
     if (!facts) {
       facts = extractFileFacts(file, ext, stripCommentsPreserveLines(source, ext, true), source);
@@ -575,6 +576,21 @@ export function stripCommentsPreserveLines(content: string, ext: string, maskStr
   const isHashLang = ext === ".py" || ext === ".rb";
   const isCStyle = !isHashLang;
   const js = /\.[cm]?[jt]sx?$/.test(ext);
+  // A nested template can contain backticks inside interpolations. The
+  // first unescaped backtick is not necessarily the end of the literal.
+  if (maskStrings && js && content.includes("`") && content.includes("${")) {
+    const chunks: string[] = [];
+    let offset = 0;
+    sourceParser(ext).parse(content).iterate({
+      enter(node) {
+        if (node.name !== "TemplateString" && node.name !== "RegExp") return;
+        chunks.push(content.slice(offset, node.from), content.slice(node.from, node.to).replace(/[^\r\n]+/g, " "));
+        offset = node.to;
+        return false;
+      },
+    });
+    content = chunks.join("") + content.slice(offset);
+  }
   let out = "";
   let i = 0;
   const n = content.length;
