@@ -125,3 +125,79 @@ test("small snapshots keep measured LOC, even when generated wiki text is longer
   const curated = estimateVaultRawTokens(vault, [{ ...edited, tags: ["note"] }]);
   assert.equal(curated.estimatedRawTokens, curated.compiledWikiTokens * 5);
 });
+
+test("coverage separates the per-module budget from supplemental reads, excluded tests and truncated files", async t => {
+  const { repo, vault, write, compile } = fixture(t);
+  write("core", "export function first() {}");
+  const dir = path.join(repo, "packages/core");
+  for (let i = 0; i < 129; i++) fs.writeFileSync(path.join(dir, i + ".ts"), "export function f() {}");
+  fs.writeFileSync(path.join(dir, "first.test.ts"), "export function ignored() {}");
+  fs.writeFileSync(path.join(dir, "readme.md"), "not a source file");
+  fs.writeFileSync(path.join(repo, "large.ts"), "/*" + "a".repeat(256 * 1024) + "*/");
+  const a = analyzeCodebaseDeep(repo);
+  const c = a.coverage;
+  assert.equal(c.eligibleFiles, 131);
+  assert.equal(c.analyzedFiles, 121);
+  assert.equal(c.analyzedFiles, a.totalFiles);
+  assert.equal(c.truncatedFiles, 1);
+  assert.equal(c.skippedByModuleLimit, 10);
+  assert.equal(c.limitedModules, 1);
+  assert.equal(c.skippedByTotalLimit, 0);
+  assert.equal(c.supplementalFiles, 10);
+  assert.equal(c.declarations, 130);
+  assert.equal(c.percent, 92.3);
+  assert.match(a.renderedSnapshot, /121 \/ 131.*92\.3%.*10 skipped.*256 KiB/);
+  await compile("zh");
+  const body = vault.getPage("shop-architecture")!.body;
+  assert.match(body, /架构分析覆盖.*121 \/ 131.*92\.3%.*跳过 10.*256 KiB/);
+  const pack = buildContextPack(vault, { task: "项目架构", mode: "full", maxTokens: 8000 });
+  assert.match(pack.content, /架构分析覆盖.*121 \/ 131/);
+});
+
+test("empty and incomplete walks never claim 100 percent, even when all visible files fit", t => {
+  const { repo, write } = fixture(t);
+  assert.equal(analyzeCodebaseDeep(repo).coverage.percent, null);
+  write("billing", "export const present = 1;");
+  const complete = analyzeCodebaseDeep(repo);
+  assert.equal(complete.coverage.percent, 100);
+  const dir = path.join(repo, "nested/".repeat(complete.coverage.limits.depth + 1));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "hidden.ts"), "export const absent = 1;");
+  const partial = analyzeCodebaseDeep(repo);
+  assert.equal(partial.coverage.eligibleFiles, 1);
+  assert.equal(partial.coverage.discoveryComplete, false);
+  assert.equal(partial.coverage.depthLimitedDirs, 1);
+  assert.equal(partial.coverage.percent, null);
+  assert.match(partial.renderedSnapshot, /total unknown.*depth 20/);
+  assert.doesNotMatch(partial.renderedSnapshot, /100%/);
+});
+
+test("global file budget counts the remaining eligible paths without treating them as parsed", t => {
+  const { repo } = fixture(t);
+  for (let i = 0; i < 2501; i++) {
+    const dir = path.join(repo, "packages", "pkg" + Math.floor(i / 97));
+    if (i % 97 === 0) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, i + ".sql"), "");
+  }
+  const a = analyzeCodebaseDeep(repo);
+  assert.equal(a.totalFiles, 2500);
+  assert.equal(a.coverage.eligibleFiles, 2501);
+  assert.equal(a.coverage.skippedByTotalLimit, 1);
+  assert.equal(a.coverage.skippedByModuleLimit, 0);
+  assert.equal(a.coverage.analyzedModules, 26);
+  assert.equal(a.modules.length, 14);
+  assert.equal(a.coverage.percent, 99.9);
+  assert.match(a.renderedSnapshot, /1 skipped at global limit 2500/);
+});
+
+test("complete file coverage still discloses limits on declarations per file and across the index", t => {
+  const { repo, write } = fixture(t);
+  const source = Array.from({ length: 257 }, (_, i) => "export function f" + i + "() {}").join("\n");
+  for (let i = 0; i < 9; i++) write("module" + i, source);
+  const a = analyzeCodebaseDeep(repo);
+  assert.equal(a.coverage.percent, 100);
+  assert.equal(a.coverage.filesAtDeclarationLimit, 9);
+  assert.equal(a.coverage.declarations, 2048);
+  assert.equal(a.coverage.omittedDeclarations, 9 * 256 - 2048);
+  assert.match(a.renderedSnapshot, /9 files reached.*256 declarations per file.*omitted 256 extracted/);
+});

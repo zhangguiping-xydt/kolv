@@ -419,6 +419,7 @@ test("MCP full packs use a single repository baseline and never connect unrelate
     const pack = JSON.parse(getFirstText(result));
     assert.equal(pack.baselineTokens, 18000);
     assert.equal(pack.tokensSaved, 18000 - pack.packTokens);
+    assert.match(pack.content, /Architecture coverage: 2 \/ 2 .*100%/);
     assert.match(pack.content, /0 static cross-module edges/);
     assert.doesNotMatch(pack.content, /delegate workflow|->>|mod_\w+ -\.-> mod_/);
   } finally {

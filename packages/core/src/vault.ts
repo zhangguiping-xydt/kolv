@@ -21,7 +21,7 @@ import type {
 } from "./types.js";
 import { refreshProjectHistory } from "./project-history.js";
 import { LOCATION_TAG } from "./source-locations.js";
-import type { DeepCodebaseAnalysis } from "./codebase-analyzer.js";
+import { formatCodebaseCoverage, type DeepCodebaseAnalysis } from "./codebase-analyzer.js";
 import { KolvIndexDB } from "./index-db.js";
 import {
   extractCitations,
@@ -447,6 +447,15 @@ export class KolvVault {
         language: isZh ? "zh" : "en",
         sourceCache: this.getDB().sourceCache(options?.force),
       });
+      for (const source of ingested) {
+        if (source.kind !== "codebase") continue;
+        const { coverage } = source.metadata?.codebase as DeepCodebaseAnalysis;
+        emit({
+          stage: "scan", progress: 14,
+          message: `${source.name} — ${formatCodebaseCoverage(coverage, isZh ? "zh" : "en")}`,
+          detail: { coverage, source: source.name },
+        });
+      }
       allSources.push(...ingested);
     }
 

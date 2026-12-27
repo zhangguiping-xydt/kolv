@@ -272,11 +272,16 @@ async function main(): Promise<void> {
         ? { kind: "url", value: target }
         : { kind: "path", value: target };
 
+      const coverage: string[] = [];
       const result = await vault.compile([input], {
         force: parsed.booleans.has("--force"),
         autoMergeClean: autoAccept,
-        runtime: rawProvider ? { provider: rawProvider as KolvConfig["provider"] } : savedRuntime(vault),
+        runtime: {
+          ...(rawProvider ? { provider: rawProvider as KolvConfig["provider"] } : savedRuntime(vault)),
+          ...(parsed.values.get("--lang") === "zh" ? { language: "zh" as const } : {}),
+        },
         onEvent: (ev) => {
+          if (ev.detail?.coverage) coverage.push(ev.message);
           console.log(`[${String(ev.progress).padStart(3, " ")}%] (${ev.stage}) ${ev.message}`);
         },
       });
@@ -294,6 +299,8 @@ async function main(): Promise<void> {
         `- **Proposals generated**: ${result.proposals.length}`,
         `- **Not compiled (model call failed)**: ${result.failedSources.length}`,
         "",
+        ...coverage.map(line => "- " + line.replace(/[\r\n]/g, " ")),
+        ...(coverage.length ? [""] : []),
         "### Changes",
       ];
 
@@ -541,7 +548,7 @@ async function main(): Promise<void> {
         const preview = analyzeCodebaseDeep(projectDir);
         const est = estimateCodebaseCompileCost(preview, chosenProvider);
         console.log(
-          `   Scope:    ${preview.totalFiles} files (${preview.totalLines.toLocaleString()} LOC) across ${preview.modules.length} modules`
+          `   Scope:    ${preview.totalFiles} files (${preview.totalLines.toLocaleString()} LOC) across ${preview.coverage.analyzedModules} modules`
         );
         console.log(
           `   Estimate: ${est.llmCalls} LLM call(s) · ~${est.estimatedInputTokens.toLocaleString()} in / ~${est.estimatedOutputTokens.toLocaleString()} out tokens · ~$${est.estimatedUsd.toFixed(4)}`
@@ -561,6 +568,7 @@ async function main(): Promise<void> {
         autoMergeClean: true,
         runtime: {
           provider: chosenProvider,
+          ...(parsed.values.get("--lang") === "zh" ? { language: "zh" as const } : {}),
           ...(localModel ? { model: localModel.model, baseUrl: "http://127.0.0.1:11434" } : {}),
         },
         onEvent: (ev) => {

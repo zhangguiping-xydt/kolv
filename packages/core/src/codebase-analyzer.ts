@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { isLocationSource, MAX_FILE_PATHS, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
+import { isLocationSource, MAX_DECLARATIONS_PER_FILE, MAX_FILE_PATHS, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
 import { extractFileFacts, linkCalls, parseDeclaration, selectRows, targets, type FileFacts, type SourceCache } from "./source-calls.js";
 import {
   SUPPORTED_CODE_EXTENSIONS,
@@ -17,10 +17,11 @@ import {
 } from "./language-profiles.js";
 
 const MAX_READ_FILE_BYTES = 256 * 1024; // 256 KB head read cap per source/manifest/README file
+const MAX_TOPOLOGY_MODULES = 10;
 const MAX_WALK_DEPTH = 20;
 const MAX_WALK_ENTRIES = 25_000;
 
-function readFileHeadUtf8(fullPath: string, maxBytes = MAX_READ_FILE_BYTES): string {
+function readFileHeadUtf8(fullPath: string, maxBytes = MAX_READ_FILE_BYTES, onTruncated?: () => void): string {
   const fd = fs.openSync(fullPath, "r");
   try {
     const stat = fs.fstatSync(fd);
@@ -30,6 +31,7 @@ function readFileHeadUtf8(fullPath: string, maxBytes = MAX_READ_FILE_BYTES): str
     const toRead = Math.min(stat.size, maxBytes);
     const buf = Buffer.allocUnsafe(toRead);
     const bytesRead = fs.readSync(fd, buf, 0, toRead, 0);
+    if (bytesRead < stat.size) onTruncated?.();
     return buf.subarray(0, bytesRead).toString("utf8");
   } finally {
     fs.closeSync(fd);
@@ -113,7 +115,69 @@ export interface AnalyzedModule {
   mermaidDiagram: string;
 }
 
+export interface AnalysisCoverage {
+  /** Non-test source files in supported languages encountered in the bounded walk. */
+  eligibleFiles: number;
+  analyzedFiles: number;
+  /** Null for an incomplete walk or a zero denominator. */
+  percent: number | null;
+  discoveryComplete: boolean;
+  walkLimitReached: boolean;
+  depthLimitedDirs: number;
+  unreadableDirs: number;
+  skippedByModuleLimit: number;
+  limitedModules: number;
+  skippedByTotalLimit: number;
+  unreadableFiles: number;
+  truncatedFiles: number;
+  analyzedModules: number;
+  /** Supplemental reads do not increase architecture coverage. */
+  supplementalFiles: number;
+  declarations: number;
+  /** Known omissions after per-file extraction, not a count of all declarations in the repository. */
+  omittedDeclarations: number;
+  filesAtDeclarationLimit: number;
+  fileOnlyPaths: number;
+  limits: { totalFiles: number; filesPerModule: number; fileBytes: number; walkFiles: number; depth: number };
+}
+
+export function formatCodebaseCoverage(c: AnalysisCoverage, lang: "zh" | "en" = "en"): string {
+  const zh = lang === "zh";
+  const { totalFiles, filesPerModule, fileBytes, walkFiles, depth } = c.limits;
+  const lines = [
+    zh ? `架构分析覆盖：${c.analyzedFiles} / ${c.eligibleFiles} 个已发现的非测试源码文件（仅支持的语言）`
+       : `Architecture coverage: ${c.analyzedFiles} / ${c.eligibleFiles} discovered non-test source files in supported languages`,
+  ];
+  if (c.percent !== null) lines[0] += ` (${c.percent}%)`;
+  if (!c.discoveryComplete) {
+    lines.push(zh ? "目录遍历不完整，实际总数未知" : "Incomplete discovery, total unknown");
+    if (c.walkLimitReached) lines.push(zh ? `已达遍历上限 ${walkFiles} 个文件` : `walk limit: ${walkFiles} files`);
+    if (c.depthLimitedDirs) lines.push(zh ? `${c.depthLimitedDirs} 个目录超过深度 ${depth}` : `${c.depthLimitedDirs} directories beyond depth ${depth}`);
+    if (c.unreadableDirs) lines.push(zh ? `${c.unreadableDirs} 个目录不可读` : `${c.unreadableDirs} unreadable directories`);
+  }
+  if (c.skippedByModuleLimit) lines.push(zh
+    ? `${c.limitedModules} 个模块达到每模块 ${filesPerModule} 个文件上限，跳过 ${c.skippedByModuleLimit} 个`
+    : `${c.skippedByModuleLimit} skipped at ${filesPerModule} files per module (${c.limitedModules} modules)`);
+  if (c.skippedByTotalLimit) lines.push(zh ? `达到总上限 ${totalFiles}，跳过 ${c.skippedByTotalLimit} 个` : `${c.skippedByTotalLimit} skipped at global limit ${totalFiles}`);
+  if (c.unreadableFiles) lines.push(zh ? `${c.unreadableFiles} 个文件不可读` : `${c.unreadableFiles} unreadable files`);
+  if (c.truncatedFiles) lines.push(zh ? `${c.truncatedFiles} 个文件仅读取前 ${fileBytes / 1024} KiB` : `${c.truncatedFiles} files read only up to ${fileBytes / 1024} KiB`);
+  if (c.supplementalFiles || c.fileOnlyPaths) lines.push(zh
+    ? `定位索引另扫描 ${c.supplementalFiles} 个文件，仅记录路径 ${c.fileOnlyPaths} 条，均不额外计入架构覆盖率`
+    : `Source lookup scanned ${c.supplementalFiles} additional files and recorded ${c.fileOnlyPaths} paths without declarations. Neither increases architecture coverage`);
+  if (c.filesAtDeclarationLimit) lines.push(zh
+    ? `${c.filesAtDeclarationLimit} 个文件达到每文件 ${MAX_DECLARATIONS_PER_FILE} 条声明上限`
+    : `${c.filesAtDeclarationLimit} files reached the limit of ${MAX_DECLARATIONS_PER_FILE} declarations per file`);
+  if (c.omittedDeclarations) lines.push(zh
+    ? `定位索引收录 ${c.declarations} 条声明，受索引预算限制另有 ${c.omittedDeclarations} 条已提取的声明未收录`
+    : `Source lookup retained ${c.declarations} declarations and omitted ${c.omittedDeclarations} extracted declarations due to index limits`);
+  if (c.analyzedModules > MAX_TOPOLOGY_MODULES) lines.push(zh
+    ? `已分析 ${c.analyzedModules} 个模块，拓扑图展示排名前 ${MAX_TOPOLOGY_MODULES} 个`
+    : `topology shows ${MAX_TOPOLOGY_MODULES} of ${c.analyzedModules} analyzed modules`);
+  return lines.join(zh ? "。" : ". ");
+}
+
 export interface DeepCodebaseAnalysis {
+  coverage: AnalysisCoverage;
   repoName: string;
   rootPath: string;
   totalFiles: number;
@@ -201,8 +265,13 @@ export function analyzeCodebaseDeep(
   const moduleScripts: typeof rawFiles = [];
 
   const moduleCounts = new Map<string, number>();
+  const limitedModules = new Set<string>();
+  let eligibleFiles = 0;
+  let skippedByModuleLimit = 0;
+  let skippedByTotalLimit = 0;
+  let truncatedFiles = 0;
   let goModulePath = "";
-  walkFilesStratified(resolved, (fullPath) => {
+  const walk = walkFilesStratified(resolved, (fullPath) => {
     const relPath = path.relative(resolved, fullPath).replace(/\\/g, "/");
     const base = path.basename(fullPath);
     const ext = path.extname(fullPath).toLowerCase();
@@ -210,7 +279,14 @@ export function analyzeCodebaseDeep(
     // Collect paths during the existing bounded walk, even for modules that
     // exhausted their parse allowance. Do not open additional source files.
     if (paths.size < MAX_FILE_PATHS && isLocationSource(relPath)) paths.add(relPath);
-    if (rawFiles.length >= MAX_TOTAL_FILES) return paths.size < MAX_FILE_PATHS;
+    // Count eligible names even after both indexes fill. Keep the original
+    // walk limits and do not open any more files or manifests past the cap.
+    const eligible = CODE_EXTENSIONS.has(ext) && !isTestFilePath(relPath);
+    if (eligible) eligibleFiles++;
+    if (rawFiles.length >= MAX_TOTAL_FILES) {
+      if (eligible) skippedByTotalLimit++;
+      return;
+    }
 
     if (["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "Dockerfile"].includes(base)) {
       manifests.push(relPath);
@@ -239,24 +315,22 @@ export function analyzeCodebaseDeep(
       }
     }
 
-    if (!CODE_EXTENSIONS.has(ext)) return true;
-    // Skip unit test files across all languages so large test suites do not crowd out production architecture
-    if (isTestFilePath(relPath)) return true;
-
+    if (!eligible) return;
     const modKey = deriveModuleKey(relPath);
     const curCount = moduleCounts.get(modKey) ?? 0;
     if (curCount >= MAX_FILES_PER_MODULE) {
+      skippedByModuleLimit++;
+      limitedModules.add(modKey);
       const extras = modKey === "root" ? extraScripts : moduleScripts;
       if (extras.length < MAX_EXTRA_ROOT_SCRIPTS && !base.startsWith("_")
         && /\.[jt]sx?$/.test(ext) && isLocationSource(relPath)) {
         extras.push({ fullPath, relPath, ext });
       }
-      return true;
+      return;
     }
 
     moduleCounts.set(modKey, curCount + 1);
     rawFiles.push({ fullPath, relPath, ext });
-    return true;
   });
 
   const fileSet = new Set(rawFiles.map((f) => f.relPath));
@@ -291,7 +365,7 @@ export function analyzeCodebaseDeep(
   for (const rf of rawFiles) {
     let content = "";
     try {
-      content = readFileHeadUtf8(rf.fullPath, MAX_READ_FILE_BYTES);
+      content = readFileHeadUtf8(rf.fullPath, MAX_READ_FILE_BYTES, () => truncatedFiles++);
     } catch {
       continue;
     }
@@ -520,9 +594,27 @@ export function analyzeCodebaseDeep(
   });
   const executionMermaid = buildExecutionSequenceMermaid(displayed, [...calls.values()], isZh);
 
+  const discoveryComplete = !walk.limitReached && !walk.depthLimitedDirs && !walk.unreadableDirs;
+  const declarationCounts = Array.from(sourceFiles.values(), file => file.rows.length);
+  const coverage: AnalysisCoverage = {
+    eligibleFiles, analyzedFiles: files.length, discoveryComplete,
+    // Truncate instead of rounding nearly complete partial scans up to 100%.
+    percent: discoveryComplete && eligibleFiles ? Math.floor(files.length * 1000 / eligibleFiles) / 10 : null,
+    walkLimitReached: walk.limitReached, depthLimitedDirs: walk.depthLimitedDirs, unreadableDirs: walk.unreadableDirs,
+    skippedByTotalLimit, skippedByModuleLimit, limitedModules: limitedModules.size,
+    unreadableFiles: rawFiles.length - files.length, truncatedFiles, analyzedModules: modMap.size,
+    supplementalFiles: extraFiles.length, declarations: sourceLocations.length, fileOnlyPaths: paths.size,
+    omittedDeclarations: declarationCounts.reduce((sum, n) => sum + n, 0) - sourceLocations.length,
+    filesAtDeclarationLimit: declarationCounts.filter(n => n === MAX_DECLARATIONS_PER_FILE).length,
+    limits: {
+      totalFiles: MAX_TOTAL_FILES, filesPerModule: MAX_FILES_PER_MODULE, fileBytes: MAX_READ_FILE_BYTES,
+      walkFiles: MAX_WALK_ENTRIES, depth: MAX_WALK_DEPTH,
+    },
+  };
   const renderedSnapshot = [
     `# Deep Codebase Analysis: ${repoName}`,
-    `Files: ${files.length} | Lines: ${totalLines} | Modules: ${modules.length}`,
+    `Files: ${files.length} | Lines: ${totalLines} | Modules: ${modMap.size}`,
+    formatCodebaseCoverage(coverage, lang),
     `Languages: ${Object.entries(languages).map(([k, v]) => `${k}(${v})`).join(", ")}`,
     `Manifests: ${manifests.join(", ")}`,
     "",
@@ -541,6 +633,7 @@ export function analyzeCodebaseDeep(
 
   return {
     repoName,
+    coverage,
     rootPath: resolved,
     totalFiles: files.length,
     totalLines,
@@ -919,7 +1012,7 @@ function buildArchitectureMermaid(
   edges: Array<{ from: string; to: string; weight: number }>,
   isZh = false
 ): string {
-  const topMods = modules.slice(0, 10);
+  const topMods = modules.slice(0, MAX_TOPOLOGY_MODULES);
   const modSet = new Set(topMods.map((m) => m.key));
   const lines = [
     "flowchart TD",
@@ -1131,67 +1224,42 @@ function buildCompactExcerpt(content: string, maxChars: number): string {
   return lines.slice(0, 75).join("\n").slice(0, maxChars);
 }
 
-function walkFilesStratified(dir: string, visitor: (filePath: string) => boolean | void): void {
-  let topEntries: fs.Dirent[];
-  try {
-    topEntries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-
-  // Prioritize core source roots (Tier 0: src/packages/crates) before extensions/apps (Tier 1) and ancillary dirs
+function walkFilesStratified(dir: string, visitor: (filePath: string) => void) {
+  const walk = { visited: 0, limitReached: false, depthLimitedDirs: 0, unreadableDirs: 0 };
   const tierFor = (name: string) =>
     TIER0_CORE_ROOTS.has(name) ? 0 : TIER1_EXTENSION_ROOTS.has(name) ? 1 : name.startsWith(".") ? 3 : 2;
-  const sortedTop = [...topEntries].sort((a, b) => {
-    const aPrio = tierFor(a.name);
-    const bPrio = tierFor(b.name);
-    if (aPrio !== bPrio) return aPrio - bPrio;
-    return a.name.localeCompare(b.name);
-  });
 
-  const counter = { visited: 0 };
-  for (const entry of sortedTop) {
-    if (counter.visited >= MAX_WALK_ENTRIES) break;
-    if (entry.name.startsWith(".") && entry.name !== ".github") continue;
-    if (IGNORED_DIRS.has(entry.name)) continue;
-    if (entry.isSymbolicLink()) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (!walkFiles(full, visitor, 1, counter)) break;
-    } else if (entry.isFile()) {
-      counter.visited++;
-      if (visitor(full) === false) break;
+  function visit(folder: string, depth: number) {
+    if (depth > MAX_WALK_DEPTH) {
+      walk.depthLimitedDirs++;
+      return;
+    }
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      walk.unreadableDirs++;
+      return;
+    }
+    // Preserve the priority of production roots and the order within each root.
+    if (!depth) entries.sort((a, b) => tierFor(a.name) - tierFor(b.name) || a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") && entry.name !== ".github") continue;
+      if (IGNORED_DIRS.has(entry.name) || entry.isSymbolicLink()) continue;
+      if (walk.visited >= MAX_WALK_ENTRIES) {
+        walk.limitReached = true;
+        return;
+      }
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) visit(full, depth + 1);
+      else if (entry.isFile()) {
+        walk.visited++;
+        visitor(full);
+      }
     }
   }
-}
-
-function walkFiles(
-  dir: string,
-  visitor: (filePath: string) => boolean | void,
-  depth: number,
-  counter: { visited: number }
-): boolean {
-  if (depth > MAX_WALK_DEPTH || counter.visited >= MAX_WALK_ENTRIES) return true;
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return true;
-  }
-  for (const entry of entries) {
-    if (counter.visited >= MAX_WALK_ENTRIES) return false;
-    if (entry.name.startsWith(".") && entry.name !== ".github") continue;
-    if (IGNORED_DIRS.has(entry.name)) continue;
-    if (entry.isSymbolicLink()) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (!walkFiles(full, visitor, depth + 1, counter)) return false;
-    } else if (entry.isFile()) {
-      counter.visited++;
-      if (visitor(full) === false) return false;
-    }
-  }
-  return true;
+  visit(dir, 0);
+  return walk;
 }
 
 export interface GitDiffDriftReport {

@@ -452,6 +452,28 @@ test("CLI HTTP/SSE server security, validation, 413 flush, 409 stale recovery & 
   }
 });
 
+test("compile reports Chinese coverage in the CLI, CI report and wiki even on a repeated scan", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-coverage-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, "vault");
+  const repo = path.join(dir, "shop");
+  const report = path.join(dir, "report.md");
+  fs.mkdirSync(repo);
+  fs.writeFileSync(path.join(repo, "package.json"), '{"name":"shop"}');
+  fs.writeFileSync(path.join(repo, "app.test.ts"), "export function ignored() {}");
+  for (let i = 0; i < 121; i++) fs.writeFileSync(path.join(repo, i + ".ts"), "export function run() {}");
+  const run = (...args: string[]) => execFileSync(process.execPath, [cliEntry, ...args], { encoding: "utf8", stdio: "pipe" });
+  run("init", root, "--schema", "codebase", "--no-git");
+  const compile = () => run("compile", repo, "--vault", root, "--provider", "local-heuristic", "--auto-accept",
+    "--lang", "zh", "--ci-report", report);
+  const coverage = /架构分析覆盖：120 \/ 121 .*99\.1%.*跳过 1 个/;
+  assert.match(compile(), coverage);
+  assert.match(fs.readFileSync(path.join(root, "wiki", "shop-architecture.md"), "utf8"), coverage);
+  fs.unlinkSync(report);
+  assert.match(compile(), coverage);
+  assert.match(fs.readFileSync(report, "utf8"), coverage);
+});
+
 test("CLI init --no-git & compile --provider validation", () => {
   const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "kolv-cli-cmd-test-"));
   try {
@@ -568,6 +590,7 @@ test("CLI attach wires local MCP, defaults to local inference and shares the man
     const output = execFileSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(mockFetch)}`, cliEntry, "attach", tmpRepo], {
       env: { ...process.env, OPENAI_API_KEY: "synthetic-test-key" }, encoding: "utf8",
     });
+    assert.match(output, /Architecture coverage: 2 \/ 2/);
     assert.match(output, /Engine:\s+local-heuristic/);
     assert.ok(fs.existsSync(path.join(tmpRepo, ".mcp.json")));
     const entry = JSON.parse(fs.readFileSync(path.join(tmpRepo, ".mcp.json"), "utf8")).mcpServers.kolv;

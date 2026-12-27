@@ -1,7 +1,7 @@
 import type { DeepCodebaseAnalysis } from "./codebase-analyzer.js";
 
 export function codebaseMetricsMarker(analysis: DeepCodebaseAnalysis): string {
-  return `<!-- kolv-metrics: files=${analysis.totalFiles} modules=${analysis.modules.length} loc=${analysis.totalLines} -->`;
+  return `<!-- kolv-metrics: files=${analysis.totalFiles} modules=${analysis.coverage.analyzedModules} loc=${analysis.totalLines} -->`;
 }
 
 // The marker is independent of the display locale and of any README or model

@@ -7,7 +7,7 @@ import type {
   LLMProvider,
   WikiPage,
 } from "./types.js";
-import type { DeepCodebaseAnalysis, AnalyzedModule } from "./codebase-analyzer.js";
+import { formatCodebaseCoverage, type DeepCodebaseAnalysis, type AnalyzedModule } from "./codebase-analyzer.js";
 import { codebaseMetricsMarker, readCodebaseMetrics } from "./codebase-metrics.js";
 import { tokenizeMixed } from "./embeddings.js";
 import { parseFrontmatter, serializeCompiledMarkdown, slugify } from "./markdown.js";
@@ -444,8 +444,8 @@ async function compileCodebaseDeep(
       source: analysis.repoName,
       location: analysis.manifests[0] || analysis.rootPath,
       excerpt: isZh
-        ? `共扫描 ${analysis.totalFiles} 个源码文件（${analysis.totalLines.toLocaleString()} 行代码），覆盖 ${analysis.modules.length} 个模块与 ${analysis.moduleEdges.length} 条静态依赖边。`
-        : `${analysis.totalFiles} source files (${analysis.totalLines.toLocaleString()} LOC) across ${analysis.modules.length} modules with ${analysis.moduleEdges.length} static dependency edges.`,
+        ? `共扫描 ${analysis.totalFiles} 个源码文件（${analysis.totalLines.toLocaleString()} 行代码），覆盖 ${analysis.coverage.analyzedModules} 个模块与 ${analysis.moduleEdges.length} 条静态依赖边。`
+        : `${analysis.totalFiles} source files (${analysis.totalLines.toLocaleString()} LOC) across ${analysis.coverage.analyzedModules} modules with ${analysis.moduleEdges.length} static dependency edges.`,
     },
     ...(analysis.readingPath[0]
       ? [
@@ -461,8 +461,8 @@ async function compileCodebaseDeep(
 
   const metricsLine = codebaseMetricsMarker(analysis);
   const archStatsLine = isZh
-    ? `代码库快照：共索引 **${analysis.totalFiles} 个源码文件**（**${analysis.totalLines.toLocaleString()} 行代码**），包含 **${analysis.modules.length} 个核心模块**与 **${analysis.moduleEdges.length} 条跨模块静态依赖边**。[^1]`
-    : `Repository snapshot: **${analysis.totalFiles} source files** (**${analysis.totalLines.toLocaleString()} LOC**) across **${analysis.modules.length} modules** and **${analysis.moduleEdges.length} static cross-module edges**. [^1]`;
+    ? `代码库快照：共索引 **${analysis.totalFiles} 个源码文件**（**${analysis.totalLines.toLocaleString()} 行代码**），包含 **${analysis.coverage.analyzedModules} 个模块**与 **${analysis.moduleEdges.length} 条跨模块静态依赖边**。[^1]`
+    : `Repository snapshot: **${analysis.totalFiles} source files** (**${analysis.totalLines.toLocaleString()} LOC**) across **${analysis.coverage.analyzedModules} modules** and **${analysis.moduleEdges.length} static cross-module edges**. [^1]`;
   const overviewSection = analysis.overviewExcerpt
     ? [isZh ? "## 项目简介" : "## Overview (项目简介)", "", analysis.overviewExcerpt, ""]
     : [];
@@ -471,6 +471,9 @@ async function compileCodebaseDeep(
     isZh ? `# ${analysis.repoName} — 架构总览` : `# ${analysis.repoName} — Living Architecture`,
     "",
     metricsLine,
+    "",
+    "> " + formatCodebaseCoverage(analysis.coverage, isZh ? "zh" : "en"),
+    "",
     ...overviewSection,
     ...(llmArchCommentary ? [llmArchCommentary, "", archStatsLine] : [archStatsLine]),
     "",
@@ -528,11 +531,11 @@ async function compileCodebaseDeep(
     tags: ["codebase", "architecture", "mermaid", slugify(analysis.repoName)],
     summary: firstOverviewSentence
       ? isZh
-        ? `${firstOverviewSentence}（${analysis.totalFiles} 文件，${analysis.modules.length} 模块）。`
-        : `${firstOverviewSentence} (${analysis.totalFiles} files, ${analysis.modules.length} modules).`
+        ? `${firstOverviewSentence}（${analysis.totalFiles} 文件，${analysis.coverage.analyzedModules} 模块）。`
+        : `${firstOverviewSentence} (${analysis.totalFiles} files, ${analysis.coverage.analyzedModules} modules).`
       : isZh
-        ? `${analysis.repoName} DeepWiki 架构全景图（${analysis.totalFiles} 个文件，${analysis.modules.length} 个模块，按 PageRank 排序）。`
-        : `DeepWiki architecture map for ${analysis.repoName} (${analysis.totalFiles} files, ${analysis.modules.length} modules, PageRank-ranked).`,
+        ? `${analysis.repoName} DeepWiki 架构全景图（${analysis.totalFiles} 个文件，${analysis.coverage.analyzedModules} 个模块，按 PageRank 排序）。`
+        : `DeepWiki architecture map for ${analysis.repoName} (${analysis.totalFiles} files, ${analysis.coverage.analyzedModules} modules, PageRank-ranked).`,
     updatedAt: now,
     sources: Array.from(new Set([...(existingArch?.sources ?? []), analysis.rootPath])),
   };
@@ -955,7 +958,7 @@ function detectCodebaseDrift(existingArch: WikiPage | undefined, analysis: DeepC
       id: "drift-arch-files-1",
       severity: "medium",
       existingClaim: `Previous architecture wiki documented ${oldCount} source files.`,
-      newClaim: `Current repository contains ${analysis.totalFiles} source files across ${analysis.modules.length} modules.`,
+      newClaim: `Current analysis includes ${analysis.totalFiles} source files across ${analysis.coverage.analyzedModules} modules.`,
       sourceRef: analysis.rootPath,
       explanation: `Significant codebase expansion/refactor detected (${oldCount} → ${analysis.totalFiles} files). Review updated Mermaid topology before committing.`,
     },

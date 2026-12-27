@@ -6,7 +6,7 @@ export const LOCATION_TAG = "kolv-source-locations";
 export const MAX_SOURCE_LOCATIONS = 2048;
 // Paths are cheaper than declarations and have their own budget.
 export const MAX_FILE_PATHS = 4096;
-const MAX_PER_FILE = 256;
+export const MAX_DECLARATIONS_PER_FILE = 256;
 const MAX_REFERENCES = 8;
 
 export function isLocationSource(file: string): boolean {
@@ -105,7 +105,7 @@ export function collectSourceLocations(rows: string[], file: string, ext: string
       exported.add(match[1]);
     }
   }
-  const limit = Math.min(MAX_SOURCE_LOCATIONS, rows.length + MAX_PER_FILE);
+  const limit = Math.min(MAX_SOURCE_LOCATIONS, rows.length + MAX_DECLARATIONS_PER_FILE);
   const owners: { name: string; indent: number }[] = [];
   for (let index = 0; index < lines.length && rows.length < limit; index++) {
     const line = lines[index];
