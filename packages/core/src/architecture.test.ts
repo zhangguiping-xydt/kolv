@@ -201,3 +201,43 @@ test("complete file coverage still discloses limits on declarations per file and
   assert.equal(a.coverage.omittedDeclarations, 9 * 256 - 2048);
   assert.match(a.renderedSnapshot, /9 files reached.*256 declarations per file.*omitted 256 extracted/);
 });
+
+test("workspace discovery feeds scoped imports, ranking, diagrams and the compiler through the public API", async t => {
+  const { repo, vault, write, compile } = fixture(t);
+  const { estimateCodebaseCompileCost, resolveEffectiveRepoRoot } = await import("./index.js");
+  write("billing", 'import { charge } from "@shop/payments/api";\nexport function bill() { return charge(); }');
+  write("payments", "export function charge() { return 42; }");
+  fs.writeFileSync(path.join(repo, "packages/payments/package.json"), '{"name":"@shop/payments"}');
+  fs.writeFileSync(path.join(repo, "README.md"), "# Shop\n\nOrders are billed by a separate payments module.\n\n## Quick start\n\nRun npm start.\n");
+  fs.mkdirSync(path.join(repo, ".git"));
+  assert.equal(resolveEffectiveRepoRoot(path.dirname(repo)), repo);
+  const a = analyzeCodebaseDeep(repo);
+  assert.equal(a.coverage.analyzedFiles, 2);
+  assert.equal(a.modules[0].packageName, "@shop/payments");
+  assert.ok(a.modules[0].pageRank > a.modules[1].pageRank);
+  assert.deepEqual(a.moduleEdges.map(e => [e.from, e.to]), [["packages/billing", "packages/payments"]]);
+  assert.match(a.overviewExcerpt, /Orders are billed/);
+  assert.match(a.quickStartExcerpt, /npm start/);
+  assert.equal(estimateCodebaseCompileCost(a, "local-heuristic").llmCalls, 0);
+  assert.equal(estimateCodebaseCompileCost(a, "openai").llmCalls, 3);
+  await compile("en");
+  assert.ok(vault.getPage("shop-architecture")!.body.includes(a.architectureMermaid));
+  assert.match(vault.getPage("shop-source-locations")!.body, /payments\/index\.ts:1.*charge/);
+  assert.equal((await compile("en")).skippedSources, 1);
+});
+
+test("analysis retains the serialized coverage used by existing vault fingerprints", t => {
+  const { repo, write } = fixture(t);
+  write("payments", "export function charge() { return 1; }");
+  // ingestCodebase hashes JSON.stringify(analysis), including field order.
+  const existing = {
+    eligibleFiles: 1, analyzedFiles: 1, discoveryComplete: true, percent: 100,
+    walkLimitReached: false, depthLimitedDirs: 0, unreadableDirs: 0,
+    skippedByTotalLimit: 0, skippedByModuleLimit: 0, limitedModules: 0,
+    unreadableFiles: 0, truncatedFiles: 0, analyzedModules: 1,
+    supplementalFiles: 0, declarations: 1, fileOnlyPaths: 0,
+    omittedDeclarations: 0, filesAtDeclarationLimit: 0,
+    limits: { totalFiles: 2500, filesPerModule: 120, fileBytes: 262144, walkFiles: 25000, depth: 20 },
+  };
+  assert.equal(JSON.stringify(analyzeCodebaseDeep(repo).coverage), JSON.stringify(existing));
+});

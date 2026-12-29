@@ -4,39 +4,24 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { isLocationSource, MAX_DECLARATIONS_PER_FILE, MAX_FILE_PATHS, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
-import { extractFileFacts, linkCalls, parseDeclaration, selectRows, targets, type FileFacts, type SourceCache } from "./source-calls.js";
+import { isLocationSource, MAX_DECLARATIONS_PER_FILE, MAX_SOURCE_LOCATIONS } from "./source-locations.js";
+import { extractFileFacts, linkCalls, parseDeclaration, selectRows, type FileFacts, type SourceCache } from "./source-calls.js";
 import {
-  SUPPORTED_CODE_EXTENSIONS,
   deriveAdaptiveModuleKey,
   detectRepoDisplayName,
   extractLanguageApiRoutes,
   extractLanguageSymbols,
   isNonProductionFile,
-  isTestFilePath,
 } from "./language-profiles.js";
+import { IGNORED_DIRS, scanCodebase, resolveEffectiveRepoRoot, MAX_READ_FILE_BYTES, readFileHeadUtf8 } from "./codebase-scan.js";
+import { computePageRank, resolveImportTargets, type AnalyzedFile, type AnalyzedModule } from "./codebase-graph.js";
+import {
+  buildArchitectureMermaid, buildExecutionSequenceMermaid, buildModuleMermaid, MAX_TOPOLOGY_MODULES, type ModuleCall,
+} from "./codebase-mermaid.js";
+import { extractQuickStartFromReadme, extractOverviewFromReadme } from "./codebase-readme.js";
 
-const MAX_READ_FILE_BYTES = 256 * 1024; // 256 KB head read cap per source/manifest/README file
-const MAX_TOPOLOGY_MODULES = 10;
-const MAX_WALK_DEPTH = 20;
-const MAX_WALK_ENTRIES = 25_000;
-
-function readFileHeadUtf8(fullPath: string, maxBytes = MAX_READ_FILE_BYTES, onTruncated?: () => void): string {
-  const fd = fs.openSync(fullPath, "r");
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) {
-      throw new Error(`Not a regular file: ${fullPath}`);
-    }
-    const toRead = Math.min(stat.size, maxBytes);
-    const buf = Buffer.allocUnsafe(toRead);
-    const bytesRead = fs.readSync(fd, buf, 0, toRead, 0);
-    if (bytesRead < stat.size) onTruncated?.();
-    return buf.subarray(0, bytesRead).toString("utf8");
-  } finally {
-    fs.closeSync(fd);
-  }
-}
+export { resolveEffectiveRepoRoot } from "./codebase-scan.js";
+export type { AnalyzedFile, AnalyzedModule } from "./codebase-graph.js";
 
 function countLinesFast(content: string): number {
   if (!content) return 0;
@@ -45,74 +30,6 @@ function countLinesFast(content: string): number {
     if (content.charCodeAt(i) === 10) count++;
   }
   return count;
-}
-
-const IGNORED_DIRS = new Set([
-  ".git",
-  ".kolv",
-  ".wiki",
-  "node_modules",
-  "dist",
-  "build",
-  ".next",
-  ".turbo",
-  "target",
-  "vendor",
-  "__pycache__",
-  ".venv",
-  "venv",
-  "coverage",
-  "web-dist",
-  "__tests__",
-  "fixtures",
-  "testdata",
-  "__mocks__",
-  "e2e",
-  "benchmarks",
-  "doc",
-  "docs",
-]);
-
-const TIER0_CORE_ROOTS = new Set(["src", "packages", "core", "crates", "server", "cli", "lib", "libs", "services", "api", "internal", "cmd"]);
-const TIER1_EXTENSION_ROOTS = new Set(["apps", "extensions", "plugins", "modules"]);
-const MAX_TOTAL_FILES = 2500;
-const MAX_FILES_PER_MODULE = 120;
-// A flat package can contain hundreds of small, separately exported JS modules.
-// Limit the additional declaration-only pass to 8 MiB and a quarter of the index.
-const MAX_EXTRA_ROOT_SCRIPTS = 512;
-
-const CODE_EXTENSIONS = SUPPORTED_CODE_EXTENSIONS;
-
-export interface AnalyzedFile {
-  relPath: string;
-  moduleKey: string;
-  ext: string;
-  lines: number;
-  exports: string[];
-  routes: string[];
-  rawImports: string[];
-  resolvedImports: string[];
-  pageRank: number;
-  excerpt: string;
-}
-
-export interface AnalyzedModule {
-  key: string;
-  packageName?: string;
-  fileCount: number;
-  filePaths: string[];
-  totalLines: number;
-  pageRank: number;
-  exports: string[];
-  allExports: string[];
-  routes: string[];
-  entrypoints: string[];
-  /** Ranked fallbacks are suggestions when the module has no conventional entry file. */
-  entrypointKind?: "named" | "ranked";
-  dependsOn: string[];
-  dependedBy: string[];
-  topFiles: AnalyzedFile[];
-  mermaidDiagram: string;
 }
 
 export interface AnalysisCoverage {
@@ -202,41 +119,6 @@ export interface DeepCodebaseAnalysis {
   renderedSnapshot: string;
 }
 
-const PROJECT_ROOT_MARKERS = ["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "README.md", "readme.md", ".git"];
-
-/**
- * If the user points at a workspace wrapper directory (e.g. `daily-fix-workspace/` containing
- * `repository/` + `evidence/`), automatically descend into the sole nested project root so we
- * analyze the actual codebase instead of treating `repository` as a single flat module.
- */
-export function resolveEffectiveRepoRoot(inputDir: string): string {
-  const hasRootMarker = PROJECT_ROOT_MARKERS.some((m) => fs.existsSync(path.join(inputDir, m)));
-  if (hasRootMarker) return inputDir;
-
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(inputDir, { withFileTypes: true });
-  } catch {
-    return inputDir;
-  }
-
-  const projectChildren: string[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-    if (entry.name.startsWith(".") || IGNORED_DIRS.has(entry.name) || entry.name === "worktrees") continue;
-    const childDir = path.join(inputDir, entry.name);
-    const hasGit = fs.existsSync(path.join(childDir, ".git"));
-    const hasManifestOrReadme = ["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "README.md", "readme.md"].some(
-      (m) => fs.existsSync(path.join(childDir, m))
-    );
-    if (hasGit && hasManifestOrReadme) {
-      projectChildren.push(childDir);
-    }
-  }
-
-  return projectChildren.length === 1 ? projectChildren[0] : inputDir;
-}
-
 /**
  * Deep static codebase analyzer: builds file & module import graphs, runs PageRank to rank
  * architectural hubs, extracts key source excerpts, and synthesizes valid Mermaid diagrams.
@@ -256,82 +138,10 @@ export function analyzeCodebaseDeep(
 
   const repoName = explicitTitle?.trim() || detectRepoDisplayName(resolved);
   const languages: Record<string, number> = {};
-  const manifests: string[] = [];
-  const packageNameToModule = new Map<string, string>();
-  const moduleToPackageName = new Map<string, string>();
-  const rawFiles: Array<{ fullPath: string; relPath: string; ext: string }> = [];
-  const paths = new Set<string>();
-  const extraScripts: typeof rawFiles = [];
-  const moduleScripts: typeof rawFiles = [];
-
-  const moduleCounts = new Map<string, number>();
-  const limitedModules = new Set<string>();
-  let eligibleFiles = 0;
-  let skippedByModuleLimit = 0;
-  let skippedByTotalLimit = 0;
+  const {
+    manifests, packageNameToModule, moduleToPackageName, goModulePath, rawFiles, supplemental, paths, discovery,
+  } = scanCodebase(resolved);
   let truncatedFiles = 0;
-  let goModulePath = "";
-  const walk = walkFilesStratified(resolved, (fullPath) => {
-    const relPath = path.relative(resolved, fullPath).replace(/\\/g, "/");
-    const base = path.basename(fullPath);
-    const ext = path.extname(fullPath).toLowerCase();
-
-    // Collect paths during the existing bounded walk, even for modules that
-    // exhausted their parse allowance. Do not open additional source files.
-    if (paths.size < MAX_FILE_PATHS && isLocationSource(relPath)) paths.add(relPath);
-    // Count eligible names even after both indexes fill. Keep the original
-    // walk limits and do not open any more files or manifests past the cap.
-    const eligible = CODE_EXTENSIONS.has(ext) && !isTestFilePath(relPath);
-    if (eligible) eligibleFiles++;
-    if (rawFiles.length >= MAX_TOTAL_FILES) {
-      if (eligible) skippedByTotalLimit++;
-      return;
-    }
-
-    if (["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "Dockerfile"].includes(base)) {
-      manifests.push(relPath);
-      if (base === "package.json") {
-        try {
-          const modKey = deriveModuleKey(relPath);
-          // Only bind a package.json to a module when it sits at the exact module root
-          if (modKey !== "root" && relPath === `${modKey}/package.json`) {
-            const pkg = JSON.parse(readFileHeadUtf8(fullPath, 64 * 1024)) as { name?: string };
-            if (pkg.name) {
-              packageNameToModule.set(pkg.name, modKey);
-              moduleToPackageName.set(modKey, pkg.name);
-            }
-          }
-        } catch {
-          // ignore invalid json
-        }
-      } else if (base === "go.mod" && relPath === "go.mod") {
-        try {
-          const goMod = readFileHeadUtf8(fullPath, 32 * 1024);
-          const m = goMod.match(/^module\s+(\S+)/m);
-          if (m) goModulePath = m[1].trim();
-        } catch {
-          // ignore
-        }
-      }
-    }
-
-    if (!eligible) return;
-    const modKey = deriveModuleKey(relPath);
-    const curCount = moduleCounts.get(modKey) ?? 0;
-    if (curCount >= MAX_FILES_PER_MODULE) {
-      skippedByModuleLimit++;
-      limitedModules.add(modKey);
-      const extras = modKey === "root" ? extraScripts : moduleScripts;
-      if (extras.length < MAX_EXTRA_ROOT_SCRIPTS && !base.startsWith("_")
-        && /\.[jt]sx?$/.test(ext) && isLocationSource(relPath)) {
-        extras.push({ fullPath, relPath, ext });
-      }
-      return;
-    }
-
-    moduleCounts.set(modKey, curCount + 1);
-    rawFiles.push({ fullPath, relPath, ext });
-  });
 
   const fileSet = new Set(rawFiles.map((f) => f.relPath));
   const files: AnalyzedFile[] = [];
@@ -351,8 +161,7 @@ export function analyzeCodebaseDeep(
   }
   let totalLines = 0;
 
-  // Keep a separate root allowance so nested builds do not displace public entry points.
-  for (const { fullPath, relPath, ext } of [...extraScripts,...moduleScripts].slice(0,MAX_EXTRA_ROOT_SCRIPTS)) {
+  for (const { fullPath, relPath, ext } of supplemental) {
     let source: string;
     try {
       source = readFileHeadUtf8(fullPath, 16 * 1024);
@@ -391,7 +200,7 @@ export function analyzeCodebaseDeep(
 
     files.push({
       relPath: rf.relPath,
-      moduleKey: deriveModuleKey(rf.relPath),
+      moduleKey: deriveAdaptiveModuleKey(rf.relPath),
       ext: rf.ext,
       lines: lineCount,
       exports,
@@ -428,7 +237,7 @@ export function analyzeCodebaseDeep(
 
   for (const f of files) {
     for (const target of f.resolvedImports) {
-      const targetMod = target.startsWith("mod:") ? target.slice(4) : deriveModuleKey(target);
+      const targetMod = target.startsWith("mod:") ? target.slice(4) : deriveAdaptiveModuleKey(target);
       if (!targetMod || targetMod === f.moduleKey || !modMap.has(targetMod)) continue;
       const edgeKey = `${f.moduleKey}\0${targetMod}`;
       const evidence = edgeFiles.get(edgeKey) ?? [];
@@ -594,22 +403,24 @@ export function analyzeCodebaseDeep(
   });
   const executionMermaid = buildExecutionSequenceMermaid(displayed, [...calls.values()], isZh);
 
-  const discoveryComplete = !walk.limitReached && !walk.depthLimitedDirs && !walk.unreadableDirs;
+  const { discoveryComplete, eligibleFiles } = discovery;
   const declarationCounts = Array.from(sourceFiles.values(), file => file.rows.length);
+  // The serialized field order is part of the incremental compilation fingerprint.
   const coverage: AnalysisCoverage = {
     eligibleFiles, analyzedFiles: files.length, discoveryComplete,
     // Truncate instead of rounding nearly complete partial scans up to 100%.
     percent: discoveryComplete && eligibleFiles ? Math.floor(files.length * 1000 / eligibleFiles) / 10 : null,
-    walkLimitReached: walk.limitReached, depthLimitedDirs: walk.depthLimitedDirs, unreadableDirs: walk.unreadableDirs,
-    skippedByTotalLimit, skippedByModuleLimit, limitedModules: limitedModules.size,
+    walkLimitReached: discovery.walkLimitReached,
+    depthLimitedDirs: discovery.depthLimitedDirs,
+    unreadableDirs: discovery.unreadableDirs,
+    skippedByTotalLimit: discovery.skippedByTotalLimit,
+    skippedByModuleLimit: discovery.skippedByModuleLimit,
+    limitedModules: discovery.limitedModules,
     unreadableFiles: rawFiles.length - files.length, truncatedFiles, analyzedModules: modMap.size,
     supplementalFiles: extraFiles.length, declarations: sourceLocations.length, fileOnlyPaths: paths.size,
     omittedDeclarations: declarationCounts.reduce((sum, n) => sum + n, 0) - sourceLocations.length,
     filesAtDeclarationLimit: declarationCounts.filter(n => n === MAX_DECLARATIONS_PER_FILE).length,
-    limits: {
-      totalFiles: MAX_TOTAL_FILES, filesPerModule: MAX_FILES_PER_MODULE, fileBytes: MAX_READ_FILE_BYTES,
-      walkFiles: MAX_WALK_ENTRIES, depth: MAX_WALK_DEPTH,
-    },
+    limits: discovery.limits,
   };
   const renderedSnapshot = [
     `# Deep Codebase Analysis: ${repoName}`,
@@ -655,10 +466,6 @@ export function analyzeCodebaseDeep(
     executionMermaid,
     renderedSnapshot,
   };
-}
-
-function deriveModuleKey(relPath: string): string {
-  return deriveAdaptiveModuleKey(relPath);
 }
 
 /**
@@ -817,449 +624,10 @@ function extractImports(content: string, ext: string): string[] {
   return Array.from(imports);
 }
 
-function resolveImportTargets(
-  fromRelPath: string,
-  ext: string,
-  rawImports: string[],
-  fileSet: Set<string>,
-  packageNameToModule: Map<string, string>,
-  goModulePath: string
-): string[] {
-  const resolved = new Set<string>();
-  const fromDir = path.posix.dirname(fromRelPath);
-
-  for (const imp of rawImports) {
-    if (/^\.(?:[jt]sx?|[mc][jt]s)$/.test(ext)) {
-      if (imp.startsWith(".")) {
-        // Use the same extension mapping as cross-file call resolution.
-        const match = targets(fromRelPath, imp).find((candidate) => fileSet.has(candidate));
-        if (match) resolved.add(match);
-      } else {
-        const name = imp.split("/").slice(0, imp.startsWith("@") ? 2 : 1).join("/");
-        const key = packageNameToModule.get(name);
-        if (key) resolved.add("mod:" + key);
-      }
-      continue;
-    }
-
-    // Python imports (relative .foo or package a.b)
-    if (ext === ".py") {
-      if (imp.startsWith(".")) {
-        const leadingDots = imp.match(/^\.+/)?.[0].length ?? 1;
-        const rest = imp.slice(leadingDots).replace(/\./g, "/");
-        let baseDir = fromDir === "." ? "" : fromDir;
-        for (let k = 1; k < leadingDots; k++) {
-          baseDir = path.posix.dirname(baseDir);
-          if (baseDir === ".") baseDir = "";
-        }
-        const joined = path.posix.normalize(baseDir ? `${baseDir}/${rest}` : rest).replace(/^\/+/, "");
-        const match = [`${joined}.py`, `${joined}/__init__.py`].find((c) => fileSet.has(c));
-        if (match) resolved.add(match);
-      } else {
-        const rel = imp.replace(/\./g, "/");
-        const match = [`${rel}.py`, `${rel}/__init__.py`, `src/${rel}.py`, `src/${rel}/__init__.py`].find((c) =>
-          fileSet.has(c)
-        );
-        if (match) resolved.add(match);
-      }
-      continue;
-    }
-
-    // Rust crate::foo::bar imports
-    if (ext === ".rs" && imp.startsWith("crate::")) {
-      const segs = imp.slice("crate::".length).split("::").filter(Boolean);
-      for (let len = segs.length; len >= 1; len--) {
-        const rel = segs.slice(0, len).join("/");
-        const match = [`src/${rel}.rs`, `src/${rel}/mod.rs`, `${rel}.rs`, `${rel}/mod.rs`].find((c) =>
-          fileSet.has(c)
-        );
-        if (match) {
-          resolved.add(match);
-          break;
-        }
-      }
-      continue;
-    }
-
-    // Go internal module imports (matched via go.mod module path)
-    if (ext === ".go" && goModulePath && imp.startsWith(`${goModulePath}/`)) {
-      const subDir = imp.slice(goModulePath.length + 1);
-      const targetMod = deriveModuleKey(`${subDir}/main.go`);
-      if (targetMod) resolved.add(`mod:${targetMod}`);
-      continue;
-    }
-
-    // C/C++ local #include "foo/bar.h"
-    if ([".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"].includes(ext)) {
-      const relCand = path.posix.normalize(path.posix.join(fromDir, imp));
-      const directCand = [relCand, imp, `include/${imp}`, `src/${imp}`].find((c) => fileSet.has(c));
-      if (directCand) resolved.add(directCand);
-      continue;
-    }
-
-    // Ruby require_relative "foo/bar"
-    if (ext === ".rb") {
-      const joined = path.posix.normalize(path.posix.join(fromDir, imp));
-      const match = [joined, `${joined}.rb`].find((c) => fileSet.has(c));
-      if (match) resolved.add(match);
-      continue;
-    }
-
-    // Java / Kotlin / Scala package imports matched by trailing path segments
-    if ([".java", ".kt", ".kts", ".scala"].includes(ext)) {
-      const asPath = imp.replace(/\./g, "/");
-      const suffix = `${asPath}${ext}`;
-      for (const candidate of fileSet) {
-        if (candidate.endsWith(`/${suffix}`) || candidate === suffix) {
-          resolved.add(candidate);
-          break;
-        }
-      }
-      continue;
-    }
-
-    // PHP PSR-4 namespace imports (`App\Services\Billing`)
-    if (ext === ".php") {
-      const parts = imp.replace(/^\\+/, "").split("\\");
-      const tail = `${parts.slice(-2).join("/")}.php`;
-      for (const candidate of fileSet) {
-        if (candidate.endsWith(`/${tail}`) || candidate === tail) {
-          resolved.add(candidate);
-          break;
-        }
-      }
-    }
-  }
-  return Array.from(resolved);
-}
-
-function computePageRank(files: AnalyzedFile[]): void {
-  const n = files.length;
-  if (n === 0) return;
-  const idxMap = new Map(files.map((f, i) => [f.relPath, i]));
-  // Map module keys to their primary entrypoint file index so cross-package "mod:<key>" edges boost PageRank
-  const modEntryIdx = new Map<string, number>();
-  files.forEach((f, i) => {
-    const existing = modEntryIdx.get(f.moduleKey);
-    const isEntry = /(index|main|lib|mod|server|app|cli|vault)\.[a-z]+$/i.test(f.relPath);
-    if (existing === undefined || isEntry) {
-      modEntryIdx.set(f.moduleKey, i);
-    }
-  });
-
-  const incoming: number[][] = Array.from({ length: n }, () => []);
-  const outDegree = new Int32Array(n);
-
-  files.forEach((f, i) => {
-    for (const target of f.resolvedImports) {
-      const j = target.startsWith("mod:") ? modEntryIdx.get(target.slice(4)) : idxMap.get(target);
-      if (j !== undefined && j !== i) {
-        incoming[j].push(i);
-        outDegree[i]++;
-      }
-    }
-  });
-
-  let pr = new Float64Array(n).fill(1 / n);
-  const damping = 0.85;
-
-  for (let iter = 0; iter < 18; iter++) {
-    const next = new Float64Array(n).fill((1 - damping) / n);
-    for (let j = 0; j < n; j++) {
-      let sum = 0;
-      for (const src of incoming[j]) {
-        sum += pr[src] / Math.max(1, outDegree[src]);
-      }
-      next[j] += damping * sum;
-    }
-    pr = next;
-  }
-
-  // Scale to intuitive 0.1 - 10.0 centrality score, lightly favoring entrypoints & rich symbol hubs
-  const maxPr = Math.max(...pr, 0.0001);
-  files.forEach((f, i) => {
-    const symbolBoost = Math.min(0.35, f.exports.length * 0.03);
-    const routeBoost = Math.min(0.3, f.routes.length * 0.05);
-    f.pageRank = Number((((pr[i] / maxPr) * 1.0 + symbolBoost + routeBoost) * 10).toFixed(3));
-  });
-}
-
-function safeMermaidId(prefix: string, raw: string): string {
-  const slug = raw.replace(/[^A-Za-z0-9]/g, "_").slice(0, 28) || "node";
-  const hash = createHash("sha256").update(raw).digest("hex").slice(0, 6);
-  return `${prefix}_${slug}_${hash}`;
-}
-
-function escapeMermaidLabel(raw: string): string {
-  return raw
-    .replace(/\r?\n/g, " ")
-    .replace(/"/g, "'")
-    .replace(/[`#;<>]/g, "")
-    .trim();
-}
-
-function escapeMermaidParticipant(raw: string): string {
-  return raw
-    .replace(/\r?\n/g, " ")
-    .replace(/(?:-->|->>|;|#|:|")/g, " ")
-    .replace(/\s+/g, " ")
-    .trim() || "Module";
-}
-
-function buildArchitectureMermaid(
-  repoName: string,
-  modules: AnalyzedModule[],
-  edges: Array<{ from: string; to: string; weight: number }>,
-  isZh = false
-): string {
-  const topMods = modules.slice(0, MAX_TOPOLOGY_MODULES);
-  const modSet = new Set(topMods.map((m) => m.key));
-  const lines = [
-    "flowchart TD",
-    `  subgraph Repo["${escapeMermaidLabel(repoName)} ${isZh ? "架构拓扑" : "Architecture"}"]`,
-  ];
-
-  if (topMods.length === 0) {
-    lines.push(isZh ? '    Empty["未识别到源码模块"]' : '    Empty["No recognized source modules"]');
-  } else {
-    for (const m of topMods) {
-      const id = safeMermaidId("mod", m.key);
-      const fileLabel = isZh ? `${m.fileCount} 个文件` : m.fileCount === 1 ? "1 file" : `${m.fileCount} files`;
-      const label = m.packageName
-        ? `${m.key} (${m.packageName}) · ${fileLabel}`
-        : `${m.key} · ${fileLabel}`;
-      lines.push(`    ${id}["${escapeMermaidLabel(label)}"]`);
-    }
-  }
-  lines.push("  end");
-
-  const validEdges = edges.filter((e) => modSet.has(e.from) && modSet.has(e.to));
-  for (const e of validEdges.slice(0, 18)) {
-    const label = e.weight > 1 ? (isZh ? `|${e.weight} 次引用|` : `|${e.weight} imports|`) : "";
-    lines.push(`  ${safeMermaidId("mod", e.from)} -->${label} ${safeMermaidId("mod", e.to)}`);
-  }
-  return lines.join("\n");
-}
-
-interface ModuleCall {
-  from: string;
-  to: string;
-  file: string;
-  line: number;
-}
-
-function buildExecutionSequenceMermaid(modules: AnalyzedModule[], calls: ModuleCall[], isZh: boolean): string {
-  if (!modules.length) return "";
-  const lines = ["sequenceDiagram"];
-  for (const m of modules) {
-    lines.push(`  participant ${safeMermaidId("mod", m.key)} as ${escapeMermaidParticipant(m.packageName || m.key)}`);
-  }
-  const note = calls.length
-    ? isZh ? "静态调用点，排列顺序不代表执行顺序" : "Static call sites, no runtime order inferred"
-    : isZh ? "未在所示模块之间解析到跨模块调用" : "No cross-module calls resolved among the displayed modules";
-  const first = safeMermaidId("mod", modules[0].key);
-  const last = safeMermaidId("mod", modules[modules.length - 1].key);
-  lines.push(`  Note over ${first === last ? first : first + "," + last}: ${note}`);
-  for (const { from, to, file, line } of calls.slice(0, 6)) {
-    const site = escapeMermaidLabel(file).replace(/:/g, " ");
-    lines.push(`  ${safeMermaidId("mod", from)}->>${safeMermaidId("mod", to)}: ${site}:${line}`);
-  }
-  return lines.join("\n");
-}
-
-function buildModuleMermaid(
-  modKey: string,
-  topFiles: AnalyzedFile[],
-  dependsOn: string[],
-  dependedBy: string[],
-  isZh = false
-): string {
-  const lines = ["flowchart LR"];
-  const centerId = safeMermaidId("mod", modKey);
-  lines.push(`  ${centerId}["${isZh ? "模块" : "Module"}: ${escapeMermaidLabel(modKey)}"]`);
-
-  for (const caller of dependedBy.slice(0, 4)) {
-    lines.push(`  ${safeMermaidId("in", caller)}["${escapeMermaidLabel(caller)}"] --> ${centerId}`);
-  }
-  for (const dep of dependsOn.slice(0, 4)) {
-    lines.push(`  ${centerId} --> ${safeMermaidId("out", dep)}["${escapeMermaidLabel(dep)}"]`);
-  }
-  for (const f of topFiles.slice(0, 4)) {
-    const base = path.posix.basename(f.relPath);
-    const unit = isZh ? `${f.lines}行` : `${f.lines}L`;
-    lines.push(`  ${centerId} -.-> ${safeMermaidId("file", f.relPath)}["${escapeMermaidLabel(base)} (${unit})"]`);
-  }
-  return lines.join("\n");
-}
-
-function extractQuickStartFromReadme(readme: string): string {
-  const lines = readme.split(/\r?\n/);
-  const headingRe =
-    /^(#{1,3})\s+.*?(?:quick\s*start|getting\s*started|install|usage|running|how\s+to\s+run|快速开始|启动|安装)/i;
-  const anyHeadingRe = /^(#{1,3})\s+/;
-  const sections: string[] = [];
-
-  let inFence = false;
-  let capturingLevel = 0;
-  let buffer: string[] = [];
-
-  const flush = () => {
-    const text = buffer.join("\n").trim();
-    if (text) sections.push(text);
-    buffer = [];
-    capturingLevel = 0;
-  };
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (/^(?:```|~~~)/.test(trimmed)) {
-      inFence = !inFence;
-      if (capturingLevel > 0) buffer.push(line);
-      continue;
-    }
-
-    if (!inFence) {
-      const hMatch = line.match(anyHeadingRe);
-      if (hMatch) {
-        const level = hMatch[1].length;
-        if (capturingLevel > 0 && level <= capturingLevel) {
-          flush();
-          if (sections.length >= 2) break;
-        }
-        if (capturingLevel === 0 && headingRe.test(line)) {
-          capturingLevel = level;
-          buffer.push(line);
-          continue;
-        }
-      }
-    }
-
-    if (capturingLevel > 0) {
-      buffer.push(line);
-    }
-  }
-  if (capturingLevel > 0 && sections.length < 2) flush();
-
-  if (sections.length > 0) {
-    return sections.join("\n\n").slice(0, 2800).trim();
-  }
-
-  // Fallback: capture first 2 fenced shell/bash code blocks (CRLF-safe)
-  const codeBlocks = Array.from(readme.matchAll(/```(?:bash|sh|zsh|shell|console)?\r?\n([\s\S]*?)```/gi))
-    .slice(0, 2)
-    .map((m) => "```bash\n" + m[1].trim() + "\n```");
-  return codeBlocks.join("\n\n").slice(0, 1800);
-}
-
-/**
- * Extracts a clean, human-readable project overview from README.md (stripping HTML banners,
- * badge bars, and nav link rows) so "What is <project>?" queries get grounded answers.
- */
-function extractOverviewFromReadme(readme: string): string {
-  // Strip HTML comments and centered badge/banner blocks before parsing prose
-  const stripped = readme
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(?:p|div|picture|figure)\b[^>]*>[\s\S]*?<\/(?:p|div|picture|figure)>/gi, "")
-    .replace(/<(?:img|br|hr|source)\b[^>]*\/?>/gi, "");
-
-  const lines = stripped.split(/\r?\n/);
-  const introParagraphs: string[] = [];
-  let tagline = "";
-  let inFence = false;
-  let currentPara: string[] = [];
-
-  const flushPara = () => {
-    const joined = currentPara.join(" ").replace(/\s+/g, " ").trim();
-    currentPara = [];
-    if (!joined || joined.length < 24) return;
-    // Skip badge-only or link-bar lines like "[Website](...) · [Docs](...)"
-    if (/^(\[!?\[[^\]]*\]\([^)]*\)\]\([^)]*\)\s*)+$/.test(joined)) return;
-    if (/^(?:\[[^\]]+\]\([^)]+\)\s*[·|•\-]\s*){2,}/.test(joined)) return;
-    introParagraphs.push(joined);
-  };
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (/^(`{3,}|~{3,})/.test(trimmed)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    if (/^#\s+/.test(trimmed) && !tagline) {
-      tagline = trimmed.replace(/^#\s+/, "").trim();
-      continue;
-    }
-    if (/^##\s+/.test(trimmed)) {
-      flushPara();
-      if (introParagraphs.length > 0) break;
-      // If no intro before the first H2, check if this H2 is itself an Overview/About/Intro section
-      if (!/^##\s+.*(overview|about|intro|what is|why |features|简介|概述|是什么|特性)/i.test(trimmed)) {
-        break;
-      }
-      continue;
-    }
-    if (!trimmed) {
-      flushPara();
-      if (introParagraphs.length >= 2) break;
-      continue;
-    }
-    if (trimmed.startsWith("<") && trimmed.endsWith(">")) continue;
-    currentPara.push(trimmed);
-  }
-  flushPara();
-
-  if (introParagraphs.length === 0) {
-    return tagline.slice(0, 300);
-  }
-  const combined = introParagraphs.slice(0, 2).join("\n\n").trim();
-  if (combined.length <= 1500) return combined;
-  const cut = combined.slice(0, 1500);
-  const lastStop = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("。"), cut.lastIndexOf("\n"));
-  return (lastStop > 400 ? cut.slice(0, lastStop + 1) : cut).trim();
-}
-
 function buildCompactExcerpt(content: string, maxChars: number): string {
   const lines = content.split(/\r?\n/);
   // Keep imports + top declarations/comments up to maxChars
   return lines.slice(0, 75).join("\n").slice(0, maxChars);
-}
-
-function walkFilesStratified(dir: string, visitor: (filePath: string) => void) {
-  const walk = { visited: 0, limitReached: false, depthLimitedDirs: 0, unreadableDirs: 0 };
-  const tierFor = (name: string) =>
-    TIER0_CORE_ROOTS.has(name) ? 0 : TIER1_EXTENSION_ROOTS.has(name) ? 1 : name.startsWith(".") ? 3 : 2;
-
-  function visit(folder: string, depth: number) {
-    if (depth > MAX_WALK_DEPTH) {
-      walk.depthLimitedDirs++;
-      return;
-    }
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(folder, { withFileTypes: true });
-    } catch {
-      walk.unreadableDirs++;
-      return;
-    }
-    // Preserve the priority of production roots and the order within each root.
-    if (!depth) entries.sort((a, b) => tierFor(a.name) - tierFor(b.name) || a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (entry.name.startsWith(".") && entry.name !== ".github") continue;
-      if (IGNORED_DIRS.has(entry.name) || entry.isSymbolicLink()) continue;
-      if (walk.visited >= MAX_WALK_ENTRIES) {
-        walk.limitReached = true;
-        return;
-      }
-      const full = path.join(folder, entry.name);
-      if (entry.isDirectory()) visit(full, depth + 1);
-      else if (entry.isFile()) {
-        walk.visited++;
-        visitor(full);
-      }
-    }
-  }
-  visit(dir, 0);
-  return walk;
 }
 
 export interface GitDiffDriftReport {
@@ -1334,13 +702,13 @@ export function analyzeGitDiffDrift(
   const relevantFiles = changedFiles.filter((rel) => {
     const norm = rel.replace(/\\/g, "/");
     const segs = norm.split("/");
-    if (segs.some((s) => IGNORED_DIRS.has(s) || s === ".wiki" || s === ".kolv")) return false;
+    if (segs.some((s) => IGNORED_DIRS.has(s))) return false;
     return !isNonProductionFile(norm);
   });
 
   const modMap = new Map<string, string[]>();
   for (const rel of relevantFiles) {
-    const modKey = deriveModuleKey(rel.replace(/\\/g, "/"));
+    const modKey = deriveAdaptiveModuleKey(rel.replace(/\\/g, "/"));
     const list = modMap.get(modKey) ?? [];
     list.push(rel);
     modMap.set(modKey, list);

@@ -263,3 +263,55 @@ test("local review compares later claims, scopes negation and compares like-for-
     "~~~text\n" + claim.replace("three", "five") + "\n~~~",
   ]) assert.deepEqual(check(text), [], text);
 });
+
+test("a document and a source index sharing a slug retain separate pages and stable citations", async t => {
+  const { vault, source } = fixture(t);
+  const note = path.join(path.dirname(source), "sample-source-locations.md");
+  fs.writeFileSync(note, "# Reference\n\nA literal pipe | must stay inside the citation excerpt.");
+  fs.writeFileSync(path.join(source, "app.ts"), "export function checkout() { return 42; }");
+  const inputs = [{ kind: "path" as const, value: note }, { kind: "codebase" as const, value: source }];
+  const run = () => vault.compile(inputs, { autoMergeClean: true, runtime: { provider: "local-heuristic" } });
+  await run();
+  const doc = vault.getPage("sample-source-locations")!;
+  const index = vault.getPage("sample-source-locations-2")!;
+  assert.match(doc.body, /A literal pipe/);
+  assert.match(doc.citations[0].excerpt, /pipe \/ must stay/);
+  assert.match(index.body, /app\.ts:1.*checkout/);
+  assert.deepEqual(index.sources, [source]);
+  assert.equal((await run()).skippedSources, 2);
+  assert.equal(vault.getPage(doc.slug)!.rawMarkdown, doc.rawMarkdown);
+  assert.equal(vault.getPage(index.slug)!.rawMarkdown, index.rawMarkdown);
+});
+
+test("public session discovery and distillation pair local Claude and Codex records without publishing them", async t => {
+  const { vault, source } = fixture(t);
+  const { discoverAgentSessions, distillAgentSessions } = await import("./index.js");
+  t.mock.method(os, "homedir", () => source);
+  const claude = path.join(source, ".claude/projects/shop/one.jsonl");
+  const codex = path.join(source, ".codex/sessions/two.jsonl");
+  const write = (file: string, entries: unknown[]) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, entries.map(e => JSON.stringify(e)).join("\n") + "\n{incomplete");
+  };
+  write(claude, [
+    { type: "user", message: { content: "Always check the shipping threshold before deployment." } },
+    { type: "assistant", message: { content: "The regression should include the exact value at the lower boundary." } },
+  ]);
+  const message = (role: string, text: string) => ({
+    type: "response_item", payload: { type: "message", role, content: [{ type: "text", text }] },
+  });
+  write(codex, [
+    { type: "session_meta", payload: { cwd: "/example/payments" } },
+    message("user", "How do we fix the duplicate invoice bug?"),
+    message("assistant", "Reuse the invoice key when retrying a delayed payment."),
+  ]);
+  const sessions = discoverAgentSessions();
+  assert.deepEqual(sessions.map(s => s.harness).sort(), ["claude-code", "codex"]);
+  assert.equal(sessions.find(s => s.harness === "codex")?.project, "payments");
+  const result = await distillAgentSessions(vault, sessions.map(s => s.path), { runtime: { provider: "local-heuristic" } });
+  assert.equal(result.extractedSignals, 2);
+  assert.equal(result.proposal?.status, "pending");
+  assert.match(result.proposal!.newContent, /lower boundary/);
+  assert.match(result.proposal!.newContent, /invoice key/);
+  assert.equal(vault.listPages().length, 0);
+});
