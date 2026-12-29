@@ -1,65 +1,50 @@
-<div align="center">
+# Kolv · 给编程助手的可验证记忆
 
-<a href="#快速开始30-秒上手">
-  <img src="./assets/hero-banner.svg" alt="Kolv — 本地优先 AI 知识编译器与全场景共享外脑" width="100%" />
-</a>
-
-<br />
+Kolv 让编程助手记住通过回归测试的修复。当关联的代码发生变化，它会暂停推荐旧经验，直到原测试再次通过、你重新审核。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](./LICENSE)
 [![Node.js >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![MCP 原生支持](https://img.shields.io/badge/MCP-8%20工具%20%7C%20Claude%20%C2%B7%20Cursor%20%C2%B7%20Codex-c084fc?style=flat-square)](./packages/mcp)
-[![Obsidian 100% 兼容](https://img.shields.io/badge/Obsidian-100%25%20纯%20Markdown-a78bfa?style=flat-square)](./packages/core)
-[![零 Docker](https://img.shields.io/badge/零%20Docker-内置%20node%3Asqlite-38bdf8?style=flat-square)](#系统架构)
 
 [English](./README.md) · **简体中文** · [查看 Kolv 生成的源码地图](docs/code-map.md) · [Wiki 同步与审核](docs/wiki-sync.md#中文说明)
 
-### 本地优先 AI 知识编译器 · 私有版 DeepWiki · 给所有 AI 用的共享外脑
+## 试一试，改一个字符会发生什么？
 
-把散乱的 PDF、网页、Obsidian 笔记、私有代码库与本机 AI 对话记录**持续编译成 100% 兼容 Obsidian 的纯 Markdown 活百科**——内置**原地生长知识图谱**、**Git 风格矛盾 Diff 审核门禁**、**行号级原文溯源直读**、**随代码变化自动失效的经验校验**，并支持**一键带给任意 AI 使用**（ChatGPT / Claude / 豆包 / Gemini 上下文打包 + Claude Code / Cursor / Codex 自动接入 MCP）。默认本地运行，无需 Docker 和外置数据库。
+商店规定**满 50 美元包邮**。你在一次会话里修好边界条件，审核通过后，下一个接入同一知识库的助手就能查到这条经验。后来有人把 `policy.js` 中的 `>= 50` 改成了 `> 50`。虽然入口函数 `freeShipping` 一行没改，Kolv 仍能沿着已识别的调用关系发现变化。
 
-</div>
+<a id="快速开始30-秒上手"></a>
 
----
+## 快速开始
 
-<p align="center">
-  <img src="./assets/demo-tour.gif" alt="Kolv 15 秒实机演示 — 知识图谱、DeepWiki 行号级溯源、矛盾 Diff 审核、溯源问答、使用与连接 AI" width="100%" />
-</p>
-
----
-
-## 为什么做 Kolv？
-
-> **建完却喂不给 AI 的笔记库终究沦为“电子松鼠仓”；私有代码不敢传云端 DeepWiki；`CLAUDE.md` 代码一改就过期；传统切块 RAG 把新旧冲突文档混在一起胡说；Agent 记忆还在引用代码早已改掉的规则。**
-
-- **100% 本地的私有版 DeepWiki 与多源编译器**：支持 PDF、文件夹、Markdown/Obsidian 笔记、网页、GitHub PR、B站/YouTube 视频、本地 Git 仓库与本机 Claude Code / Codex 历史对话（自动脱敏 API Key、中英文密码与服务器 IP），生成按 PageRank 排序的架构百科与 Mermaid 依赖图。
-- **全场景「使用与连接 AI」出口**：
-  - **写方案 / 做研究 / 网页版 AI 用户**：按当前任务与 Token 预算一键生成高密度 **Context Pack**（比全库直塞节省 85%–99% 上下文），一键复制粘给 ChatGPT / Claude / 豆包 / Gemini 直接用；
-  - **编程 AI 用户**：弹窗内选项目文件夹一键自动写入 `.mcp.json` / `.cursor/mcp.json` 与托管规则块（`CLAUDE.md` / `.cursor/rules/kolv-memory.mdc` / `AGENTS.md`），绝不覆盖你手写的已有规则。
-- **Git 风格矛盾 Diff 门禁与防腐烂检测**：无冲突更新自动合入，遇到新旧观点/架构冲突自动拦截进 **Diff 审核箱**，红绿对比人工拍板并提交 Git 快照；`kolv drift` 将 `git diff` 精准映射到受影响的过时词条。
-- **交互式行号级原文溯源（Citation Pinning）**：正文悬浮 `[^1]` 即看原文摘要，点击高亮对应溯源卡片，点 **`查看原文上下文`** 直接在卡片内展开带行号的真实本地源码片段并可一键在访达/资源管理器定位。
-- **会随代码自动失效的经验校验**：可选的 `kolv learn` / `kolv recheck` 用 SHA-256 将已审核经验绑定到回归测试、目标函数与静态解析的跨文件调用——底层代码一变即自动暂停复用，直到重新验证通过。
-- **零锁定、零外置数据库**：纯 Markdown 为唯一事实源 + Node 22 内置 `node:sqlite`（FTS5 + 384 维本地/神经向量 RRF + 1-hop 图谱）；`@kolv/core` 运行时共 **7 个纯 JS 依赖**（`unpdf`、`typescript` 与 5 个 `@lezer/*` 解析器），无需任何原生 C++ 编译。
-
----
-
-## 快速开始（30 秒上手）
-
-> 环境要求：**Node.js >= 22.13**（原生免 Flag 内置 `node:sqlite`，无需 Docker，无需 C++ 编译）。
-> 如果当前 Node 构建未包含 SQLite FTS5，Kolv 会自动降级为子串匹配 + 向量检索。
-
-### 1. 启动可视化工作台，体验内置演示库
+使用 Node.js 22.13 或更高版本和 pnpm 9。装好依赖后，演示可离线运行，无需 API Key 或 Docker。
 
 ```bash
 git clone https://github.com/zhangguiping-xydt/kolv.git
 cd kolv
-pnpm install --frozen-lockfile  # 使用 pnpm 9
+pnpm install --frozen-lockfile
 pnpm build
-pnpm serve
-# ➜ 浏览器打开 http://127.0.0.1:4789（内置 2 套中英双语交互演示库，无需任何 API Key）
+pnpm demo --zh
 ```
 
-打开网页后即可直接拖入本地文件夹、PDF 或网页链接，在审核箱处理矛盾 Diff、带行号溯源提问、一键复制 **Context Pack** 给 ChatGPT / Claude / 豆包 / Gemini，或一键接入本地代码仓库。
+演示在临时目录创建商店项目和知识库，实际运行 CLI 与一条 Node.js 回归测试。脚本只在演示库里模拟两次人工批准，结束后删除临时目录。
+
+| 发生的变化 | `kolv recall` 召回的经验数 |
+|---|---:|
+| `learn` 运行测试，生成待审核提案 | 0 |
+| `review` 批准经验 | 1 |
+| 被调用函数改为 `total > 50` | 0 |
+| `recheck` 重跑原测试，50 美元用例失败 | 0 |
+| 修复为 `50 <= total`，原测试通过，等待复审 | 0 |
+| 再次批准，恢复推荐 | 1 |
+
+查询只核对已绑定的证据。请仅在可信项目中主动运行 `learn` 和 `recheck`。[查看演示源码](scripts/lesson-demo.mjs) · [了解验证范围与限制](docs/lesson-revalidation.md)
+
+## 用在自己的项目里
+
+### 1. 打开可视化工作台
+
+在构建后的仓库根目录运行 `pnpm serve`，打开 [本地工作台](http://127.0.0.1:4789)。可先体验内置的中英文知识库，再导入代码、Markdown、PDF 或网页，查看架构图、核对行号引用、审核冲突，或导出带 Token 预算的上下文包。
+
+知识页保存在本地 Markdown 文件中，可用 Obsidian 阅读。索引使用 Node.js 内置 SQLite。缺少 FTS5 时会回退到子串与向量检索。
 
 ### 2. 一键接入本地代码库与编程 AI
 
@@ -91,6 +76,10 @@ node packages/cli/dist/index.js drift /path/to/project
 ---
 
 ## 真实界面实拍
+
+<p align="center">
+  <img src="./assets/demo-tour.gif" alt="Kolv 15 秒实机演示 — 知识图谱、DeepWiki 行号级溯源、矛盾 Diff 审核、溯源问答、使用与连接 AI" width="100%" />
+</p>
 
 | DeepWiki 活架构 + Mermaid + 行号级原文溯源 | Git 风格矛盾冲突检测与 Diff 审核箱 |
 | :---: | :---: |

@@ -1,65 +1,50 @@
-<div align="center">
+# Kolv · Verifiable memory for coding agents
 
-<a href="#quick-start-30-seconds">
-  <img src="./assets/hero-banner.svg" alt="Kolv — Local-First AI Knowledge Compiler & Shared MCP Brain" width="100%" />
-</a>
-
-<br />
+Kolv helps coding agents remember fixes backed by passing tests. When the code behind a fix changes, Kolv withholds the advice until the original test passes again and you approve the update.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](./LICENSE)
 [![Node.js >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![MCP Native](https://img.shields.io/badge/MCP-8%20Tools%20%7C%20Claude%20%C2%B7%20Cursor%20%C2%B7%20Codex-c084fc?style=flat-square)](./packages/mcp)
-[![Obsidian 100% Compatible](https://img.shields.io/badge/Obsidian-100%25%20Plain%20Markdown-a78bfa?style=flat-square)](./packages/core)
-[![Zero Docker](https://img.shields.io/badge/Zero%20Docker-Built--in%20node%3Asqlite-38bdf8?style=flat-square)](#architecture)
 
 **English** · [简体中文](./README_zh.md) · [Explore Kolv's code map](docs/code-map.md) · [How wiki updates work](docs/wiki-sync.md)
 
-### Local-First AI Knowledge Compiler · Private DeepWiki · Shared Brain for Every AI
+## What happens when one character changes?
 
-Turn messy PDFs, web pages, Obsidian notes, Git codebases, and local AI sessions into a **living, Obsidian-compatible Markdown Wiki** with **live-growing Knowledge Graphs**, **Git-style Contradiction Diff Review**, **line-level Citation Pinning**, **code-bound lessons that expire when code changes**, and **1-click export to every AI** (Context Packs for ChatGPT / Claude / Gemini / Doubao + native MCP for Claude Code / Cursor / Codex). Local-first by default; zero Docker required.
+A shop offers **free shipping on orders of $50 or more**. You fix the boundary case and approve the lesson. Another agent connected to the same vault can now recall it. Later, someone changes `>= 50` to `> 50` in `policy.js`. The entry point `freeShipping` hasn't changed, but Kolv follows the recorded call to the helper and stops recommending the old rule.
 
-</div>
+<a id="quick-start-30-seconds"></a>
 
----
+## Quick start
 
-<p align="center">
-  <img src="./assets/demo-tour.gif" alt="Kolv 15-Second Tour — Knowledge Graph, DeepWiki + Citation Pinning, Contradiction Diff Gate, Grounded Q&A, and Use & Connect AI" width="100%" />
-</p>
-
----
-
-## Why Kolv?
-
-> **Notes you never connect to your AI turn into a graveyard. Private repos can't go to cloud DeepWiki. `CLAUDE.md` rots after every sprint. Stateless RAG blends outdated docs with new ones, and agent memory keeps quoting rules the code has already broken.**
-
-- **100% Local Multi-Source Compiler & Private DeepWiki**: Drag in PDFs, folders, Markdown/Obsidian notes, web pages, GitHub PRs, YouTube/Bilibili videos, local Git repos, or Claude Code / Codex chat logs (automatically redacting API keys, passwords, and server IPs) to compile clean, linked Markdown pages with PageRank reading paths and Mermaid architecture diagrams.
-- **Use Your Knowledge Everywhere (`Use & Connect AI`)**:
-  - **For any chat AI (writing, research, planning)**: Assemble a token-budgeted **Context Pack** (cutting up to 85%–99% context bloat) and copy it in 1 click into ChatGPT, Claude, Gemini, or Doubao.
-  - **For coding agents**: **Auto-Attach Project** configures MCP and managed rules for Claude Code, Cursor, and Codex without overwriting your hand-written instructions.
-- **Git-Style Contradiction & Drift Gate**: Clean updates auto-merge into your wiki; conflicting claims pause in the **Diff Review Inbox** with side-by-side contradiction cards and one-click Git snapshots. `kolv drift` maps `git diff` straight to stale wiki pages.
-- **Interactive Line-Level Citation Pinning**: Hover inline `[^1]` badges for instant evidence previews, click to pin the matching source card, and expand **Peek source** to inspect real line-numbered local source files right inside the UI.
-- **Code-Bound Lessons That Expire Automatically**: Optional `kolv learn` / `kolv recheck` bind reviewed lessons by SHA-256 to a passing regression test, target functions, and statically resolved cross-file calls—automatically withholding stale advice as soon as the underlying code changes.
-- **Zero Lock-In, Zero External DBs**: Plain Markdown files as the single source of truth + Node 22 built-in `node:sqlite` (FTS5 + 384d / neural vector RRF + 1-hop graph). `@kolv/core` has **7 runtime dependencies** (`unpdf`, `typescript`, and five `@lezer/*` parsers), with zero native C++ builds.
-
----
-
-## Quick Start (30 Seconds)
-
-> Requires **Node.js >= 22.13** (built-in unflagged `node:sqlite` — zero Docker, zero native builds).
-> If the Node build lacks SQLite FTS5, Kolv automatically falls back to substring matching + vector search.
-
-### 1. Launch Visual Studio & Explore Built-in Demo Vaults
+Use Node.js 22.13 or later and pnpm 9. Once dependencies are installed, the demo runs offline without an API key or Docker.
 
 ```bash
 git clone https://github.com/zhangguiping-xydt/kolv.git
 cd kolv
-pnpm install --frozen-lockfile  # pnpm 9
+pnpm install --frozen-lockfile
 pnpm build
-pnpm serve
-# ➜ Open http://127.0.0.1:4789 (2 interactive EN/ZH demo vaults included, zero API key required)
+pnpm demo
 ```
 
-From the browser UI you can immediately drag in local folders, PDFs, or URLs, review conflicting diffs, ask cited questions, copy a token-budgeted **Context Pack** for ChatGPT / Claude / Gemini / Doubao, or 1-click connect a project via MCP.
+The demo creates a temporary shop and vault, runs the real CLI and a Node.js regression test, and simulates both approvals only in that vault. It removes the temporary directory on exit.
+
+| What changes | Lessons returned by `kolv recall` |
+|---|---:|
+| `learn` runs the passing test and proposes a lesson | 0 |
+| `review` approves the lesson | 1 |
+| The helper changes to `total > 50` | 0 |
+| `recheck` reruns the original test and the $50 case fails | 0 |
+| The fix `50 <= total` passes the test and awaits review | 0 |
+| A second approval restores the lesson | 1 |
+
+Recall checks the recorded evidence without running tests. Run `learn` and `recheck` only in a trusted project. [Read the demo](scripts/lesson-demo.mjs) · [See what verification covers](docs/lesson-revalidation.md)
+
+## Use Kolv on your project
+
+### 1. Open the visual workspace
+
+Run `pnpm serve` from the built checkout and open [Kolv Studio](http://127.0.0.1:4789). Explore the English and Chinese sample vaults or import code, Markdown, PDFs and web pages. Follow the architecture graph, inspect line citations, review conflicting changes or copy a context pack with a token budget.
+
+Pages live in local Markdown files you can read in Obsidian. The index uses Node’s built-in SQLite and falls back to substring and vector search when FTS5 is unavailable.
 
 ### 2. Attach a Local Codebase to Your Coding AI
 
@@ -91,6 +76,10 @@ For teams and coding agents that also want executable lesson revalidation and ca
 ---
 
 ## Visual Tour (Real App Screenshots)
+
+<p align="center">
+  <img src="./assets/demo-tour.gif" alt="Kolv 15-Second Tour — Knowledge Graph, DeepWiki + Citation Pinning, Contradiction Diff Gate, Grounded Q&A, and Use & Connect AI" width="100%" />
+</p>
 
 | DeepWiki + Mermaid + Line-Level Citation Pinning | Git-Style Contradiction Diff Review Gate |
 | :---: | :---: |
