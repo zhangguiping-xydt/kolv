@@ -183,6 +183,7 @@ export function parseFrontmatter(raw: string): ParsedMarkdown {
   return {
     meta: {
       title: typeof meta.title === "string" ? meta.title : undefined,
+      fileMetrics: typeof meta.fileMetrics === "string" ? meta.fileMetrics : undefined,
       sourceRevision: typeof meta.sourceRevision === "string" && /^(?:[a-f0-9]{16}|[a-f0-9]{64})$/.test(meta.sourceRevision)
         ? meta.sourceRevision : undefined,
       category: typeof meta.category === "string" ? meta.category : undefined,
@@ -275,6 +276,7 @@ function yamlEscape(s: string): string {
 export function serializeMarkdown(meta: WikiPageMeta, body: string): string {
   const lines = [
     "---",
+    ...(meta.fileMetrics ? ["fileMetrics: " + yamlEscape(meta.fileMetrics)] : []),
     ...(meta.sourceRevision ? ["sourceRevision: " + yamlEscape(meta.sourceRevision)] : []),
     `title: ${yamlEscape(meta.title)}`,
     `category: ${yamlEscape(meta.category)}`,

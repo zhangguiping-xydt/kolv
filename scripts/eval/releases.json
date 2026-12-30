@@ -1,0 +1,32 @@
+{
+  "pydash": {
+    "version": "8.0.5",
+    "url": "https://files.pythonhosted.org/packages/2f/24/91c037f47e434172c2112d65c00c84d475a6715425e3315ba2cbb7a87e66/pydash-8.0.5.tar.gz",
+    "sha256": "7cc44ebfe5d362f4f5f06c74c8684143c5ac481376b059ff02570705523f9e2e"
+  },
+  "urllib3": {
+    "version": "2.4.0",
+    "url": "https://files.pythonhosted.org/packages/8a/78/16493d9c386d8e60e442a35feac5e00f0913c0f4b7c217c11e8ec2ff53e0/urllib3-2.4.0.tar.gz",
+    "sha256": "414bc6535b787febd7567804cc015fee39daab8ad86268f1310a9250697de466"
+  },
+  "pillow": {
+    "version": "11.3.0",
+    "url": "https://files.pythonhosted.org/packages/f3/0d/d0d6dea55cd152ce3d6767bb38a8fc10e33796ba4ba210cbab9354b6d238/pillow-11.3.0.tar.gz",
+    "sha256": "3828ee7586cd0b2091b6209e5ad53e20d0649bbe87164a459d0676e035e8f523"
+  },
+  "babel": {
+    "version": "2.17.0",
+    "url": "https://files.pythonhosted.org/packages/7d/6b/d52e42361e1aa00709585ecc30b3f9684b3ab62530771402248b1b1d6240/babel-2.17.0.tar.gz",
+    "sha256": "0c54cffb19f690cdcc52a3b50bcbf71e07a808d1c80d549f2459b9d2cf0afb9d"
+  },
+  "lodash": {
+    "version": "4.17.21",
+    "url": "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz",
+    "sha256": "6a087ac9e5702a0c9d60fbcd48696012646ec8df1491dea472b150e79fcaf804"
+  },
+  "date-fns": {
+    "version": "4.1.0",
+    "url": "https://registry.npmjs.org/date-fns/-/date-fns-4.1.0.tgz",
+    "sha256": "90718290bbf34bf3d0c80bb70456e0069e0cc547caccaf1464fe42f1f602c460"
+  }
+}

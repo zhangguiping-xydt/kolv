@@ -1,3 +1,5 @@
+import { pythonCalls } from "./python-calls.js";
+import { scriptCalls } from "./script-calls.js";
 import path from "node:path";
 import { scanImports, type ImportBinding } from "./source-imports.js";
 import {
@@ -96,31 +98,15 @@ export function functionBody(lines: string[], start: number, py: boolean) {
   return { signature, body };
 }
 
+export type EmitCall = (from: number, line: number, binding: ImportBinding, member?: string) => void;
+
 export function extractFileFacts(
-  file: string, ext: string, clean: string, source: string, parsed = scanImports(source, ext),
+  file: string, ext: string, clean: string, source: string, parsed: ReturnType<typeof scanImports> = scanImports(source, ext),
 ): FileFacts {
   const facts: FileFacts = { rows: [], imports: parsed.modules, calls: [], exports: [] };
   collectSourceLocations(facts.rows, file, ext, clean, source);
   const py = ext === ".py";
   if (!facts.rows.length || (!py && !/^\.(?:[jt]sx?|[mc][jt]s)$/.test(ext))) return facts;
-  const lines = clean.split(/\r?\n/);
-  if (py) {
-    // A nested function can be called inside its module, but cannot be
-    // imported by its bare name. Do not link a runtime assignment to it.
-    facts.localLines = [];
-    const scopes: { indent: number; local: boolean }[] = [];
-    for (const [i, line] of lines.entries()) {
-      const indent = line.search(/\S/);
-      if (indent < 0) continue;
-      while (scopes.length && scopes.at(-1)!.indent >= indent) scopes.pop();
-      const kind = /^\s*(?:async\s+)?(def|class)\s+/.exec(line)?.[1];
-      if (!kind) continue;
-      const local = !!scopes.at(-1)?.local || (indent > 0 && !scopes.length);
-      if (local && kind === "def") facts.localLines.push(i + 1);
-      scopes.push({ indent, local: local || kind === "def" });
-    }
-  }
-  const imports = parsed.bindings;
   if (!py) {
     facts.defaultName =
       /^(?:export\s+default\s+(?:(?:async\s+)?function\s+)?|module\.exports\s*=\s*)([\w$]+)/m.exec(
@@ -139,30 +125,21 @@ export function extractFileFacts(
       );
     }
   }
-  if (!imports.size) return facts;
-  for (const row of facts.rows) {
-    const from = Number(/:(\d+)\x60/.exec(row)?.[1]);
-    if (!from) continue;
-    const { signature, body } = functionBody(lines, from - 1, py);
-    const blocked = new Set(signature.match(/[\w$]+/g));
-    for (const m of body.matchAll(
-      /(?:^|[\s;{])(?:const\s+|let\s+|var\s+|def\s+|function\s+)?([a-zA-Z_$][\w$]*)\s*=(?!=|>)/gm,
-    ))
-      blocked.add(m[1]);
-    const seen = new Set<string>();
-    const bodyLines = body.split("\n");
-    for (let i = 0; i < bodyLines.length; i++) {
-      for (const m of bodyLines[i].matchAll(/(?<![\w$.])([a-zA-Z_$][\w$]*)(?:\.([\w$]+))?\s*\(/g)) {
-        const binding = imports.get(m[1]);
-        if (!binding || blocked.has(m[1])) continue;
-        const name =
-          binding.name === "*" ? (m[2] ?? "default") : m[2] ? binding.name + "." + m[2] : binding.name;
-        const key = binding.module + ":" + name;
-        if (seen.has(key) || seen.size >= 16) continue;
-        seen.add(key);
-        facts.calls.push({ from, line: from + i, module: binding.module, name });
-      }
-    }
+  const seen = new Map<number, Set<string>>();
+  const emit: EmitCall = (from, line, binding, member) => {
+    const name = binding.name === "*" ? member ?? "default"
+      : member ? binding.name + "." + member : binding.name;
+    const targets = seen.get(from) ?? new Set<string>();
+    const key = binding.module + ":" + name;
+    if (targets.size >= 16 || targets.has(key)) return;
+    targets.add(key);
+    seen.set(from, targets);
+    facts.calls.push({ from, line, module: binding.module, name });
+  };
+  if (parsed.python) {
+    facts.localLines = pythonCalls(parsed.python, source, parsed.bindings, emit);
+  } else if (parsed.script && parsed.bindings.size) {
+    scriptCalls(parsed.script, parsed.bindings, facts.rows, emit);
   }
   return facts;
 }

@@ -1,0 +1,18 @@
+pydash|src/pydash/arrays.py|133|compact|如何从列表里删掉所有假值，比如零、空字符串和 None？|Where are falsy entries like zero, empty strings and None removed from a list?
+pydash|src/pydash/arrays.py|865|intersection|怎么找几个数组都有的元素，并且结果不重复？|How do we find the unique items shared by all the input arrays?
+pydash|src/pydash/collections.py|2140|sort_by|按照每条记录计算出的键排序，想要降序应该看哪里？|Where can I sort records by a computed key in descending order?
+babel|babel/numbers.py|901|format_percent|如何把小数按当地习惯显示成百分比？|Where do we format a fractional value as a percentage for the user's locale?
+babel|babel/dates.py|1224|parse_date|如何按地区习惯把用户输入的年月日读成日期对象？|Where do we parse a date entered in the user's local format?
+babel|babel/lists.py|38|format_list|把几个人名连成一句话，最后两个人名之间按语言加上“和”，应该看哪里？|How do we join a list of names with the appropriate final conjunction for a language?
+urllib3|src/urllib3/util/connection.py|15|is_connection_dropped|复用连接之前怎么判断对端是否已经断开？|How do we check if a connection was dropped before reusing it?
+urllib3|src/urllib3/response.py|351|BaseHTTPResponse.get_redirect_location|哪里根据响应状态码决定是否要返回重定向地址？|Where does the response status determine whether to return a redirect location?
+urllib3|src/urllib3/util/retry.py|308|Retry.parse_retry_after|哪里把服务器提供的 Retry-After 值解析成需要等待的秒数？|Where is the Retry-After value parsed into seconds to wait?
+pillow|src/PIL/Image.py|1645|Image.getpixel|在哪里读取图像指定坐标上单个像素的值？|How do I read the value of one pixel at a given coordinate in an image?
+pillow|src/PIL/Image.py|2215|Image.resize|如何把图片缩放到指定的宽高并选择重采样方式？|How do I resize an image to an exact width and height with a resampling filter?
+pillow|src/PIL/Image.py|2652|Image.split|怎么把一张彩色图片的每个通道拆成单独的图像？|How can I split a color image into one image per channel?
+lodash|uniqBy.js|27|uniqBy|数组按对象的指定属性去重，保留先出现的对象，在哪里实现？|How do we remove duplicates from an array by a property and keep the first object?
+lodash|clamp.js|23|clamp|如何限制数值不超过上限也不低于下限？|Where do we constrain a number between lower and upper bounds?
+lodash|camelCase.js|24|camelCase|如何把空格和短横线分隔的词转换成小驼峰命名？|How do we convert words separated by spaces and dashes to lower camel case?
+date-fns|isWeekend.js|25|isWeekend|怎么判断一个日期是否为周末？|How do we check whether a date falls on a weekend?
+date-fns|addBusinessDays.js|33|addBusinessDays|给一个日期加几个工作日，跳过周六周日，要用哪里？|How do we add working days to a date while skipping Saturdays and Sundays?
+date-fns|getDaysInMonth.js|26|getDaysInMonth|如何获取某个日期所在月份一共有多少天？|How do we get the number of days in the month containing a given date?

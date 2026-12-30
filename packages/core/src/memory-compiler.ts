@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { readCodebaseMetrics } from "./codebase-metrics.js";
+import { snapshotLines } from "./codebase-metrics.js";
 import type { KolvVault } from "./vault.js";
 import type { WikiPage } from "./types.js";
 import { analyzeGitDiffDrift, type GitDiffDriftReport } from "./codebase-analyzer.js";
@@ -196,24 +196,13 @@ export function estimateVaultRawTokens(vault: KolvVault, pages?: WikiPage[]): {
   estimatedRawTokens: number;
 } {
   const allPages = pages ?? vault.listPages();
-  const compiledWikiTokens = allPages.reduce((sum, p) => sum + estimateTokens(p.rawMarkdown || p.body), 0);
-
-  // Module pages cover a ranked subset of the same files. Never add their
-  // totals or arbitrary LOC mentions from notes, examples or model output.
-  const snapshots = new Map<string, { updatedAt: string; loc: number }>();
-  for (const page of allPages) {
-    if (!page.tags.includes("codebase") || !page.tags.includes("architecture")) continue;
-    const loc = readCodebaseMetrics(page.body)?.loc;
-    if (loc === undefined || !Number.isSafeInteger(loc * 9)) continue;
-    const root = page.sources.at(-1);
-    const key = root ? path.normalize(root) : page.slug;
-    const previous = snapshots.get(key);
-    if (!previous || previous.updatedAt < page.updatedAt) {
-      snapshots.set(key, { updatedAt: page.updatedAt, loc });
-    }
-  }
-  let estimatedRawTokens = 0;
-  for (const { loc } of snapshots.values()) estimatedRawTokens += loc * 9;
+  // Exclude bookkeeping metadata that never enters a context pack.
+  const compiledWikiTokens = allPages.reduce((sum, p) => {
+    const raw = p.rawMarkdown || p.body;
+    return sum + estimateTokens(p.fileMetrics ? raw.replace(p.fileMetrics, "") : raw);
+  }, 0);
+  const lines = snapshotLines(allPages);
+  let estimatedRawTokens = (lines ?? 0) * 9;
 
   const rawDir = path.join(vault.rootDir, "raw");
   if (fs.existsSync(rawDir)) {
@@ -229,7 +218,7 @@ export function estimateVaultRawTokens(vault: KolvVault, pages?: WikiPage[]): {
   }
 
   // Preserve the curated-vault heuristic only when there is no code snapshot.
-  if (!snapshots.size && estimatedRawTokens < compiledWikiTokens * 2) {
+  if (lines === undefined && estimatedRawTokens < compiledWikiTokens * 2) {
     estimatedRawTokens = compiledWikiTokens * 5;
   }
 

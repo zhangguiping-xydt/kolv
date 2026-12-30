@@ -1005,3 +1005,132 @@ test("image operations retain literal lookups while ranking the requested transf
   assert.match(first("照片如何根据 EXIF 方向自动调整？"), /exif_transpose/);
   assert.match(first("Where is expand() defined for an image?"), /expand/);
 });
+
+test("bilingual lookup resolves compound intent against competing concrete implementations", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("src/calendar.ts", [
+    "export function validateWeekDate(date) { return checkWeek(date); }",
+    "export function isWeekend(date) { return date.getDay() % 6 === 0; }",
+    "export function addDays(date, days) { return date.plus(days); }",
+    "export function addBusinessDays(date, days) { return addDays(date, skipWeekend(days)); }",
+    "export function parseLocale(input) { return input.locale; }",
+    "export function formatDate(date, locale) { return locale.format(date); }",
+    "export function parseDate(text, locale) { return locale.parse(text); }",
+  ].join("\n"));
+  write("src/collection.py", [
+    "def unique_id(): return 1",
+    "def uniq(array): return list(set(array))",
+    "def uniq_by(array, key): return deduplicate(array, key)",
+    "def intersection(arrays): return common(arrays)",
+    "def compact(array): return [item for item in array if item]",
+    "def to_list(value): return list(value)",
+    "def sort(items): return sorted(items)",
+    "def sort_by(items, key, reverse): return sorted(items, key=key, reverse=reverse)",
+  ].join("\n"));
+  await compile();
+  const first = (task: string) => buildContextPack(vault, { task, mode: "brief" })
+    .content.match(/^-.+? · `([^`]+)`/m)?.[1];
+  for (const [symbol, ...tasks] of [
+    ["isWeekend", "如何判断日期是不是周末？", "How to check whether a date falls on a weekend?"],
+    ["addBusinessDays", "日期往后推两个工作日", "Add working days to a date, skipping weekends"],
+    ["parseDate", "按当地格式把文本读成日期", "Parse a date with a locale-specific format"],
+    ["uniq_by", "按属性对数组去重", "Remove duplicate objects by a property"],
+    ["intersection", "求几个数组的共同元素", "Find items shared by all lists"],
+    ["compact", "从列表中过滤掉假值", "Remove falsy entries from the array"],
+    ["sort_by", "按键给记录降序排序", "Sort items in descending order by a key"],
+    ["validateWeekDate", "在 validateWeekDate 里判断周末日期"],
+    ["unique_id", "How does unique_id handle deduplicating an array by key?"],
+  ]) for (const task of tasks) assert.equal(first(task), symbol, task);
+});
+
+test("domain mismatches cannot rely solely on a colloquial verb or a type", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("src/response.ts", [
+    "export function isConnectionDropped(connection) { return !connection.connected; }",
+    "export function readChunked(response) { return response.chunk(); }",
+    "export function retry(request) { return request(); }",
+  ].join("\n"));
+  await compile();
+  for (const task of ["蓝牙设备断开连接后停止音乐播放", "对象存储分块上传失败后从断点继续",
+    "Retry a database transaction after a deadlock"]) {
+    assert.deepEqual(buildContextPack(vault, { task, mode: "brief" }).includedPages, [], task);
+  }
+});
+
+test("language for locating a definition must not override a directly named operation", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("src/compare.js", [
+    "export function ascendingDefined(a, b) { return ascending(a, b); }",
+    "export function descendingDefined(a, b) { return descending(a, b); }",
+    "export function reverse(values) { return values.reverse(); }",
+    "export function ascending(a, b) { return a - b; }",
+    "export function descending(a, b) { return b - a; }",
+  ].join("\n"));
+  await compile();
+  for (const name of ["ascending", "descending", "ascendingDefined"]) {
+    const task = "Where is the " + name + " comparator defined?";
+    const pack = buildContextPack(vault, { task, mode: "brief" });
+    assert.equal(pack.content.match(/^-.+? · `([^`]+)`/m)?.[1], name);
+  }
+});
+
+test("Python imported calls respect closures, comprehension targets and local definitions", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("beta.py", "def run(): return 1");
+  write("alpha.py", [
+    "from beta import run",
+    "def outer():",
+    "    def run(): return 2",
+    "    return run()",
+    "def closure(run):",
+    "    def inner(): return run()",
+    "    return inner()",
+    "def scoped(items):",
+    "    values = [run() for run in items]",
+    "    values += list(map(lambda run: run(), items))",
+    "    return run()",
+    "def late():",
+    "    run()",
+    "    run = None",
+  ].join("\n"));
+  await compile();
+  const edges = traceSourceCalls(vault, "beta.py:1").edges;
+  assert.deepEqual(edges.map(e => [e.caller, e.line]), [["alpha.py:8", 11]]);
+});
+
+test("Python uses only bound names and evaluates the first comprehension iterable outside its scope", async t => {
+  const { vault, write, compile } = fixture(t);
+  write("beta.py", "def run(): return []");
+  write("alpha.py", [
+    "from beta import run",
+    "def alias():",
+    "    from other import run as local",
+    "    return run()",
+    "def values():",
+    "    pair = run, None",
+    "    return run()",
+    "def sequence():",
+    "    return [run() for run in",
+    "            run()]",
+    "def generator():",
+    "    return list(run() for run in",
+    "                run())",
+    "def walrus(items):",
+    "    [item for item in items if (run := item)]",
+    "    return run()",
+    "def local_alias():",
+    "    from other import local as run",
+    "    return run()",
+    "def outer(run):",
+    "    def inner():",
+    "        global run",
+    "        return run()",
+    "    return inner()",
+    "def unpack(items):",
+    "    run, other = items",
+    "    return run()",
+  ].join("\n"));
+  await compile();
+  const edges = traceSourceCalls(vault, "beta.py:1").edges;
+  assert.deepEqual(edges.map(e => e.line), [4, 7, 10, 13, 23]);
+});

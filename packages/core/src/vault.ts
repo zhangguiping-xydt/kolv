@@ -201,6 +201,7 @@ export class KolvVault {
       parsedPages.push({
         slug,
         sourceRevision: meta.sourceRevision,
+        fileMetrics: meta.fileMetrics,
         title,
         category: meta.category || "General",
         tags: meta.tags ?? [],

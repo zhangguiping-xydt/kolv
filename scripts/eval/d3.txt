@@ -1,0 +1,16 @@
+d3|src/mean.js|1|mean|如何算出输入数据的算术平均值？|Where is the arithmetic average of a sequence of numbers computed?
+d3|src/median.js|3|median|计算中位数时没有传入取值函数，应该看哪里？|Where is the median of the input calculated without an accessor?
+d3|src/variance.js|1|variance|从一批观测值计算样本方差的逻辑在哪里？|How do we calculate the sample variance for a set of observations?
+d3|src/deviation.js|3|deviation|哪里算的是样本标准差？|How is the standard deviation for a sample calculated?
+d3|src/mode.js|3|mode|找出输入中出现次数最多的值看哪里？|Where is the most frequently occurring value found?
+d3|src/rank.js|4|rank|怎么给一批数值排名并处理并列？|Where do we rank the input values while handling ties?
+d3|src/maxIndex.js|1|maxIndex|如何获取数据中最大值对应的下标？|How do we obtain the index of the largest value?
+d3|src/extent.js|1|extent|一次遍历同时得到最小值和最大值的地方是哪里？|Where are both the minimum and maximum collected in one pass?
+d3|src/group.js|4|group|如何按多个键给记录分组？|How are records grouped by multiple keys?
+d3|src/union.js|3|union|怎么求几个集合的并集？|How do we take the union of multiple sets?
+d3|src/intersection.js|3|intersection|怎样获取各集合的交集？|Where do we find the intersection of several sets?
+d3|src/transpose.js|3|transpose|矩阵行列互换是在哪里实现的？|How can I swap the rows and columns of a matrix?
+d3|src/descending.js|1|descending|降序比较两个值时如何处理空值？|Where does the descending comparator handle null values?
+d3|src/ascending.js|1|ascending|升序比较函数的实现在哪里？|Where is the ascending comparator defined?
+d3|src/range.js|1|range|如何从起点和终点按步长生成数字序列？|How do we generate numbers from a start to a stop with a step?
+d3|src/count.js|1|count|哪里统计有效数值的数量，跳过缺失值？|How do we count valid numbers, skipping missing values?

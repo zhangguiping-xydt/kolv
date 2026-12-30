@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import type * as TS from "typescript";
 import { sourceParser } from "./source-parser.js";
 
@@ -20,14 +20,18 @@ export function scanImports(source: string, ext: string) {
     bindings.set(local, bindings.has(local) ? null : { module, name });
   }
 
+  let python: Tree | undefined;
+  let script: ReturnType<typeof scriptImports> | undefined;
   if (/^\.(?:[jt]sx?|[mc][jt]s)$/.test(ext)) {
-    if (/import|export|require/.test(source)) scriptImports(source, ext, modules, bind);
+    if (/import|export|require/.test(source)) script = scriptImports(source, ext, modules, bind);
   } else if (ext === ".py" || ext === ".go" || ext === ".rs") {
     const text = (node: SyntaxNode) => source.slice(node.from, node.to);
-    sourceParser(ext).parse(source).iterate({
+    const tree = sourceParser(ext).parse(source);
+    if (ext === ".py") python = tree;
+    tree.iterate({
       enter(ref) {
         if (ref.name === "ImportStatement") {
-          pythonImports(ref.node, text, modules, bind);
+          pythonImportNames(ref.node, text, modules, bind);
           return false;
         }
         if (ref.name === "ImportSpec") {
@@ -42,15 +46,21 @@ export function scanImports(source: string, ext: string) {
       },
     });
   }
-  return { modules: [...modules], bindings };
+  return { modules: [...modules], bindings, script, python };
 }
 
 type Bind = (local: string, module: string, name: string) => void;
 
-function scriptImports(source: string, ext: string, modules: Set<string>, bind: Bind) {
+function scriptImports(source: string, ext: string, modules: Set<string>, add: Bind) {
   // Load only for JS/TS analysis. Parsing never resolves or executes an import.
   const ts: typeof TS = load("typescript");
-  const file = ts.createSourceFile("input" + ext, source, ts.ScriptTarget.Latest);
+  const file = ts.createSourceFile("input" + ext, source, ts.ScriptTarget.Latest, true);
+  const declarations = new Map<string, TS.Identifier>();
+  function bind(id: TS.Identifier, module: string, name: string) {
+    if (!module.startsWith(".")) return;
+    declarations.set(id.text, id);
+    add(id.text, module, name);
+  }
   const literal = (n?: TS.Node) => n && ts.isStringLiteralLike(n) ? n.text : undefined;
   function required(n: TS.CallExpression) {
     return ts.isIdentifier(n.expression) && n.expression.text === "require" && n.arguments.length === 1;
@@ -62,18 +72,18 @@ function scriptImports(source: string, ext: string, modules: Set<string>, bind: 
       if (!module || !top || !ts.isImportDeclaration(n)) return;
       const clause = n.importClause;
       if (!clause || clause.isTypeOnly) return;
-      if (clause.name) bind(clause.name.text, module, "default");
+      if (clause.name) bind(clause.name, module, "default");
       const group = clause.namedBindings;
       if (!group) return;
-      if (ts.isNamespaceImport(group)) bind(group.name.text, module, "*");
+      if (ts.isNamespaceImport(group)) bind(group.name, module, "*");
       else for (const item of group.elements) {
-        if (!item.isTypeOnly) bind(item.name.text, module, (item.propertyName ?? item.name).text);
+        if (!item.isTypeOnly) bind(item.name, module, (item.propertyName ?? item.name).text);
       }
     } else if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference)) {
       const module = literal(n.moduleReference.expression);
       if (module) {
         modules.add(module);
-        if (top && !n.isTypeOnly) bind(n.name.text, module, "*");
+        if (top && !n.isTypeOnly) bind(n.name, module, "*");
       }
     } else if (ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || required(n))) {
       const module = literal(n.arguments[0]);
@@ -91,26 +101,31 @@ function scriptImports(source: string, ext: string, modules: Set<string>, bind: 
       if (!initializer || !ts.isCallExpression(initializer) || !required(initializer)) continue;
       const module = literal(initializer.arguments[0]);
       if (!module) continue;
-      if (ts.isIdentifier(name)) bind(name.text, module, "*");
+      if (ts.isIdentifier(name)) bind(name, module, "*");
       if (ts.isObjectBindingPattern(name)) {
         for (const item of name.elements) {
           const key = item.propertyName ?? item.name;
           if (!item.dotDotDotToken && ts.isIdentifier(item.name) && ts.isIdentifier(key))
-            bind(item.name.text, module, key.text);
+            bind(item.name, module, key.text);
         }
       }
     }
   }
+  return { ts, file, declarations };
 }
 
 type Text = (node: SyntaxNode) => string;
-function pythonImports(node: SyntaxNode, text: Text, modules: Set<string>, bind: Bind) {
+// A local import shadows only the names it actually binds. Reuse the same
+// parser for the module graph and for imports inside functions and branches.
+export function pythonImportNames(node: SyntaxNode, text: Text, modules?: Set<string>, bind?: Bind) {
+  const names: string[] = [];
   const from = node.getChild("from");
   let module = "", name = "", alias = "", naming = false, importing = false;
   function finish() {
-    if (name && !from) modules.add(name);
-    if (name && from && /^\.+$/.test(module)) modules.add(module + name);
-    if (name && node.parent?.type.isTop) {
+    if (name) names.push(alias || name.split(".")[0]);
+    if (name && !from) modules?.add(name);
+    if (name && from && /^\.+$/.test(module)) modules?.add(module + name);
+    if (name && bind && node.parent?.type.isTop) {
       if (from) bind(alias || name, module, name);
       else if (alias || !name.includes(".")) bind(alias || name, name, "*");
     }
@@ -120,7 +135,7 @@ function pythonImports(node: SyntaxNode, text: Text, modules: Set<string>, bind:
   for (let c = node.firstChild; c; c = c.nextSibling) {
     if (c.name === "import") {
       importing = true;
-      if (module) modules.add(module);
+      if (module) modules?.add(module);
     } else if (c.name === ",") finish();
     else if (c.name === "as") naming = true;
     else if (c.name === "VariableName" || c.name === ".") {
@@ -130,6 +145,7 @@ function pythonImports(node: SyntaxNode, text: Text, modules: Set<string>, bind:
     }
   }
   finish();
+  return names;
 }
 
 function rustImports(node: SyntaxNode, text: Text, modules: Set<string>) {

@@ -213,7 +213,8 @@ export async function compileCodebaseDeep(
         ? `${analysis.repoName} DeepWiki 架构全景图（${analysis.totalFiles} 个文件，${analysis.coverage.analyzedModules} 个模块，按 PageRank 排序）。`
         : `DeepWiki architecture map for ${analysis.repoName} (${analysis.totalFiles} files, ${analysis.coverage.analyzedModules} modules, PageRank-ranked).`,
     updatedAt: now,
-    sources: Array.from(new Set([...(existingArch?.sources ?? []), analysis.rootPath])),
+    fileMetrics: analysis.fileMetrics,
+    sources: [...(existingArch?.sources ?? []).filter(root => root !== analysis.rootPath), analysis.rootPath],
   };
 
   candidates.push({

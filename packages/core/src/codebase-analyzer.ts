@@ -1,3 +1,4 @@
+import { fileMetrics } from "./codebase-metrics.js";
 import { sourceParser } from "./source-parser.js";
 import { scanImports } from "./source-imports.js";
 import { createHash } from "node:crypto";
@@ -97,6 +98,7 @@ export interface DeepCodebaseAnalysis {
   coverage: AnalysisCoverage;
   repoName: string;
   rootPath: string;
+  fileMetrics?: string;
   totalFiles: number;
   totalLines: number;
   languages: Record<string, number>;
@@ -149,7 +151,7 @@ export function analyzeCodebaseDeep(
   const primaryFiles: FileFacts[] = [];
   const sourceFiles = new Map<string, FileFacts>();
   function collect(file: string, ext: string, source: string, group: FileFacts[]) {
-    const digest = createHash("sha256").update("source-v5\0").update(source).digest("hex");
+    const digest = createHash("sha256").update("source-v6\0").update(source).digest("hex");
     let facts = cache?.load(resolved, file, digest);
     if (!facts) {
       facts = extractFileFacts(file, ext, stripCommentsPreserveLines(source, ext, true), source);
@@ -447,6 +449,7 @@ export function analyzeCodebaseDeep(
     coverage,
     rootPath: resolved,
     totalFiles: files.length,
+    fileMetrics: fileMetrics(resolved, files),
     totalLines,
     languages,
     manifests,

@@ -51,6 +51,19 @@ jobs:
         if: matrix.node-version == 24
         run: node scripts/wiki-history.mjs
 
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: matrix.node-version == 24
+        with:
+          python-version: "3.12"
+
+      - name: Check paired repair states, grading and recorded results without a model
+        if: matrix.node-version == 24
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r /dev/stdin <<'REQUIREMENTS'
+          quickjs==1.19.4 --hash=sha256:ac4b6d40b90553e9b135b35b3eaca264d10cdf92bfafce36ed9fb9acfdc5b420
+          REQUIREMENTS
+          python scripts/eval/test_paired.py
+
       - name: Verify npm publishable tarballs exclude test artifacts
         run: |
           node scripts/stage-cli-bundle.mjs

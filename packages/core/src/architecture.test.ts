@@ -241,3 +241,116 @@ test("analysis retains the serialized coverage used by existing vault fingerprin
   };
   assert.equal(JSON.stringify(analyzeCodebaseDeep(repo).coverage), JSON.stringify(existing));
 });
+
+test("call evidence follows lexical bindings and optional calls, not spelling", t => {
+  const { repo, write } = fixture(t);
+  write("mailer", "export function deliver() { return 1; }");
+  function scan(body: string, dependency = 'import { deliver } from "../mailer/index.js";') {
+    write("billing", [dependency, "export function bill(items: any[]) {", body, "}"].join("\n"));
+    return analyzeCodebaseDeep(repo);
+  }
+  for (const body of [
+    "function deliver() { return 42; }\nreturn deliver();",
+    "return deliver();\nfunction deliver() { return 42; }",
+    "return items.map(deliver => deliver());",
+    "return items.map(({ deliver }) => deliver?.());",
+    "try {} catch (deliver) { deliver(); }",
+    "const { deliver } = items[0]; return deliver();",
+    "return { deliver() { return 42; } };",
+  ]) {
+    const a = scan(body);
+    assert.equal(a.moduleEdges.length, 1);
+    assert.deepEqual(a.sourceCalls, [], body);
+    assert.doesNotMatch(a.executionMermaid, /->>/);
+  }
+  for (const [dependency, call] of [
+    ['import { deliver } from "../mailer/index.js";', "deliver?.()"],
+    ['import { deliver } from "../mailer/index.js";', "(deliver!)?.()"],
+    ['import { deliver as send } from "../mailer/index.js";', "send<string>()"],
+    ['import * as mail from "../mailer/index.js";', "mail?.deliver?.()"],
+    ['const { deliver } = require("../mailer/index.js");', "items.map(() => deliver())"],
+  ]) {
+    const a = scan("{ const deliver = items[0]; deliver(); }\nreturn " + call + ";", dependency);
+    assert.deepEqual(a.sourceCalls, ["  call packages/billing/index.ts:2 @4 -> packages/mailer/index.ts:1"]);
+    assert.match(a.executionMermaid, /->>.*index\.ts:4/);
+  }
+});
+
+test("accepted nested snapshots union measured files even after the checkout disappears", async t => {
+  const { repo, write, compile, vault } = fixture(t);
+  for (const m of ["billing", "mailer"]) write(m, "// line\n".repeat(999) + "export const v = 1;");
+  await compile("en");
+  const child = path.join(repo, "packages", "mailer");
+  const compileChild = () => vault.compile([{ kind: "codebase", value: child, title: "mailer" }], {
+    autoMergeClean: true, runtime: { provider: "local-heuristic" },
+  });
+  await compileChild();
+  assert.equal(estimateVaultRawTokens(vault).estimatedRawTokens, 18000);
+  const pack = buildContextPack(vault, { task: "shop architecture", mode: "full" });
+  assert.equal(pack.baselineTokens, 18000);
+  assert.doesNotMatch(pack.content, /fileMetrics|v1 [a-f0-9]{24}/);
+  assert.equal(computeMemoryHealth(vault).recentEvents[0].baselineTokens, 18000);
+  const parent = vault.getPage("shop-architecture")!;
+  const nested = vault.getPage("mailer-architecture")!;
+  assert.ok(nested.fileMetrics);
+  // An incomplete manifest cannot silently drop measured files.
+  assert.equal(estimateVaultRawTokens(vault, [{ ...nested, fileMetrics: nested.fileMetrics.slice(0, -1) }]).estimatedRawTokens, 9000);
+  write("mailer", "export const updated = 2;");
+  await compileChild();
+  const changed = { ...vault.getPage("mailer-architecture")!, updatedAt: "2099-01-01T00:00:00Z" };
+  fs.rmSync(repo, { recursive: true });
+  for (const pages of [[parent, changed], [changed, parent]]) {
+    assert.equal(estimateVaultRawTokens(vault, pages).estimatedRawTokens, 9009);
+  }
+  assert.equal(estimateVaultRawTokens(vault, [parent, { ...changed, updatedAt: "2000" }]).estimatedRawTokens, 18000);
+});
+
+test("nested roots can add files outside the parent's architecture budget", async t => {
+  const { repo, vault, write, compile } = fixture(t);
+  write("mailer", "export const v = 1;");
+  const child = path.join(repo, "packages/mailer/sub");
+  fs.mkdirSync(child);
+  for (let i = 0; i < 125; i++) fs.writeFileSync(path.join(child, i + ".ts"), "export const x = 1;");
+  await compile("zh");
+  assert.equal(estimateVaultRawTokens(vault).estimatedRawTokens, 120 * 9);
+  await vault.compile([{ kind: "codebase", value: child, title: "sub" }], {
+    autoMergeClean: true, runtime: { provider: "local-heuristic", language: "zh" },
+  });
+  const union = new Set([repo, child].flatMap(root =>
+    analyzeCodebaseDeep(root).modules.flatMap(m => m.filePaths.map(file => path.join(root, file)))));
+  assert.ok(union.size > 120);
+  assert.equal(estimateVaultRawTokens(vault).estimatedRawTokens, union.size * 9);
+});
+
+test("legacy aggregates do not double count nested roots or merge sibling prefixes", async t => {
+  const { vault, repo, write, compile } = fixture(t);
+  write("billing", "export const x = 1;");
+  write("mailer", "export const x = 1;");
+  await compile("en");
+  const parent = vault.getPage("shop-architecture")!;
+  const legacy = (root: string, lines: number) => ({
+    ...parent, fileMetrics: undefined, sources: [root], body: parent.body.replace("loc=2", "loc=" + lines),
+  });
+  const child = legacy(path.join(repo, "packages/mailer"), 1);
+  const sibling = legacy(repo + "-api", 3);
+  for (const base of [parent, legacy(repo, 2)]) {
+    assert.equal(estimateVaultRawTokens(vault, [child, sibling, base]).estimatedRawTokens, 5 * 9);
+  }
+});
+
+test("physical roots unify aliases but not independent copies of identical files", async t => {
+  const { repo, vault, write, compile } = fixture(t);
+  write("mailer", "export const value = 42;");
+  await compile("en");
+  const alias = repo + "-alias";
+  const copy = repo + "-copy";
+  fs.symlinkSync(repo, alias, "junction");
+  fs.cpSync(repo, copy, { recursive: true });
+  for (const [value, title, expected] of [[alias, "alias", 9], [copy, "copy", 18]] as const) {
+    await vault.compile([{ kind: "codebase", value, title }], {
+      autoMergeClean: true, runtime: { provider: "local-heuristic" },
+    });
+    assert.ok(vault.getPage(title + "-architecture")?.fileMetrics);
+    assert.equal(estimateVaultRawTokens(vault).estimatedRawTokens, expected);
+  }
+});

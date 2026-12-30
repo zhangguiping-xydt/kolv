@@ -1,0 +1,12 @@
+stdlib|calendar.py|102|isleap|如何判断给定年份是不是闰年？|How can we check if a year is a leap year?
+stdlib|calendar.py|115|weekday|给定年月日后怎么知道当天是星期几？|Where is the day of the week for a given date calculated?
+stdlib|textwrap.py|373|wrap|哪里把长段落按指定宽度自动折行？|Where is a long paragraph wrapped to fit the specified width?
+stdlib|textwrap.py|470|indent|如何给一段文字的每行添加缩进前缀？|Where can we indent each line of a text block with a prefix?
+stdlib|textwrap.py|419|dedent|怎么从多行字符串去掉公共的前导空格？|How is common leading whitespace removed from multiline text?
+stdlib|shutil.py|530|copytree|如何递归地把一个目录及其所有文件复制到另一处？|How do we recursively copy a whole directory to a new path?
+stdlib|shutil.py|710|rmtree|递归删除整个文件夹及内容在哪实现？|Where is a directory and all of its contents recursively deleted?
+stdlib|shutil.py|1111|make_archive|哪里把目录打包创建归档文件？|Where is a compressed archive created from a directory?
+stdlib|statistics.py|414|mean|怎么计算一组数值的算术平均数？|Where do we calculate the arithmetic average of numeric data?
+stdlib|statistics.py|549|median|从数据中求中位数，偶数个值时需要取中间两个的平均值。|How is the median determined when an even number of values requires averaging the middle two?
+stdlib|base64.py|51|b64encode|如何将二进制字节进行 Base64 编码？|Where do we encode bytes as base64?
+stdlib|base64.py|65|b64decode|如何把 Base64 字符串解码成原始字节？|Where do we decode a Base64 string into raw bytes?

@@ -31,6 +31,8 @@ export interface WikiPageMeta {
   slug: string;
   /** Content digest of the ingested source, independent of the page timestamp. */
   sourceRevision?: string;
+  /** Accepted architecture snapshot only. Opaque path IDs and measured line counts. */
+  fileMetrics?: string;
   title: string;
   category: string;
   tags: string[];

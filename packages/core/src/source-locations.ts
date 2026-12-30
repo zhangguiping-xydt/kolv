@@ -1,4 +1,4 @@
-import { withoutMediaTypes, aliases, queryTerms, stopWords, terms } from "./source-terms.js";
+import { withoutMediaTypes, aliases, operationTerms, queryTerms, stopWords, terms } from "./source-terms.js";
 import { isNonProductionFile } from "./language-profiles.js";
 import type { WikiPage } from "./types.js";
 
@@ -158,7 +158,7 @@ const generic = new Set([
   "get", "set", "create", "add", "delete", "update", "read", "write", "check", "search", "value", "key",
   "input", "output", "item", "string", "text", "number", "list", "default", "file", "name", "fail", "data",
   "time", "date", "format", "length", "size", "index", "start", "end", "type", "convert", "first", "last",
-  "path", "user", "connect", "preserve", "order", "previous",
+  "object", "path", "user", "connect", "preserve", "order", "previous",
 ]);
 
 // Require separate support for the requested action when the other match only
@@ -182,7 +182,8 @@ export function sourceIdentifiers(task: string) {
   const identifiers = new Set(text.match(/[\w$]+/g));
   const spelled = new Set(raw.match(/[\w$]+/g));
   const explicit = new Set([...raw.matchAll(/[`'"]([\w$]+)[`'"]|\b([\w$]+)\s*\(/g)].map(m => m[1] ?? m[2]));
-  const query = queryTerms(raw);
+  const compounds = new Set<string>();
+  const query = queryTerms(raw, compounds);
   const multiTerm = query.size > 1;
   function matchesSymbol(name: string) {
     const lower = name.toLowerCase();
@@ -193,13 +194,14 @@ export function sourceIdentifiers(task: string) {
     return (spelled.has(name) || (identifiers.has(lower) && /[_$]|[a-z][A-Z]/.test(name))) &&
       !stopWords.has(lower) && lower.length > 1;
   }
-  return { text, identifiers, spelled, matchesSymbol, query };
+  return { text, identifiers, spelled, matchesSymbol, query, compounds };
 }
 
 export function matchSourceLocations(pages: WikiPage[], task: string, brief = false): WikiPage[] {
   if (!pages.length || isOverviewTask(task)) return [];
-  const { text, identifiers, spelled, matchesSymbol, query } = sourceIdentifiers(task);
+  const { text, identifiers, spelled, matchesSymbol, query, compounds } = sourceIdentifiers(task);
   if (!query.size) return [];
+  const operations = operationTerms(query);
   const predicate = /是否|判断|过期|失效|能否|\b(?:whether|can|has|stale|expired)\b/i.test(text);
   // A negated operation can describe the bug, not the desired action.
   // Keep its lexical match, but require independent evidence for a bonus.
@@ -257,6 +259,7 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
       declarations++;
       for (const word of evidence) frequency.set(word, (frequency.get(word) ?? 0) + 1);
       let score = exact ? (generic.has(lower) ? 10 : 25) : 0;
+      if (exact && spelled.has(name) && /[_$]|[a-z][A-Z]/.test(name)) score += 20;
       if (qualifiedNames.has(qualified.toLowerCase())) score += 18;
       if (refs.some((ref) => ref.name.includes("_") && identifiers.has(ref.name.toLowerCase()))) score += 8;
       if (nearby.size > 1 && refs.some((ref) => new Set(ref.matches).size > 1)) score += 3;
@@ -272,8 +275,26 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
       if (evidence.length >= 3) score += 2;
       // Reward a whole action and subject (parseDate) over a partial
       // match in a more specialized name (parseDatePattern).
-      if (!predicate && primaryMatches.length >= 2 && primaryMatches.some(word => !generic.has(word))
-          && primary.every(word => stopWords.has(word) || query.has(word))) score += 8;
+      const complete = primary.every(word => stopWords.has(word) || query.has(word) ||
+        primaryMatches.some(left => primaryMatches.some(right => word === left + right)));
+      if (!predicate && complete && primaryMatches.length >= 2) score += 8;
+      // The object being converted is weak evidence compared with the
+      // requested operation and representation (file, string, bytes).
+      if (!exact && evidence.includes("object") && operations.size) score -= 5;
+      const focus = primaryMatches.filter(word => operations.has(word));
+      if (focus.length) {
+        score += 9 * focus.length;
+        if (complete) score += 4;
+        if (primary.length === 1) score += 5;
+      }
+      // A requested projection (sort by key, group by property) is often
+      // encoded by a standalone suffix in both snake_case and camelCase.
+      if (primary.at(-1) === "by" && primaryMatches.length &&
+          (query.has("key") || query.has("property") || query.has("category"))) score += 16;
+      // A method whose entire name expresses the operation is stronger
+      // than helper functions which just mention it in their documentation.
+      if (primaryMatches.length && complete && owner.some(word => query.has(word) && !primary.includes(word)) &&
+          primaryMatches.some(word => !generic.has(word))) score += 6;
       // A complete multi-term value defined here is as informative as the
       // same words in a function name when asking how it is calculated.
       if (refs.some(ref => ref.computed)) score += 24;
@@ -281,7 +302,7 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
       // Prefer a concrete state check over a generic action on the same subject.
       if (predicate &&
           /^(?:is|has|can)(?:_|[A-Z])/.test(name) && primaryMatches.some(word => !generic.has(word))
-          && evidence.some(word => !generic.has(word) && !primary.includes(word))) {
+          && evidence.some(word => (complete || !generic.has(word)) && !primary.includes(word))) {
         score += query.has("check") ? 18 : 10;
       }
       if (primaryMatches.some(word => topics.includes(word))) score += 2;
@@ -311,13 +332,19 @@ export function matchSourceLocations(pages: WikiPage[], task: string, brief = fa
   const wantsCode = /哪里|哪[个里]|实现|函数|方法|定位|源码|\b(?:where|which|function|method|implementation)\b/i.test(task);
   if (!best || best.score < (wantsCode ? 7 : 8)) return [];
   if (brief && (!best.exact || generic.has(best.name.toLowerCase()))) {
+    if (!wantsCode && best.evidence.some(term => weakContext.has(term))) {
+      const specific = best.evidence.filter(term => !weakContext.has(term));
+      const missing = [...query].filter(term => aliases.has(term) && !weakContext.has(term) && !best.evidence.includes(term));
+      if (specific.length < 2 && missing.length >= 2) return [];
+    }
     if (best.evidence.length < 2) {
       const word = best.evidence[0];
       if (!best.primaryMatches.length || (generic.has(word) && !best.exact)) return [];
-      // Repeating the same operation in a docstring does not establish
-      // domain relevance for a detailed query (e.g. a generic retry helper).
-      if ([...query].filter(term => aliases.has(term)).length >= 4) return [];
-      if (!identifiers.has(word) && (nameFrequency.get(word) !== 1 || query.size > 2) &&
+      // An inferred compound is already supported by multiple query cues.
+      // A literal verb such as "retry" conveys no evidence of the domain.
+      const composite = compounds.has(word);
+      if ([...query].filter(term => aliases.has(term)).length >= 4 && !composite) return [];
+      if (!identifiers.has(word) && !composite && (nameFrequency.get(word) !== 1 || query.size > 2) &&
           !(best.corroborated && best.score >= 15 && (nameFrequency.get(word) ?? Infinity) <= 3)) return [];
       if (generic.has(word) && query.size > 1 && nameFrequency.get(word)! > 1) return [];
     } else if (best.evidence.length === 2 && !wantsCode) {

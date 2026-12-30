@@ -1,0 +1,16 @@
+transfer|urllib/parse.py|374|urlparse|把完整的网址解析成协议、主机名、路径等部分应该看哪里？|Where do we parse a URL into its scheme, host and path?
+transfer|urllib/parse.py|555|urljoin|怎么用基础网址和相对链接拼出完整地址？|How is a relative link joined with a base URL?
+transfer|urllib/parse.py|959|urlencode|要把字典编码成网址里的查询参数，入口在哪里？|Where do we encode a dictionary as a URL query string?
+transfer|urllib/parse.py|703|parse_qs|怎样解析查询字符串并保留同一键的多个值？|How are multiple values for one key retained when parsing a query string?
+transfer|colorsys.py|125|rgb_to_hsv|怎样将 RGB 颜色转换到 HSV 色彩空间？|How do we convert an RGB color to HSV?
+transfer|json/__init__.py|183|dumps|把对象序列化成 JSON 字符串的实现在哪里？|Where is an object serialized into a JSON string?
+transfer|json/__init__.py|299|loads|怎样把 JSON 字符串读成 Python 对象？|How do we deserialize a JSON string to a Python object?
+transfer|posixpath.py|71|join|将多个文件路径片段拼接起来的函数在哪？|Where are multiple file path fragments joined together?
+transfer|posixpath.py|394|abspath|相对路径怎么转换成绝对路径？|How is a relative path converted to an absolute path?
+transfer|posixpath.py|490|relpath|如何根据指定起点算出目标的相对路径？|How do we compute a path relative to a given starting directory?
+transfer|linecache.py|26|getline|读取源文件指定行号的文字在哪里实现？|Where do we fetch a single line of text by line number from a source file?
+transfer|linecache.py|21|clearcache|哪里清空保存源码行的缓存？|Where is the cache of source lines cleared?
+transfer|random.py|376|Random.shuffle|怎么原地打乱序列元素的顺序？|How is the order of items in a sequence randomly shuffled in place?
+transfer|random.py|385|Random.sample|随机抽取几个不重复的样本，在哪里实现？|Where is a random sample drawn without replacement?
+transfer|heapq.py|523|nlargest|如何从可迭代对象中取得最大的几个值？|How are the largest few values retrieved from an iterable?
+transfer|heapq.py|463|nsmallest|如何按键选出最小的前几个元素？|How can we select the smallest items by key?
