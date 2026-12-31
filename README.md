@@ -1,21 +1,18 @@
-# Kolv · Verifiable memory for coding agents
+# Kolv · Test-backed memory for coding agents
 
-Kolv helps coding agents remember fixes backed by passing tests. When the code behind a fix changes, Kolv withholds the advice until the original test passes again and you approve the update.
+**Share tested fixes across Claude Code, Codex and Cursor.** Kolv stores reviewed lessons in local Markdown. At lookup, it checks the original test file and the code behind the fix. If the evidence has changed, it withholds the lesson.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-34d399?style=flat-square)](./LICENSE)
-[![Node.js >=22.13](https://img.shields.io/badge/Node-%3E%3D22.13-818cf8?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[简体中文](README_zh.md) · [Run the demo](#quick-start) · [Connect an agent](#connect-an-agent) · [Explore the code map](docs/code-map.md) · [MIT](LICENSE)
 
-**English** · [简体中文](./README_zh.md) · [Explore Kolv's code map](docs/code-map.md) · [How wiki updates work](docs/wiki-sync.md)
+![Kolv demo. Removing the equals sign from the shipping threshold suspends an approved lesson. A passing recheck and a second approval restore it.](assets/kolv-recall.gif)
 
-## What happens when one character changes?
-
-A shop offers **free shipping on orders of $50 or more**. You fix the boundary case and approve the lesson. Another agent connected to the same vault can now recall it. Later, someone changes `>= 50` to `> 50` in `policy.js`. The entry point `freeShipping` hasn't changed, but Kolv follows the recorded call to the helper and stops recommending the old rule.
+**Does a $50 order still ship free?** Someone changed `>=` to `>` in `policy.js`. The entry point, `freeShipping`, didn't change. Kolv recorded its call to `qualifies`, so the next lookup stops returning the old rule **before anyone reruns the test**.
 
 <a id="quick-start-30-seconds"></a>
 
 ## Quick start
 
-Use Node.js 22.13 or later and pnpm 9. Once dependencies are installed, the demo runs offline without an API key or Docker.
+Use **Node.js 22.13+** and **pnpm 9**. After installation, the demo runs offline without an API key or Docker.
 
 ```bash
 git clone https://github.com/zhangguiping-xydt/kolv.git
@@ -25,219 +22,94 @@ pnpm build
 pnpm demo
 ```
 
-The demo creates a temporary shop and vault, runs the real CLI and a Node.js regression test, and simulates both approvals only in that vault. It removes the temporary directory on exit.
-
-| What changes | Lessons returned by `kolv recall` |
-|---|---:|
-| `learn` runs the passing test and proposes a lesson | 0 |
-| `review` approves the lesson | 1 |
-| The helper changes to `total > 50` | 0 |
-| `recheck` reruns the original test and the $50 case fails | 0 |
-| The fix `50 <= total` passes the test and awaits review | 0 |
-| A second approval restores the lesson | 1 |
-
-Recall checks the recorded evidence without running tests. Run `learn` and `recheck` only in a trusted project. [Read the demo](scripts/lesson-demo.mjs) · [See what verification covers](docs/lesson-revalidation.md)
-
-## Use Kolv on your project
-
-### 1. Open the visual workspace
-
-Run `pnpm serve` from the built checkout and open [Kolv Studio](http://127.0.0.1:4789). Explore the English and Chinese sample vaults or import code, Markdown, PDFs and web pages. Follow the architecture graph, inspect line citations, review conflicting changes or copy a context pack with a token budget.
-
-Pages live in local Markdown files you can read in Obsidian. The index uses Node’s built-in SQLite and falls back to substring and vector search when FTS5 is unavailable.
-
-### 2. Attach a Local Codebase to Your Coding AI
-
-Run these commands from the built checkout (keep it in place — MCP launches this local CLI directly without downloading from npm):
-
-```bash
-# 1. Auto-detect local Ollama (or run zero-key offline), compile repo, wire MCP & CLAUDE.md
-node packages/cli/dist/index.js attach /path/to/project
-
-# 2. Launch the visual Knowledge Graph, DeepWiki, Diff Review & Use/Connect AI Studio
-node packages/cli/dist/index.js serve --vault /path/to/project/.wiki
-
-# 3. Assemble a task-scoped Context Pack or detect wiki drift after coding
-node packages/cli/dist/index.js pack "Where do we retry uploads?" --vault /path/to/project/.wiki
-node packages/cli/dist/index.js drift /path/to/project
-```
-
-`attach` only auto-selects local Ollama or the zero-key offline compiler even if cloud API keys are set (pass `--provider` to opt in to a remote model). Compiled pages store a `kolvHash` frontmatter fingerprint so `compile --auto-accept` and `watch` never silently overwrite hand-edited pages or conflicting claims.
-
-### 3. Advanced: Code-Bound Lessons & Code-Context Workflows
-
-For teams and coding agents that also want executable lesson revalidation and call-graph impact analysis, see **[Memory, Lessons & Code Context](docs/memory-and-code-context.md)** and **[Lesson Revalidation](docs/lesson-revalidation.md)**:
-
-- **Lessons that expire with code**: `kolv learn` / `kolv recheck` bind a passing regression test + resolved cross-file calls by SHA-256 and withhold stale advice until re-verified. ([guide](docs/memory-and-code-context.md#learn-from-a-passing-regression-test))
-- **Scoped recall & business aliases**: `kolv remember` / `kolv recall` with `--when` conditions and `--aliases`. ([guide](docs/memory-and-code-context.md#recall-a-lesson-under-the-right-conditions))
-- **Offline code location & change impact**: `kolv pack --mode brief`, `kolv excerpt`, `kolv impact`, `kolv trace`, and `kolv learn-history`. ([guide](docs/memory-and-code-context.md#find-an-implementation-offline))
-- **Optional local multilingual reranking**: `kolv index-semantic` with the optional CPU MiniLM encoder. ([guide](docs/memory-and-code-context.md#optional-local-multilingual-search))
-
----
-
-## Visual Tour (Real App Screenshots)
-
-<p align="center">
-  <img src="./assets/demo-tour.gif" alt="Kolv 15-Second Tour — Knowledge Graph, DeepWiki + Citation Pinning, Contradiction Diff Gate, Grounded Q&A, and Use & Connect AI" width="100%" />
-</p>
-
-| DeepWiki + Mermaid + Line-Level Citation Pinning | Git-Style Contradiction Diff Review Gate |
-| :---: | :---: |
-| ![DeepWiki Mermaid & Citation Pinning](./assets/screenshots/deepwiki-mermaid.png) | ![Diff Review Inbox](./assets/screenshots/diff-review-inbox.png) |
-
-| Cited Hybrid Q&A + Copy With Sources | Use & Connect AI (Context Pack + 1-Click MCP Attach) |
-| :---: | :---: |
-| ![Compile & Ask Q&A](./assets/screenshots/compile-ask-qa.png) | ![Use & Connect AI](./assets/screenshots/use-connect-ai.png) |
-
----
-
-## Real-World Benchmarks
-
-Measured on 2026-12-14 on Apple Silicon (Node 24.15) with the zero-key offline compiler and the embedded `node:sqlite` FTS5 + 384d vector RRF index. `openclaw` was measured at commit `2777468`. Full compile time is analysis plus compilation. Reproduce on any repository with `node scripts/benchmark.mjs <path-to-repo>`:
-
-| Repository | Indexed Files | Lines of Code | Cross-Module Edges | Full Compile Time | Context Compression | Hybrid Search Latency |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`kolv`** (this monorepo) | 111 | 33,777 | 3 | **576 ms** | **7.4×** (`1,253 KB → 169 KB`) | **2.54 ms** |
-| **`openclaw`** (production monorepo) | 2,500 | 431,951 | 329 | **3.77 s** | **31.9×** (`16.0 MB → 503 KB`) | **6.18 ms** |
-
----
-
-## How Kolv Compares
-
-| Capability | **Kolv** | Cloud DeepWiki | Raw Folder / `CLAUDE.md` | Black-Box Agent Memory (`Mem0` / `Cognee`) | Heavy RAG (`RAGFlow` / `Dify`) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Private Local Codebase DeepWiki (No Cloud Upload)** | **Yes** | Hosted only | Manual | No | No |
-| **Git-Style Contradiction Diff Review & Rollback** | **Yes** | No | No | No | No |
-| **Interactive Line-Level Source Citation Pinning** | **Yes** | Partial | No | No | Partial |
-| **1-Click Context Pack for Any Chat AI + Bi-Directional MCP** | **Yes** | Read-only | Manual | API only | Partial |
-| **Local AI Session Distillation (Claude Code / Codex)** | **Yes (Redacted)** | No | No | Partial | No |
-| **100% Obsidian-Compatible Plain Markdown** | **Yes** | No | Partial | Opaque DB | No |
-| **Zero Docker / Zero External DB (`node:sqlite`)** | **Yes** | Cloud | Yes | External DBs | Heavy Docker |
-
----
-
-## CLI Reference
-
-Every command accepts `--vault <dir>`. Run `kolv --help` for core workflows or `kolv --help --all` for every command.
-
-### Core Commands
-
-```bash
-# Studio & AI connections
-kolv serve [--port 4789] [--warm]                              # Local Web Studio (127.0.0.1 only)
-kolv attach [dir] [--provider <p>] [--learn-tests] [--no-claude-md]  # Compile repo, wire MCP & CLAUDE.md
-kolv mcp [vaultDir] [--warm]                                   # Stdio MCP server (8 tools)
-
-# Compile, search, review & export
-kolv init [dir] [--schema personal|codebase] [--no-git]        # Initialize a new Markdown vault
-kolv compile <path|url|repo> [--provider <p>] [--auto-accept] [--force] [--ci-report <file>]
-kolv pack "<task>" [--mode brief|full] [--budget N] [--format claude|cursor|agents|markdown] [--lang zh|en]
-kolv search <query>                                            # Hybrid FTS5 + 384d vector RRF search
-kolv review [--accept <id> [--force] | --reject <id>]          # Inspect or approve pending proposals
-kolv watch [dir]                                               # Auto-merge clean updates, halt on conflicts
-
-# Codebase maintenance & deep mining
-kolv drift [dir] [--base <git-ref>]                            # Wiki pages impacted by git changes
-kolv distill [dir] [--commits 200] [--sessions] [--lang zh|en] # Mine Git hotspots or local AI sessions (redacted)
-kolv deep <dir> <subsystem> [--auto-accept] [--commits 160] [--lang zh|en]  # Deep-compile one subsystem
-```
+The animation visualizes [real CLI output](scripts/lesson-demo.mjs) and the helper code at each lookup. The demo runs a Node.js regression test on orders of 49, 50 and 51 dollars, simulates both human approvals in a temporary vault, then removes the demo project and vault.
 
 <details>
-<summary><strong>Advanced Code-Memory &amp; Analysis Commands</strong> (see <a href="docs/memory-and-code-context.md">docs/memory-and-code-context.md</a>)</summary>
+<summary><strong>Check your output</strong> · Six lookups, one change to the shipping rule</summary>
 
-```bash
-# Code-bound lessons & conditional memory
-kolv learn <test.py::test_name|case.test.js> [--code file#function[,file]] [--topic <t>] [--solution <s>] [--when <JSON>]
-kolv recheck <lesson-slug> <original-test>                     # Rerun the unchanged test for review
-kolv remember "<topic>" --solution "<fix>" --verification "<test>" [--evidence a,b] [--code file[#fn],…] [--aliases x,y] [--when <JSON>]
-kolv recall "<task>" [--when <JSON>] [--details]
-kolv study start|report|stop                                   # Opt-in 30-day local recall log
-kolv study rate <ID> useful|wrong|stale|miss
-
-# Fine-grained code context & history
-kolv excerpt <relative-path:line>                              # Up to 16 current lines of an accepted declaration
-kolv impact "<task or path:line>" [--history] [--when <JSON>]  # Up to 3 related places to inspect
-kolv trace <relative-path:line> [--depth 1..3] [--history]     # Upstream/downstream static calls
-kolv related "<task>"                                          # Files linked in local Git history
-kolv learn-history <repo> [--commits 500] [--auto-refresh]     # Learn once or opt into automatic refresh
-kolv forget-history <repo>                                     # Revoke refresh and clear project history
-kolv pack-stream [--warm]                                      # Brief JSONL tasks from stdin
-kolv index-semantic                                            # Optional local MiniLM vector index
-```
+| Step | Lessons returned by `kolv recall` |
+|---|---:|
+| `learn` runs the test successfully and submits a draft | 0 |
+| `review` approves the draft | 1 |
+| The helper changes to `total > 50` | 0 |
+| `recheck` fails on the $50 order | 0 |
+| The rewrite `50 <= total` passes the original test and awaits review | 0 |
+| A reviewer approves the new evidence | 1 |
 
 </details>
 
-### 8 Built-in MCP Tools (`@kolv/mcp`, with `readOnlyHint` annotations)
+## Connect an agent
 
-Use **`Use & Connect AI`**, run the local `attach` command, or register manually from the built checkout:
+Run these commands from the built Kolv checkout. Replace the path with an absolute path to a **trusted project**. Keep the checkout in place so your client can launch the local MCP server.
 
 ```bash
-# Claude Code
-claude mcp add kolv -- node "$PWD/packages/cli/dist/index.js" mcp "/path/to/your/vault"
-
-# OpenAI Codex CLI (all 7 read-only tools auto-run smoothly with readOnlyHint: true)
-codex mcp add kolv -- node "$PWD/packages/cli/dist/index.js" mcp "/path/to/your/vault"
+project="/absolute/path/to/your/project"
+node packages/cli/dist/index.js attach "$project" --provider local-heuristic
 ```
 
-Exposed MCP tools (language-agnostic across TS/JS, Python, Go, Rust, Java/Kotlin, C/C++, Swift, Ruby, PHP):
-- `kolv_search` — Hybrid FTS5 + semantic vector RRF search
-- `kolv_read_page` — Read full Markdown entry, links, backlinks, and citations
-- `kolv_graph_neighbors` — Traverse 1-hop knowledge graph neighborhood
-- `kolv_list_contradictions` — List active unresolved contradiction alerts
-- `kolv_propose_knowledge` — Stage new findings/gotchas into the human Diff Review Inbox
-- `kolv_get_context_pack` — Assemble a task-scoped, token-budgeted Context Pack
-- `kolv_mine_hotspots` — Mine recent Git fix-churn hotspots, cross-file co-change coupling, and data-driven commit clusters
-- `kolv_inspect_subsystem` — On-demand subsystem deep inspection (high-churn files, language-aware `file:line` boundaries, and local test discovery)
+This creates or updates the project's `.wiki/` vault, configures **Claude Code** in `.mcp.json` and **Cursor** in `.cursor/mcp.json`, and updates the Kolv block in `CLAUDE.md`. Add `--no-claude-md` to skip that last edit. Review the project diff before committing.
 
-### Supported Models & Local Credential Persistence
+**Codex** users can register the same vault from the Kolv checkout.
 
-Works out of the box with the **Zero-Key Offline Compiler & Built-in Local Semantic Search**, or configure once in **System & Model Settings** (persisted locally at `~/.kolv/credentials.json` with `0600` owner-only permissions — never committed to Git, never returned in plaintext to the browser):
-- **OpenAI / DeepSeek / OpenRouter** (`OPENAI_API_KEY` + custom Base URL)
-- **Anthropic Claude** (`ANTHROPIC_API_KEY`)
-- **Google Gemini** (`GEMINI_API_KEY`)
-- **Local Ollama** (auto-detected on `127.0.0.1:11434` — 100% air-gapped)
-
----
-
-## Architecture
-
-<p align="center">
-  <img src="./assets/architecture.svg" alt="Kolv System Architecture" width="100%" />
-</p>
-
-```text
-kolv/
-├── packages/
-│   ├── core/   # Multi-language compiler (TS/JS/Py/Go/Rust/JVM/C++), co-change hotspot miner, subsystem deep-dive, SQLite FTS5+Vec, Diff Gate, credentials (0600)
-│   ├── mcp/    # Standard stdio MCP server (8 tools with ToolAnnotations for Codex/Claude, auto cross-process disk refresh)
-│   ├── cli/    # CLI + loopback HTTP/SSE server with per-vault FIFO write lock & safe citation preview
-│   └── web/    # Dark-mode Studio UI (Live-Growing Graph, Wiki + Citation Pinning, Diff Inbox, Compile & Ask, Use & Connect AI, EN/ZH)
-├── apps/
-│   └── desktop/# Optional Tauri v2 native desktop shell
-├── scripts/    # Reproducible benchmark (benchmark.mjs) & npm staging script
-└── assets/     # 15s Demo GIF, HD screenshots, Hero Banner & Architecture diagram
+```bash
+codex mcp add kolv -- node "$PWD/packages/cli/dist/index.js" mcp "$project/.wiki"
 ```
 
----
+Open the project in your client and try this prompt, substituting a real issue from your codebase.
 
-## Security & Quality
+> Use `kolv_get_context_pack` with `mode=memory` to check for approved lessons about duplicate invoices. If there are none, use `mode=brief` to locate the relevant code. Show the file and line you would inspect first.
 
-- **Hardened local-first security**: A local API that answers only the UI's own origin, loopback-only `Host` checks with no CORS grants, keys bound to the origin they were saved for, secret redaction at ingest and before every outbound call, SSRF protection that validates DNS on every redirect hop and then connects only to the address that passed, owner-only `0600` credential storage (`~/.kolv/credentials.json`), per-vault FIFO write serialization, workspace-bounded source preview, and MCP Git tools that read only repositories compiled into the vault. See [SECURITY.md](./SECURITY.md).
-- **Automated CI & regression suites**: After building, run `pnpm test` for `@kolv/core`, `@kolv/mcp`, `kolv` CLI/HTTP and `@kolv/web`. CI runs on Node 22 & 24.
+A new vault has no approved lessons. After a fix, [record a passing regression test](docs/memory-and-code-context.md#learn-from-a-passing-regression-test) and review the proposal. Other clients connected to that vault can then retrieve it.
 
----
+## What makes a lesson reusable?
 
-## Roadmap
+| What changed? | What to do |
+|---|---|
+| A tracked helper changed, even in an equivalent refactor | Run `kolv recheck` with the original test and review the new evidence. |
+| You restored the exact verified evidence | The lesson can become eligible again on the next lookup. |
+| You edited the test file itself | Run `kolv learn` again and review the new expectation. |
 
-- [x] **v0.1**: Local-first Knowledge Compiler & DeepWiki, SQLite FTS5 + 384d/neural vector RRF, Smart Auto-Merge + Contradiction Diff Gate, Interactive Line-Level Citation Pinning, Local AI Session Distillation (redacted), `Use & Connect AI` (Context Pack + 1-Click Project Auto-Attach), 8-tool Native MCP Server, `0600` Local Credentials, Per-Vault Write Lock, Dark-Mode EN/ZH Studio UI
-- [ ] **v0.2**: Tree-sitter WASM full AST call-graph extraction, tiered fast/strong model scheduling, official GitHub Action PR reviewer
-- [ ] **v0.3**: Signed Tauri v2 desktop installers (macOS / Windows / Linux) & browser clipper extension
-- [ ] **v1.0**: Team self-hosted mode, Feishu/Lark / Confluence / Notion / Slack connectors
+Only run `learn` and `recheck` on trusted code. They execute tests with your permissions. Lookup and review never run tests. Kolv follows supported static calls in indexed Python, JavaScript and TypeScript. Dynamic dispatch, environment changes and external services can escape these checks. [Verification limits](docs/lesson-revalidation.md)
 
----
+## Explore your project in Kolv Studio
 
-## Contributing & License
+```bash
+node packages/cli/dist/index.js serve --vault "$project/.wiki"
+```
 
-Contributions are warmly welcomed — see [CONTRIBUTING.md](./CONTRIBUTING.md).
+Open [127.0.0.1:4789](http://127.0.0.1:4789). Follow a citation to the source line, inspect a proposed edit or copy a context pack for another assistant. You can also open the Markdown pages in Obsidian.
 
-MIT © [Kolv Contributors](./LICENSE)
+| Follow the code | Review a change |
+|:---:|:---:|
+| [![Architecture diagram and pinned source lines](assets/screenshots/deepwiki-mermaid.png)](assets/screenshots/deepwiki-mermaid.png) | [![Proposed changes in the review inbox](assets/screenshots/diff-review-inbox.png)](assets/screenshots/diff-review-inbox.png) |
+
+[Studio tour](assets/demo-tour.gif) · [Search in English or Chinese](docs/memory-and-code-context.md#find-an-implementation-offline) · [Trace change impact](docs/memory-and-code-context.md#check-the-scope-of-a-change) · [Wiki sync](docs/wiki-sync.md)
+
+## Evidence and limits
+
+- **Source lookup.** Among 234 development queries, the expected file, line and symbol appeared first 153 times and in the top three 180 times. These queries informed tuning. On the harder 50-question Chinese subset, only 9 ranked first.
+- **Agent repairs.** In a small paired trial, both groups solved the same two of six tasks when shown where to edit. The trial found no repair-rate or token savings. [Reproduce the evaluation](scripts/eval/README.md) · [Inspect the paired results](scripts/eval/paired-results.jsonl)
+
+<details>
+<summary><strong>More tools, models and developer commands</strong></summary>
+
+From the checkout, use `node packages/cli/dist/index.js --help --all` for the full CLI reference. The commands below use the same project and vault as above.
+
+```bash
+node packages/cli/dist/index.js pack "Where do we retry uploads?" --mode brief --vault "$project/.wiki"
+node packages/cli/dist/index.js drift "$project" --vault "$project/.wiki"
+node packages/cli/dist/index.js review --vault "$project/.wiki"
+```
+
+- [Scope a lesson](docs/memory-and-code-context.md#recall-a-lesson-under-the-right-conditions) by business conditions or [add aliases](docs/memory-and-code-context.md#bind-a-lesson-to-code-and-recall-it-by-a-business-alias).
+- The local compiler uses Markdown and embedded SQLite. Studio can also import documents and web pages. Optional providers include Ollama, OpenAI, Anthropic, Gemini and compatible endpoints. Check provider settings before sending project content to a remote service.
+- [Eight MCP tools](packages/mcp/src/index.ts) expose search, pages, graph neighbors, contradictions, proposals, context packs, hotspots and subsystem analysis.
+- [Architecture](assets/architecture.svg) · [Optional multilingual search](docs/memory-and-code-context.md#optional-local-multilingual-search) · [Security](SECURITY.md)
+
+</details>
+
+## Contribute
+
+Found a stale lesson that slipped through, or a valid one that disappeared? [Share a minimal example](https://github.com/zhangguiping-xydt/kolv/issues/new) with the test, the edit and the expected lookup result. Remove private data first.
+
+[Contributing](CONTRIBUTING.md) · [CI](https://github.com/zhangguiping-xydt/kolv/actions/workflows/ci.yml) · [MIT license](LICENSE)
